@@ -97,7 +97,8 @@ apiRoutes.post("/events/:id/publish", requireAdmin, async (c) => {
 
 /**
  * Admin override of the response lock.
- *   reopen: responses accepted again until the event starts (optionally DM non-responders)
+ *   reopen: responses accepted again until the event starts, or until it ends if it already
+ *           started (optionally DM non-responders). Works for every event type.
  *   close:  stop accepting responses now
  *   reset:  go back to the event type's schedule
  */
@@ -110,10 +111,10 @@ apiRoutes.post("/events/:id/responses", requireAdmin, async (c) => {
   const ev = await loadEvent(c, id);
   if (ev.status === "cancelled") throw new ApiError(400, "cancelled", "This event is cancelled.");
   const now = Date.now();
-  if (action === "reopen" && ev.start_at <= now) throw new ApiError(400, "started", "This event has already started.");
+  if (action === "reopen" && ev.end_at <= now) throw new ApiError(400, "ended", "This event has already ended.");
 
   // Reopening before the scheduled deadline (e.g. after an early close) just returns to the schedule;
-  // only a reopen after the deadline needs the 'open' override (open until the event starts).
+  // only a reopen after the deadline needs the 'open' override (see reopenedUntil in db/rsvp.ts).
   const cfgNow = await getConfig(c.env);
   const scheduled = lockTime(cfgNow, ev);
   const pastDeadline = scheduled !== null && now >= scheduled;
