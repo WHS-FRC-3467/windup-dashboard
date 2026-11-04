@@ -109,3 +109,34 @@ export async function refreshRoster(env: Env, now: Date): Promise<void> {
   }
   if (stmts.length) await env.DB.batch(stmts);
 }
+
+/**
+ * DM expected responders who haven't answered that responses are open again (admin reopen).
+ * Returns the number of DMs sent.
+ */
+export async function notifyResponsesReopened(env: Env, eventId: string): Promise<number> {
+  const cfg = await getConfig(env);
+  const ev = await env.DB.prepare("SELECT * FROM events WHERE id = ?1").bind(eventId).first<EventRow>();
+  if (!ev || ev.status !== "scheduled") return 0;
+  const responded = new Set((await listResponses(env, ev.id)).map((r) => r.user_id));
+  const targets = (await getExpectedResponders(env, cfg, ev.type_id)).filter((u) => !responded.has(u));
+  if (targets.length === 0) return 0;
+  const client = SlackClient.fromEnv(env);
+  const msg = buildDmBlocks({
+    event: ev,
+    timezone: cfg.timezone,
+    intro: `🔓 Responses for *${ev.title.replace(/[&<>]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[ch]!)}* are open again. Can you make it?`,
+    buttons: true,
+    slipDeadline: slipDeadlineFor(cfg, ev),
+  });
+  let sent = 0;
+  for (const userId of targets) {
+    try {
+      await client.postDm(userId, msg.text, msg.blocks);
+      sent++;
+    } catch (e) {
+      console.error(`Reopen DM to ${userId} for ${ev.id} failed`, e);
+    }
+  }
+  return sent;
+}

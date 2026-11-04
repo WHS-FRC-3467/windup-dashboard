@@ -4,6 +4,7 @@ export type EventStatus = "scheduled" | "cancelled";
 export type RsvpStatus = "attending" | "not_attending";
 export type ResponseSource = "channel" | "reminder_dm" | "dashboard";
 export type SlipStatus = "submitted" | "verified" | "rejected";
+export type ResponsesOverride = "open" | "closed";
 
 export interface EventRow {
   id: string;
@@ -24,6 +25,10 @@ export interface EventRow {
   fingerprint: string | null;
   change_note: string | null;
   slip_folder_id: string | null;
+  /** Admin override of the response lock (migration 0002). */
+  responses_override?: ResponsesOverride | null;
+  responses_override_by?: string | null;
+  responses_override_at?: number | null;
   created_at: number;
   updated_at: number;
 }

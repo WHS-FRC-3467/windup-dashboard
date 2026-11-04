@@ -5,7 +5,7 @@ import { api, ApiError, errorMessage } from "../api";
 import { Badge, ErrorBox, Loading, PageHeader, useApi, useMe } from "../components";
 import { fmtDateTime } from "../format";
 import { appendItem, editYaml, moveItem, readRaw, removeItem, setPath, type Path } from "../settings/yamlDoc";
-import { ListInput, MultiIdPicker, TextInput, type PickOption } from "../settings/fields";
+import { ListInput, MultiIdPicker, NumberInput, TextInput, type PickOption } from "../settings/fields";
 import { EventTypeEditor } from "../settings/EventTypeEditor";
 
 type Tab = "form" | "yaml";
@@ -116,6 +116,16 @@ export function SettingsPage() {
             <div className="grid-2">
               <TextInput label="Timezone" value={r.timezone} onChange={(v) => set(["timezone"], v)} placeholder="America/New_York" hint="IANA name, e.g. America/New_York" />
               <ListInput label="Google Calendar ids" lines value={calendars} onChange={(v) => set(["calendars"], v)} hint="One per line." />
+              <NumberInput
+                label="Check-in QR code changes every (seconds)"
+                value={r.qr?.rotation_seconds}
+                onChange={(v) => set(["qr", "rotation_seconds"], v)}
+                placeholder="30"
+                min={10}
+                max={600}
+                step={5}
+                hint="10–600, default 30. Shorter makes a photo of the code useless sooner; longer is more forgiving for slow phones. A scanned code stays valid for at least 60 seconds."
+              />
             </div>
           </section>
 

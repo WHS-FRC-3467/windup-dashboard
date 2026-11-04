@@ -123,6 +123,13 @@ export const AppConfig = z
         drive_parent_folder: z.string().min(1),
       })
       .optional(),
+    /** Check-in QR codes shown by admins. */
+    qr: z
+      .object({
+        /** The displayed code changes this often. Shorter = harder to share; longer = more forgiving on slow phones. */
+        rotation_seconds: z.number().int().min(10).max(600).default(30),
+      })
+      .default({}),
     /** First matching type wins. */
     event_types: z.array(EventType).min(1),
   })

@@ -79,9 +79,7 @@ function SignedIn({ me }: { me: MeResponse }) {
       <header className="topbar">
         <div className="topbar-inner">
           <NavLink to="/events" className="brand">
-            <span className="brand-mark" aria-hidden="true">
-              W
-            </span>
+            <img className="brand-mark" src="/logo.png" alt="" width={40} height={40} />
             <span>Windham Watcher</span>
           </NavLink>
           <nav aria-label="Main" className="mainnav">
@@ -125,9 +123,7 @@ function SignIn() {
   return (
     <Centered>
       <div className="card signin">
-        <div className="brand-mark brand-mark-lg" aria-hidden="true">
-          W
-        </div>
+        <img className="brand-mark brand-mark-lg" src="/logo.png" alt="" width={120} height={120} />
         <h1>Windham Watcher</h1>
         <p className="muted">RSVPs, check-ins and attendance for FRC Team 3467.</p>
         <a className="btn btn-primary btn-google" href={signInUrl()}>
@@ -148,6 +144,7 @@ function NoAccess() {
   return (
     <Centered>
       <div className="card signin">
+        <img className="brand-mark brand-mark-lg" src="/logo.png" alt="" width={120} height={120} />
         <h1>No access</h1>
         <p>Your Google account isn't on the Windham Watcher access list. Ask an admin to add you, or sign in with a different account.</p>
         <div className="row-gap center">

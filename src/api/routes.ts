@@ -8,8 +8,9 @@ import { z } from "zod";
 import type { AppEnv } from "../env";
 import { audit, requireAdmin, requireViewer } from "../auth/session";
 import { getConfig } from "../config/load";
-import { getEvent } from "../db/rsvp";
-import { publishEvent } from "../slack/publish";
+import { getEvent, isLocked, lockTime } from "../db/rsvp";
+import { publishEvent, refreshEventMessage } from "../slack/publish";
+import { notifyResponsesReopened } from "../slack/jobs";
 import { promptForSlip } from "../slips/index";
 import { recordCheckin } from "../checkin/record";
 import { ApiError, OptString, TimeParam, jsonBody, jsonErrorHandler, notFound, queryParams, sameOriginOnly } from "./http";
@@ -91,6 +92,56 @@ apiRoutes.post("/events/:id/publish", requireAdmin, async (c) => {
   await audit(c.env, user.email, repost ? "event_repost" : "event_publish", { eventId: id });
   const fresh = await getEvent(c.env, id);
   return c.json({ ok: true, publishedAt: fresh?.published_at ?? null });
+});
+
+/**
+ * Admin override of the response lock.
+ *   reopen: responses accepted again until the event starts (optionally DM non-responders)
+ *   close:  stop accepting responses now
+ *   reset:  go back to the event type's schedule
+ */
+const ResponsesBody = z.object({ action: z.enum(["reopen", "close", "reset"]), notify: z.boolean().optional() });
+
+apiRoutes.post("/events/:id/responses", requireAdmin, async (c) => {
+  const user = c.get("user")!;
+  const id = c.req.param("id");
+  const { action, notify } = await jsonBody(c, ResponsesBody);
+  const ev = await loadEvent(c, id);
+  if (ev.status === "cancelled") throw new ApiError(400, "cancelled", "This event is cancelled.");
+  const now = Date.now();
+  if (action === "reopen" && ev.start_at <= now) throw new ApiError(400, "started", "This event has already started.");
+
+  // Reopening before the scheduled deadline (e.g. after an early close) just returns to the schedule;
+  // only a reopen after the deadline needs the 'open' override (open until the event starts).
+  const cfgNow = await getConfig(c.env);
+  const scheduled = lockTime(cfgNow, ev);
+  const pastDeadline = scheduled !== null && now >= scheduled;
+  const override = action === "reopen" ? (pastDeadline ? "open" : null) : action === "close" ? "closed" : null;
+  await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE events SET responses_override = ?1, responses_override_by = ?2, responses_override_at = ?3, updated_at = ?4 WHERE id = ?5").bind(
+      override,
+      override ? user.email : null,
+      override ? now : null,
+      now,
+      id,
+    ),
+    // Let the scheduler re-render the post again when the new lock time passes.
+    c.env.DB.prepare("DELETE FROM job_runs WHERE job = 'lock' AND run_key = ?1").bind(id),
+  ]);
+
+  let slackError: string | null = null;
+  let notified = 0;
+  if (ev.message_ts) {
+    try {
+      await refreshEventMessage(c.env, id);
+      if (action === "reopen" && notify) notified = await notifyResponsesReopened(c.env, id);
+    } catch (e) {
+      slackError = (e as Error).message;
+    }
+  }
+  await audit(c.env, user.email, `responses_${action}`, { eventId: id, notify: !!notify, notified, slackError });
+  const fresh = (await getEvent(c.env, id))!;
+  return c.json({ ok: true, override, locked: isLocked(cfgNow, fresh, Date.now()), notified, slackError });
 });
 
 const UserIdBody = z.object({ userId: z.string().regex(/^[A-Z0-9]+$/, "Slack user id, e.g. U0123ABCD") });

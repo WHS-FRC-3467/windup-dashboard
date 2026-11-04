@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import type { EventDetail, EventPerson } from "../../../src/api/types";
+import type { EventDetail, EventPerson, ResponsesOverrideResult } from "../../../src/api/types";
 import { api, driveUrl, errorMessage } from "../api";
 import { Avatar, Badge, ErrorBox, Loading, PageHeader, useApi, useFlash, useIsAdmin } from "../components";
 import { fmtDateTime, fmtTime, fmtWhen, relative } from "../format";
@@ -12,13 +12,15 @@ export function EventDetailPage() {
   const { data: ev, error, loading, reload } = useApi<EventDetail>(`/api/events/${encodeURIComponent(id)}`);
   const flash = useFlash();
   const [busy, setBusy] = useState<string | null>(null);
+  const [reopenOpen, setReopenOpen] = useState(false);
+  const [reopenNotify, setReopenNotify] = useState(false);
 
   async function act(key: string, fn: () => Promise<unknown>, ok: string) {
     setBusy(key);
     try {
-      const r = (await fn()) as { warning?: string } | undefined;
+      const r = (await fn()) as { warning?: string; message?: string } | undefined;
       if (r && typeof r === "object" && r.warning) flash.show("warn", r.warning);
-      else flash.show("good", ok);
+      else flash.show("good", (r && typeof r === "object" && r.message) || ok);
       reload();
     } catch (e) {
       flash.show("bad", errorMessage(e));
@@ -58,6 +60,31 @@ export function EventDetailPage() {
     }
     void act(`slip:${p.userId}`, () => api(`${base}/slips/${encodeURIComponent(p.userId)}`, { method: "PUT", body: { status, note } }), label);
   };
+  const started = ev.startAt <= Date.now();
+  const setResponses = (action: "reopen" | "close" | "reset", notify = false) =>
+    act(
+      "responses",
+      async () => {
+        const r = await api<ResponsesOverrideResult>(`${base}/responses`, { method: "POST", body: { action, notify } });
+        if (r.slackError) return { warning: `Saved, but the Slack post couldn't be updated: ${r.slackError}` };
+        if (action === "reopen" && notify) {
+          return {
+            message:
+              r.notified > 0
+                ? `Responses reopened. Sent a DM to ${r.notified} ${r.notified === 1 ? "person" : "people"} who hadn't answered.`
+                : ev.published
+                  ? "Responses reopened. Everyone has already answered, so no DMs were sent."
+                  : "Responses reopened. No DMs were sent because the event isn't posted in Slack yet.",
+          };
+        }
+        return r;
+      },
+      action === "reopen"
+        ? "Responses reopened."
+        : action === "close"
+          ? "Responses closed."
+          : "Back to the normal schedule.",
+    ).then(() => setReopenOpen(false));
   const clearSlip = (p: EventPerson) => {
     if (!confirm(`Clear ${p.name}'s slip status? It will show as missing.`)) return;
     void act(`slip:${p.userId}`, () => api(`${base}/slips/${encodeURIComponent(p.userId)}`, { method: "DELETE" }), "Slip cleared.");
@@ -120,11 +147,75 @@ export function EventDetailPage() {
               {ev.published && ev.publishedAt && <span className="muted small"> posted {fmtDateTime(ev.publishedAt)}</span>}
             </dd>
           </div>
-          {ev.lockAt !== null && (
+          {(ev.lockAt !== null || ev.responsesOverride) && (
             <div>
               <dt>Responses close</dt>
               <dd>
-                {fmtDateTime(ev.lockAt)} <span className="muted small">({relative(ev.lockAt)})</span>
+                {ev.lockAt !== null ? (
+                  <>
+                    {fmtDateTime(ev.lockAt)} <span className="muted small">({relative(ev.lockAt)})</span>
+                  </>
+                ) : (
+                  <span className="muted">At the event start</span>
+                )}
+                {ev.responsesOverride && (
+                  <div className="small">
+                    {ev.responsesOverride.state === "open" ? "🔓 Reopened" : "🔒 Closed early"}
+                    {ev.responsesOverride.by && <> by {ev.responsesOverride.by}</>}
+                    {ev.responsesOverride.at && <> · {fmtDateTime(ev.responsesOverride.at)}</>}
+                    {ev.responsesOverride.state === "open" && <span className="muted"> · open until the event starts</span>}
+                  </div>
+                )}
+              </dd>
+            </div>
+          )}
+          {admin && !cancelled && !started && (
+            <div>
+              <dt>Responses</dt>
+              <dd>
+                {ev.locked ? (
+                  reopenOpen ? (
+                    <div className="reopen-panel">
+                      <label className="checkbox">
+                        <input type="checkbox" checked={reopenNotify} onChange={(e) => setReopenNotify(e.target.checked)} /> Notify people who haven't answered
+                      </label>
+                      <div className="btn-row">
+                        <button type="button" className="btn btn-small btn-primary" disabled={busy === "responses"} onClick={() => void setResponses("reopen", reopenNotify)}>
+                          Reopen responses
+                        </button>
+                        <button type="button" className="btn btn-small" onClick={() => setReopenOpen(false)}>
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <Badge tone="warn">Closed</Badge>{" "}
+                      <button type="button" className="btn btn-small" onClick={() => setReopenOpen(true)}>
+                        Reopen responses…
+                      </button>
+                      {ev.responsesOverride?.state === "closed" && (
+                        <button type="button" className="btn btn-small" disabled={busy === "responses"} onClick={() => void setResponses("reset")}>
+                          Undo early close
+                        </button>
+                      )}
+                    </>
+                  )
+                ) : (
+                  <>
+                    <Badge tone="good">{ev.reopened ? "Reopened" : "Open"}</Badge>{" "}
+                    <button
+                      type="button"
+                      className="btn btn-small"
+                      disabled={busy === "responses"}
+                      onClick={() => {
+                        if (confirm("Stop accepting responses for this event now?")) void setResponses("close");
+                      }}
+                    >
+                      Close responses
+                    </button>
+                  </>
+                )}
               </dd>
             </div>
           )}

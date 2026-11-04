@@ -29,6 +29,10 @@ roster:
 slips:
   drive_parent_folder: 1zMT1lmTU1eZRwcEn7xR7ctX7pmkGUt9G # "E-SIGNED FORMS"
 
+# Check-in QR codes: the code on screen changes this often (10-600 seconds).
+qr:
+  rotation_seconds: 30
+
 # First matching type wins, so put the most specific types first.
 event_types:
   - id: competition

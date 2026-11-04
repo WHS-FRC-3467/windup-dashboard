@@ -1,0 +1,157 @@
+import { describe, it, expect, beforeEach, vi } from "vitest";
+import { Hono } from "hono";
+
+vi.mock("../src/slack/roster", () => ({ getExpectedResponders: vi.fn(async () => []) }));
+vi.mock("../src/slack/publish", () => ({ publishEvent: vi.fn(async () => {}), refreshEventMessage: vi.fn(async () => {}) }));
+vi.mock("../src/slack/jobs", () => ({ notifyResponsesReopened: vi.fn(async () => 3) }));
+vi.mock("../src/jobs/preview", () => ({ previewMatches: vi.fn(async () => []) }));
+vi.mock("../src/slips/index", () => ({ promptForSlip: vi.fn(async () => {}) }));
+
+import { apiRoutes } from "../src/api/routes";
+import { refreshEventMessage } from "../src/slack/publish";
+import { notifyResponsesReopened } from "../src/slack/jobs";
+import { effectiveLockTime, isLocked, isReopened, recordRsvp } from "../src/db/rsvp";
+import { makeQrToken, verifyQrToken, qrGraceSlots } from "../src/checkin/qr";
+import { parseConfigYaml } from "../src/config/schema";
+import { makeEnv, insertEvent } from "./helpers/d1";
+import { seedConfig, testConfig, TEST_CONFIG_YAML } from "./helpers/config";
+import type { AppEnv } from "../src/env";
+
+const app = new Hono<AppEnv>();
+app.route("/api", apiRoutes);
+const HOUR = 3_600_000;
+const DAY = 86_400_000;
+let env: any;
+
+async function call(path: string, body: unknown, as = "admin@team3467.org") {
+  const id = `s_${Math.random().toString(36).slice(2)}`;
+  await env.DB.prepare("INSERT INTO sessions (id, kind, subject, name, created_at, expires_at) VALUES (?1, 'google', ?2, 'T', ?3, ?4)")
+    .bind(id, as, Date.now(), Date.now() + DAY)
+    .run();
+  return app.request(
+    `https://ww.test${path}`,
+    { method: "POST", headers: { cookie: `att_dash=${id}`, "content-type": "application/json" }, body: JSON.stringify(body) },
+    env,
+  );
+}
+
+describe("admin response override", () => {
+  const cfg = testConfig();
+  beforeEach(async () => {
+    env = makeEnv();
+    await seedConfig(env);
+    vi.clearAllMocks();
+  });
+
+  it("lock helpers honor the override", () => {
+    const now = Date.now();
+    const ev = { type_id: "competition", start_at: now + DAY }; // 3d lock => already locked
+    expect(isLocked(cfg, ev, now)).toBe(true);
+    expect(isLocked(cfg, { ...ev, responses_override: "open" as const }, now)).toBe(false);
+    expect(isReopened(cfg, { ...ev, responses_override: "open" as const }, now)).toBe(true);
+    expect(effectiveLockTime(cfg, { ...ev, responses_override: "open" as const })).toBe(ev.start_at);
+    // reopened events lock again at the start
+    expect(isLocked(cfg, { ...ev, responses_override: "open" as const }, ev.start_at)).toBe(true);
+    // closed early, before the scheduled lock
+    const later = { type_id: "competition", start_at: now + 10 * DAY };
+    expect(isLocked(cfg, later, now)).toBe(false);
+    expect(isLocked(cfg, { ...later, responses_override: "closed" as const, responses_override_at: now - 1 }, now)).toBe(true);
+  });
+
+  it("reopen accepts late responses (flagged late), refreshes the post and can notify", async () => {
+    const id = await insertEvent(env, {
+      type_id: "competition",
+      start_at: Date.now() + DAY,
+      end_at: Date.now() + DAY + HOUR,
+      message_ts: "1.1",
+      channel_id: "C1",
+      published_at: Date.now() - 20 * DAY,
+    });
+    expect((await recordRsvp(env, cfg, id, "U1", "attending", "channel")).kind).toBe("locked");
+    await env.DB.prepare("INSERT INTO job_runs (job, run_key, ran_at) VALUES ('lock', ?1, 0)").bind(id).run();
+
+    const res = await call(`/api/events/${id}/responses`, { action: "reopen", notify: true });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: true, override: "open", locked: false, notified: 3 });
+    expect(refreshEventMessage).toHaveBeenCalledWith(env, id);
+    expect(notifyResponsesReopened).toHaveBeenCalledWith(env, id);
+    // lock job row cleared so the post re-renders when the event starts
+    expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM job_runs WHERE job = 'lock'").first("n")).toBe(0);
+
+    const ev = await env.DB.prepare("SELECT * FROM events WHERE id = ?1").bind(id).first();
+    expect(ev.responses_override_by).toBe("admin@team3467.org");
+    expect((await recordRsvp(env, cfg, id, "U1", "attending", "channel")).kind).toBe("recorded");
+    const log = await env.DB.prepare("SELECT late, rejected FROM response_log WHERE rejected = 0").first();
+    expect(log).toEqual({ late: 1, rejected: 0 });
+    expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'responses_reopen'").first("n")).toBe(1);
+  });
+
+  it("reopen without notify sends no DMs; close and reset work", async () => {
+    const id = await insertEvent(env, {
+      type_id: "meeting",
+      start_at: Date.now() + 2 * DAY,
+      end_at: Date.now() + 2 * DAY + HOUR,
+      message_ts: "1.2",
+      channel_id: "C1",
+    });
+    expect(await (await call(`/api/events/${id}/responses`, { action: "close" })).json()).toMatchObject({ override: "closed", locked: true });
+    expect((await recordRsvp(env, cfg, id, "U2", "attending", "channel")).kind).toBe("locked");
+    expect(await (await call(`/api/events/${id}/responses`, { action: "reset" })).json()).toMatchObject({ override: null, locked: false });
+    // before the scheduled deadline, reopen just follows the schedule (no override needed)
+    expect(await (await call(`/api/events/${id}/responses`, { action: "reopen" })).json()).toMatchObject({ override: null, notified: 0 });
+    expect(notifyResponsesReopened).not.toHaveBeenCalled();
+  });
+
+  it("is admin-only and refuses started or cancelled events and bad actions", async () => {
+    const id = await insertEvent(env, { start_at: Date.now() - HOUR, end_at: Date.now() + HOUR });
+    expect((await call(`/api/events/${id}/responses`, { action: "reopen" }, "viewer@team3467.org")).status).toBe(403);
+    expect((await call(`/api/events/${id}/responses`, { action: "reopen" })).status).toBe(400);
+    const c = await insertEvent(env, { status: "cancelled" });
+    expect((await call(`/api/events/${c}/responses`, { action: "reopen" })).status).toBe(400);
+    expect((await call(`/api/events/${id}/responses`, { action: "bogus" })).status).toBe(400);
+  });
+});
+
+describe("configurable QR rotation", () => {
+  beforeEach(() => {
+    env = makeEnv();
+  });
+
+  it("uses the configured rotation for slots and keeps at least 60 s of grace", async () => {
+    const now = 1_800_000_000_000;
+    const rot = 10_000;
+    const { token, slotEndsAt } = await makeQrToken(env, "ev_1", now, rot);
+    expect(slotEndsAt % rot).toBe(0);
+    expect(slotEndsAt - now).toBeLessThanOrEqual(rot);
+    expect(qrGraceSlots(rot)).toBe(6);
+    expect(await verifyQrToken(env, token, now + 60_000, rot)).not.toBeNull();
+    expect(await verifyQrToken(env, token, now + 80_000, rot)).toBeNull();
+    // a token made under one rotation doesn't verify under another
+    expect(await verifyQrToken(env, token, now, 30_000)).toBeNull();
+  });
+
+  it("long rotations keep one previous slot; 30 s keeps two", () => {
+    expect(qrGraceSlots(120_000)).toBe(1);
+    expect(qrGraceSlots(30_000)).toBe(2);
+  });
+
+  it("config defaults to 30 s and validates the range", () => {
+    expect(testConfig().qr.rotation_seconds).toBe(30);
+    expect(parseConfigYaml(TEST_CONFIG_YAML + "qr:\n  rotation_seconds: 5\n").ok).toBe(false);
+    const ok = parseConfigYaml(TEST_CONFIG_YAML + "qr:\n  rotation_seconds: 45\n");
+    expect(ok.ok && ok.config.qr.rotation_seconds).toBe(45);
+  });
+});
+
+describe("reopen before the scheduled deadline", () => {
+  beforeEach(async () => {
+    env = makeEnv();
+    await seedConfig(env);
+  });
+
+  it("after an early close, reopen returns to the normal schedule", async () => {
+    const id = await insertEvent(env, { type_id: "competition", start_at: Date.now() + 10 * DAY, end_at: Date.now() + 10 * DAY + HOUR });
+    await call(`/api/events/${id}/responses`, { action: "close" });
+    expect(await (await call(`/api/events/${id}/responses`, { action: "reopen" })).json()).toMatchObject({ override: null, locked: false });
+  });
+});

@@ -64,7 +64,8 @@ function loginPath(ticket: string | null): string {
 /** Scan landing: GET /checkin?t=TOKEN */
 checkinRoutes.get("/", async (c) => {
   const now = Date.now();
-  const v = await verifyQrToken(c.env, c.req.query("t"), now);
+  const rotationMs = (await getConfig(c.env)).qr.rotation_seconds * 1000;
+  const v = await verifyQrToken(c.env, c.req.query("t"), now, rotationMs);
   if (!v) {
     return htmlResp(c, messagePage("⏱️", "This code expired", ["Scan the code on screen again."]), 400);
   }
@@ -230,12 +231,13 @@ async function displayResponse(c: Context<AppEnv>, isStart: boolean) {
     .run();
   if (isStart) await audit(c.env, user.email, "qr.start", { eventId: ev.id, title: ev.title });
 
-  const { token, slotEndsAt } = await makeQrToken(c.env, ev.id, now);
+  const { token, slotEndsAt, rotationMs } = await makeQrToken(c.env, ev.id, now, cfg.qr.rotation_seconds * 1000);
   const count = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM checkins WHERE event_id = ?1").bind(ev.id).first<number>("n");
   return c.json({
     url: `${c.env.PUBLIC_BASE_URL}/checkin?t=${token}`,
     token,
     slotEndsAt,
+    rotationSeconds: rotationMs / 1000,
     displayExpiresAt,
     event: { id: ev.id, title: ev.title, start_at: ev.start_at, end_at: ev.end_at, all_day: !!ev.all_day },
     window: checkinWindow(cfg, ev),
