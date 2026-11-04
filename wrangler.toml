@@ -24,11 +24,11 @@ crons = ["*/5 * * * *"]
 binding = "DB"
 database_name = "windham-watcher"
 # Replace after `wrangler d1 create windham-watcher` (see docs/SETUP.md).
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "d4f48344-5ea5-412d-9a35-d13b7b7078da"
 migrations_dir = "migrations"
 
 [vars]
-PUBLIC_BASE_URL = "https://windham-watcher.REPLACE_ME.workers.dev"
+PUBLIC_BASE_URL = "https://windham-watcher.team3467.workers.dev"
 GITHUB_REPO = "WHS-FRC-3467/windham-watcher"
 GITHUB_BRANCH = "main"
 

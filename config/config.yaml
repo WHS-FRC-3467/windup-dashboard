@@ -16,13 +16,13 @@ calendars:
 access:
   admins:
     - admin@team3467.org
-  viewers: []
+  viewers: [bhalsey@team3467.org]
 
 # Who is expected to respond. Members of these Slack user groups who have not
 # answered show as "No response" and get reminder DMs.
 roster:
   default_usergroups:
-    - S0000STUDENTS
+    - S0CF30N2NVA
   exclude_slack_users: []
 
 # Permission slip photos are saved in a per-event folder inside this Shared Drive folder.
@@ -37,7 +37,7 @@ event_types:
       # e.g. "River Rage Offseason Event", "Week Zero Scrimmage", "NE District Championship"
       title_contains: [offseason, scrimmage, competition, district, championship]
       title_excludes: [meeting]
-    channel: C0000COMPETE
+    channel: C0B7ZJNV0CC
     publish:
       mode: lead_time
       lead: 21d
@@ -68,7 +68,7 @@ event_types:
     # All-day "NO 3467 Meeting (Elections)" entries cancel that day's meetings.
     blackout:
       title_contains: ["no 3467 meeting", "no meeting"]
-    channel: C0000MEETING
+    channel: C0B7ZJNV0CC
     publish:
       mode: weekly
       day: sunday
@@ -91,7 +91,7 @@ event_types:
       # e.g. "Season Kickoff", "WHS Club Fair Demo", "3467 Open House Night"
       title_contains: [kickoff, demo, open house, outreach]
       title_excludes: [meeting]
-    channel: C0000OUTREACH
+    channel: C0B7ZJNV0CC
     publish:
       mode: lead_time
       lead: 7d
