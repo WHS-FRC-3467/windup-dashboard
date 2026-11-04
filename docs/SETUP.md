@@ -4,7 +4,10 @@ This guide takes you from nothing to a running bot. Budget about an hour. You ne
 the **WHS-FRC-3467** GitHub org, the team **Slack** workspace, the team **Google Workspace**
 (calendar + the "E-SIGNED FORMS" Shared Drive), and a free **Cloudflare** account.
 
-Throughout, `HOST` means your Worker's hostname, e.g. `windham-watcher.<your-subdomain>.workers.dev`.
+**Live address:** <https://windham-watcher.team3467.workers.dev>
+
+Throughout, `HOST` means the Worker's hostname: `windham-watcher.team3467.workers.dev`.
+If you deploy to a different Cloudflare account or add a custom domain, substitute that hostname.
 
 ---
 
@@ -28,6 +31,7 @@ npx wrangler d1 create windham-watcher
    npm run deploy
    ```
 3. Put the printed URL into `wrangler.toml` → `[vars] PUBLIC_BASE_URL` (no trailing slash). Commit.
+   (Already set to `https://windham-watcher.team3467.workers.dev`.)
    (A custom domain such as `attendance.team3467.org` also works: Workers → your worker → Settings → Domains.)
 4. For automatic deploys, add two **GitHub Actions secrets** (repo → Settings → Secrets and variables → Actions):
    - `CLOUDFLARE_ACCOUNT_ID`: Cloudflare dashboard → Workers & Pages → right sidebar.
@@ -50,7 +54,7 @@ Create (or reuse) a project at <https://console.cloud.google.com> under the team
 **Dashboard sign-in (OAuth client):**
 1. APIs & Services → OAuth consent screen → User type **Internal** (only `@team3467.org` accounts) or **External** if some viewers use other Google accounts. App name "Windham Watcher".
 2. Credentials → *Create credentials* → OAuth client ID → **Web application**.
-   Authorized redirect URI: `https://HOST/auth/google/callback`
+   Authorized redirect URI: `https://windham-watcher.team3467.workers.dev/auth/google/callback`
 3. Keep the client ID and secret for step 5.
 
 Who may sign in is controlled by `access.admins` / `access.viewers` in the config, not by Google.
@@ -59,7 +63,7 @@ Who may sign in is controlled by `access.admins` / `access.viewers` in the confi
 
 0. Turn on **two-factor authentication** for your Slack account first. Without it Slack refuses to create
    apps, with only a vague "Invalid app" / "Something went wrong" error, even for its own demo manifest.
-1. <https://api.slack.com/apps> → *Create New App* → *From a manifest* → pick the team workspace → paste `slack-app-manifest.yaml` **after replacing `REPLACE_ME_HOST` with `HOST`**.
+1. <https://api.slack.com/apps> → *Create New App* → *From a manifest* → pick the team workspace → paste `slack-app-manifest.yaml`. Its URLs already point at `https://windham-watcher.team3467.workers.dev`; change them only if `HOST` is different.
 2. *Install to Workspace*.
 3. Collect:
    - **OAuth & Permissions → Bot User OAuth Token** (`xoxb-…`) → `SLACK_BOT_TOKEN`
@@ -97,7 +101,7 @@ For `GOOGLE_SERVICE_ACCOUNT_JSON`, paste the entire JSON key file contents on on
 
 ## 7. Configure
 
-Edit `config/config.yaml` (or sign in to `https://HOST` as an admin and use **Settings**):
+Edit `config/config.yaml` (or sign in to <https://windham-watcher.team3467.workers.dev> as an admin and use **Settings**):
 - `calendars`: the team calendar id
 - `access.admins` / `access.viewers`: Google emails
 - `roster.default_usergroups`: Slack user group ids whose members should respond

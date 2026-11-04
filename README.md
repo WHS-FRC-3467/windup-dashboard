@@ -4,6 +4,9 @@ Team 3467's event attendance bot. It reads the team Google Calendar, posts event
 **I will attend / I will not make it** buttons, and tracks who signed up, who changed their answer,
 who actually showed up (rotating QR check-in) and who turned in a permission slip.
 
+**Dashboard:** <https://windham-watcher.team3467.workers.dev> (Google sign-in) ·
+**Setup guide:** [docs/SETUP.md](docs/SETUP.md)
+
 - **Weekly meetings** are posted one per meeting on a configurable day and time.
 - **Competitions** (or any other event type) are posted a configurable lead time ahead to their own channel.
 - **Live posts** show who is attending; they update when the calendar event changes or is cancelled.
