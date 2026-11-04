@@ -9,6 +9,7 @@ vi.mock("../src/google/auth", () => ({
 
 import {
   handleSlipSubmission,
+  notifySlipVerified,
   openSlipModal,
   promptForSlip,
   runSlipReminders,
@@ -231,5 +232,47 @@ describe("permission slips", () => {
     const world = fakeWorld();
     await runSlipReminders(env, new Date(now));
     expect(world.dms).toHaveLength(0);
+  });
+});
+
+describe("notifySlipVerified", () => {
+  let env: any;
+  beforeEach(async () => {
+    env = makeEnv();
+    await seedConfig(env);
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  async function slip(eventId: string, status: string, files: string[] | null) {
+    await env.DB.prepare("INSERT INTO slips (event_id, user_id, status, drive_file_ids, updated_at) VALUES (?1, 'U1', ?2, ?3, 0)")
+      .bind(eventId, status, files ? JSON.stringify(files) : null)
+      .run();
+  }
+
+  it("DMs the student that an uploaded slip was verified", async () => {
+    const w = fakeWorld();
+    const id = await insertEvent(env, { type_id: "competition", title: "River Rage", start_at: Date.now() + 10 * DAY, end_at: Date.now() + 11 * DAY });
+    await slip(id, "verified", ["FILE1"]);
+    expect(await notifySlipVerified(env, id, "U1")).toBe(true);
+    expect(w.dms).toHaveLength(1);
+    expect(w.dms[0].user).toBe("U1");
+    expect(w.dms[0].text).toMatch(/permission slip for River Rage .* has been verified/);
+  });
+
+  it("uses paper-slip wording when there are no uploaded photos", async () => {
+    const w = fakeWorld();
+    const id = await insertEvent(env, { type_id: "competition", title: "District", start_at: Date.now() + 10 * DAY, end_at: Date.now() + 11 * DAY });
+    await slip(id, "verified", null);
+    await notifySlipVerified(env, id, "U1");
+    expect(w.dms[0].text).toMatch(/received your paper permission slip for District/);
+  });
+
+  it("sends nothing unless the slip is actually verified", async () => {
+    const w = fakeWorld();
+    const id = await insertEvent(env, { type_id: "competition", start_at: Date.now() + 10 * DAY, end_at: Date.now() + 11 * DAY });
+    await slip(id, "submitted", ["FILE1"]);
+    expect(await notifySlipVerified(env, id, "U1")).toBe(false);
+    expect(await notifySlipVerified(env, "missing", "U1")).toBe(false);
+    expect(w.dms).toHaveLength(0);
   });
 });

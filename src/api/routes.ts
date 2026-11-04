@@ -11,7 +11,7 @@ import { getConfig } from "../config/load";
 import { getEvent, isLocked, lockTime } from "../db/rsvp";
 import { publishEvent, refreshEventMessage } from "../slack/publish";
 import { notifyResponsesReopened } from "../slack/jobs";
-import { promptForSlip } from "../slips/index";
+import { notifySlipVerified, promptForSlip } from "../slips/index";
 import { recordCheckin } from "../checkin/record";
 import { ApiError, OptString, TimeParam, jsonBody, jsonErrorHandler, notFound, queryParams, sameOriginOnly } from "./http";
 import { DAY_MS, computePeopleStats, getEventDetail, listEventSummaries } from "./data";
@@ -199,6 +199,13 @@ apiRoutes.put("/events/:id/slips/:userId", requireAdmin, async (c) => {
       await promptForSlip(c.env, id, userId);
     } catch (e) {
       warning = `Slip marked rejected, but the Slack DM asking for a new one failed: ${(e as Error).message}`;
+    }
+  } else if (verified) {
+    // Let the student know they're all set. A failed DM never undoes the verification.
+    try {
+      await notifySlipVerified(c.env, id, userId);
+    } catch (e) {
+      warning = `Slip marked verified, but the Slack DM to the student failed: ${(e as Error).message}`;
     }
   }
   return c.json({ ok: true, ...(warning ? { warning } : {}) });

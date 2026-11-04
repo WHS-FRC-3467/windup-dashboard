@@ -5,7 +5,7 @@ vi.mock("../src/slack/roster", () => ({ getExpectedResponders: vi.fn(async () =>
 vi.mock("../src/slack/publish", () => ({ publishEvent: vi.fn(async () => {}), refreshEventMessage: vi.fn(async () => {}) }));
 vi.mock("../src/slack/jobs", () => ({ notifyResponsesReopened: vi.fn(async () => 3) }));
 vi.mock("../src/jobs/preview", () => ({ previewMatches: vi.fn(async () => []) }));
-vi.mock("../src/slips/index", () => ({ promptForSlip: vi.fn(async () => {}) }));
+vi.mock("../src/slips/index", () => ({ promptForSlip: vi.fn(async () => {}), notifySlipVerified: vi.fn(async () => true) }));
 
 import { apiRoutes } from "../src/api/routes";
 import { refreshEventMessage } from "../src/slack/publish";
