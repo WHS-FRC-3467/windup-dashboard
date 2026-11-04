@@ -1,0 +1,37 @@
+/** Worker bindings and secrets. Secrets are set with `wrangler secret put` (see docs/SETUP.md). */
+export interface Env {
+  DB: D1Database;
+  ASSETS: Fetcher;
+
+  /** Public origin of this Worker, e.g. https://attendance.example.workers.dev (no trailing slash). */
+  PUBLIC_BASE_URL: string;
+  /** "owner/repo" that holds config/config.yaml, e.g. WHS-FRC-3467/windham-watcher */
+  GITHUB_REPO: string;
+  GITHUB_BRANCH: string;
+
+  // --- secrets ---
+  SLACK_BOT_TOKEN: string;
+  SLACK_SIGNING_SECRET: string;
+  /** Slack app OAuth client (used for "Sign in with Slack" at check-in). */
+  SLACK_CLIENT_ID: string;
+  SLACK_CLIENT_SECRET: string;
+  /** Full JSON key of the Google service account (Calendar read + Drive upload). */
+  GOOGLE_SERVICE_ACCOUNT_JSON: string;
+  /** Google OAuth web client (dashboard sign-in). */
+  GOOGLE_OAUTH_CLIENT_ID: string;
+  GOOGLE_OAUTH_CLIENT_SECRET: string;
+  /** Random 32+ byte string; signs QR tokens. */
+  SESSION_SECRET: string;
+  /** Fine-grained PAT with contents:write on GITHUB_REPO (dashboard config commits). */
+  GITHUB_TOKEN: string;
+}
+
+/** Variables stored on the Hono context by auth middleware. */
+export interface AppVariables {
+  /** Dashboard user (Google). Set by requireViewer / requireAdmin. */
+  user?: { email: string; name: string | null; role: "admin" | "viewer" };
+  /** Student (Slack). Set by the check-in flow. */
+  slackUser?: { userId: string; name: string | null };
+}
+
+export type AppEnv = { Bindings: Env; Variables: AppVariables };

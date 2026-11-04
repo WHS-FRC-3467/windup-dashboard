@@ -1,0 +1,203 @@
+/**
+ * Dashboard JSON API, mounted at /api. Everything requires a signed-in viewer;
+ * actions that change data require an admin and are written to the audit log.
+ * (/api/qr/* is served by src/checkin/routes.ts and mounted before this router.)
+ */
+import { Hono } from "hono";
+import { z } from "zod";
+import type { AppEnv } from "../env";
+import { audit, requireAdmin, requireViewer } from "../auth/session";
+import { getConfig } from "../config/load";
+import { getEvent } from "../db/rsvp";
+import { publishEvent } from "../slack/publish";
+import { promptForSlip } from "../slips/index";
+import { recordCheckin } from "../checkin/record";
+import { ApiError, OptString, TimeParam, jsonBody, jsonErrorHandler, notFound, queryParams, sameOriginOnly } from "./http";
+import { DAY_MS, computePeopleStats, getEventDetail, listEventSummaries } from "./data";
+import { queryActivity } from "./activity";
+import { configRoutes } from "./config";
+import { exportRoutes } from "./export";
+import type { MeResponse } from "./types";
+
+export const apiRoutes = new Hono<AppEnv>();
+apiRoutes.onError(jsonErrorHandler);
+apiRoutes.use("*", sameOriginOnly);
+apiRoutes.use("*", async (c, next) => {
+  await next();
+  if (!c.res.headers.has("cache-control")) c.res.headers.set("cache-control", "no-store");
+});
+
+// ---------------------------------------------------------------------------
+// Admin-only routers first (each applies requireAdmin itself).
+// ---------------------------------------------------------------------------
+apiRoutes.route("/", configRoutes);
+
+// Everything else: viewer or admin.
+apiRoutes.use("*", requireViewer);
+apiRoutes.route("/export", exportRoutes);
+
+apiRoutes.get("/me", async (c) => {
+  const user = c.get("user")!;
+  const cfg = await getConfig(c.env);
+  const body: MeResponse = {
+    email: user.email,
+    name: user.name,
+    role: user.role,
+    timezone: cfg.timezone,
+    types: cfg.event_types.map((t) => ({ id: t.id, name: t.name ?? t.id })),
+  };
+  return c.json(body);
+});
+
+// ---------------------------------------------------------------------------
+// Events
+// ---------------------------------------------------------------------------
+export const EventsQuery = z.object({ from: TimeParam, to: TimeParam, type: OptString });
+
+export function eventRange(q: { from?: number; to?: number }, now = Date.now()) {
+  return { from: q.from ?? now - 30 * DAY_MS, to: q.to ?? now + 90 * DAY_MS };
+}
+
+apiRoutes.get("/events", async (c) => {
+  const q = queryParams(c, EventsQuery);
+  const cfg = await getConfig(c.env);
+  const events = await listEventSummaries(c.env, cfg, { ...eventRange(q), type: q.type });
+  return c.json({ events });
+});
+
+async function loadEvent(c: { env: AppEnv["Bindings"] }, id: string) {
+  const ev = await getEvent(c.env, id);
+  if (!ev) throw notFound("Event not found.");
+  return ev;
+}
+
+apiRoutes.get("/events/:id", async (c) => {
+  const ev = await loadEvent(c, c.req.param("id"));
+  return c.json(await getEventDetail(c.env, await getConfig(c.env), ev));
+});
+
+apiRoutes.post("/events/:id/publish", requireAdmin, async (c) => {
+  const user = c.get("user")!;
+  const id = c.req.param("id");
+  const { repost } = await jsonBody(c, z.object({ repost: z.boolean().optional() }));
+  const ev = await loadEvent(c, id);
+  if (ev.status === "cancelled") throw new ApiError(400, "cancelled", "This event is cancelled.");
+  try {
+    await publishEvent(c.env, id, { repost: !!repost });
+  } catch (e) {
+    await audit(c.env, user.email, "event_publish_failed", { eventId: id, repost: !!repost, error: (e as Error).message });
+    throw new ApiError(502, "publish_failed", `Couldn't post to Slack: ${(e as Error).message}`);
+  }
+  await audit(c.env, user.email, repost ? "event_repost" : "event_publish", { eventId: id });
+  const fresh = await getEvent(c.env, id);
+  return c.json({ ok: true, publishedAt: fresh?.published_at ?? null });
+});
+
+const UserIdBody = z.object({ userId: z.string().regex(/^[A-Z0-9]+$/, "Slack user id, e.g. U0123ABCD") });
+
+apiRoutes.post("/events/:id/checkins", requireAdmin, async (c) => {
+  const user = c.get("user")!;
+  const id = c.req.param("id");
+  const { userId } = await jsonBody(c, UserIdBody);
+  await loadEvent(c, id);
+  const result = await recordCheckin(c.env, id, userId, Date.now(), "manual", user.email);
+  if (result.kind === "not_found") throw notFound("Event not found.");
+  await audit(c.env, user.email, "checkin_manual", { eventId: id, userId, result: result.kind });
+  return c.json({ ok: true, result });
+});
+
+apiRoutes.delete("/events/:id/checkins/:userId", requireAdmin, async (c) => {
+  const user = c.get("user")!;
+  const { id, userId } = c.req.param();
+  await loadEvent(c, id);
+  const r = await c.env.DB.prepare("DELETE FROM checkins WHERE event_id = ?1 AND user_id = ?2").bind(id, userId).run();
+  await audit(c.env, user.email, "checkin_delete", { eventId: id, userId, removed: r.meta.changes });
+  return c.json({ ok: true, removed: r.meta.changes > 0 });
+});
+
+const SlipBody = z.object({
+  status: z.enum(["submitted", "verified", "rejected"]),
+  note: z.string().max(1000).optional(),
+});
+
+apiRoutes.put("/events/:id/slips/:userId", requireAdmin, async (c) => {
+  const user = c.get("user")!;
+  const { id, userId } = c.req.param();
+  if (!/^[A-Z0-9]+$/.test(userId)) throw new ApiError(400, "bad_request", "Invalid user id.");
+  const { status, note } = await jsonBody(c, SlipBody);
+  await loadEvent(c, id);
+  const now = Date.now();
+  const verified = status === "verified";
+  // A verify with no prior upload = paper slip received (no Drive files).
+  await c.env.DB.prepare(
+    `INSERT INTO slips (event_id, user_id, status, drive_file_ids, submitted_at, verified_by, verified_at, note, updated_at)
+     VALUES (?1, ?2, ?3, NULL, ?4, ?5, ?6, ?7, ?8)
+     ON CONFLICT(event_id, user_id) DO UPDATE SET
+       status = ?3,
+       submitted_at = COALESCE(slips.submitted_at, ?4),
+       verified_by = ?5, verified_at = ?6,
+       note = COALESCE(?7, slips.note),
+       updated_at = ?8`,
+  )
+    .bind(id, userId, status, status === "rejected" ? null : now, verified ? user.email : null, verified ? now : null, note ?? null, now)
+    .run();
+  await audit(c.env, user.email, `slip_${status}`, { eventId: id, userId, note: note ?? null });
+  let warning: string | undefined;
+  if (status === "rejected") {
+    try {
+      await promptForSlip(c.env, id, userId);
+    } catch (e) {
+      warning = `Slip marked rejected, but the Slack DM asking for a new one failed: ${(e as Error).message}`;
+    }
+  }
+  return c.json({ ok: true, ...(warning ? { warning } : {}) });
+});
+
+apiRoutes.delete("/events/:id/slips/:userId", requireAdmin, async (c) => {
+  const user = c.get("user")!;
+  const { id, userId } = c.req.param();
+  await loadEvent(c, id);
+  const r = await c.env.DB.prepare("DELETE FROM slips WHERE event_id = ?1 AND user_id = ?2").bind(id, userId).run();
+  await audit(c.env, user.email, "slip_clear", { eventId: id, userId });
+  return c.json({ ok: true, removed: r.meta.changes > 0 });
+});
+
+// ---------------------------------------------------------------------------
+// Activity
+// ---------------------------------------------------------------------------
+export const ActivityQuery = z.object({
+  user: OptString,
+  event: OptString,
+  from: TimeParam,
+  to: TimeParam,
+  limit: z.coerce.number().int().min(1).max(500).default(100),
+  before: z.coerce.number().int().positive().optional(),
+});
+
+apiRoutes.get("/activity", async (c) => {
+  const q = queryParams(c, ActivityQuery);
+  return c.json(await queryActivity(c.env, q));
+});
+
+// ---------------------------------------------------------------------------
+// People
+// ---------------------------------------------------------------------------
+apiRoutes.get("/people", async (c) => {
+  const q = queryParams(c, z.object({ from: TimeParam, to: TimeParam }));
+  const { stats } = await computePeopleStats(c.env, await getConfig(c.env), { from: q.from, to: q.to });
+  return c.json({ people: stats });
+});
+
+apiRoutes.get("/people/:userId", async (c) => {
+  const userId = c.req.param("userId");
+  const { stats, timeline } = await computePeopleStats(c.env, await getConfig(c.env), { userId });
+  const s = stats[0];
+  const known = s && (s.responses || s.checkins || s.eligibleEvents || (timeline?.length ?? 0) > 0);
+  if (!known) {
+    const u = await c.env.DB.prepare("SELECT user_id FROM slack_users WHERE user_id = ?1").bind(userId).first();
+    if (!u) throw notFound("Person not found.");
+  }
+  return c.json({ stats: s, timeline: timeline ?? [] });
+});
+
+apiRoutes.all("*", (c) => c.json({ error: "not_found", message: "No such API endpoint." }, 404));

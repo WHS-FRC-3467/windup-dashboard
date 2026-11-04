@@ -1,0 +1,182 @@
+import { useEffect, useMemo, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
+import type { ActivityItem, ActivityResponse, EventSummary, PersonStats } from "../../../src/api/types";
+import { api, errorMessage } from "../api";
+import { Avatar, Badge, ErrorBox, Loading, PageHeader, useApi } from "../components";
+import { dayStart, fmtDate, fmtDateTime } from "../format";
+
+const DAY = 86_400_000;
+const label = (s: string | null) => (s === "attending" ? "Attending" : s === "not_attending" ? "Not attending" : "—");
+
+export function ActivityPage() {
+  const [params, setParams] = useSearchParams();
+  const user = params.get("user") ?? "";
+  const event = params.get("event") ?? "";
+  const from = params.get("from") ?? "";
+  const to = params.get("to") ?? "";
+
+  const query = useMemo(() => {
+    const q = new URLSearchParams();
+    if (user) q.set("user", user);
+    if (event) q.set("event", event);
+    if (from) q.set("from", String(dayStart(from)));
+    if (to) q.set("to", String(dayStart(to) + DAY));
+    return q.toString();
+  }, [user, event, from, to]);
+
+  const [items, setItems] = useState<ActivityItem[]>([]);
+  const [next, setNext] = useState<number | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [tick, setTick] = useState(0);
+
+  useEffect(() => {
+    const ctl = new AbortController();
+    setLoading(true);
+    setError(null);
+    api<ActivityResponse>(`/api/activity?limit=100&${query}`, { signal: ctl.signal })
+      .then((r) => {
+        setItems(r.items);
+        setNext(r.nextBefore);
+      })
+      .catch((e) => !ctl.signal.aborted && setError(errorMessage(e)))
+      .finally(() => !ctl.signal.aborted && setLoading(false));
+    return () => ctl.abort();
+  }, [query, tick]);
+
+  const loadMore = async () => {
+    if (next === null) return;
+    setLoading(true);
+    try {
+      const r = await api<ActivityResponse>(`/api/activity?limit=100&before=${next}&${query}`);
+      setItems((cur) => [...cur, ...r.items]);
+      setNext(r.nextBefore);
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Filter options.
+  const people = useApi<{ people: PersonStats[] }>("/api/people");
+  const eventsQuery = useMemo(() => {
+    const now = Math.floor(Date.now() / 3_600_000) * 3_600_000;
+    return `/api/events?from=${now - 365 * DAY}&to=${now + 365 * DAY}`;
+  }, []);
+  const events = useApi<{ events: EventSummary[] }>(eventsQuery);
+
+  const set = (k: string, v: string) => {
+    const p = new URLSearchParams(params);
+    if (v) p.set(k, v);
+    else p.delete(k);
+    setParams(p, { replace: true });
+  };
+  const hasFilters = !!(user || event || from || to);
+
+  return (
+    <>
+      <PageHeader title="Activity">
+        <a className="btn btn-small" href={`/api/export/activity.csv?${query}`} download>
+          Download CSV
+        </a>
+      </PageHeader>
+      <form className="toolbar filters" onSubmit={(e) => e.preventDefault()} aria-label="Filters">
+        <label className="inline-field">
+          <span>Person</span>
+          <select value={user} onChange={(e) => set("user", e.target.value)}>
+            <option value="">Everyone</option>
+            {user && !people.data?.people.some((p) => p.userId === user) && <option value={user}>{user}</option>}
+            {people.data?.people.map((p) => (
+              <option key={p.userId} value={p.userId}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="inline-field">
+          <span>Event</span>
+          <select value={event} onChange={(e) => set("event", e.target.value)}>
+            <option value="">All events</option>
+            {event && !events.data?.events.some((x) => x.id === event) && <option value={event}>{event}</option>}
+            {events.data?.events
+              .slice()
+              .reverse()
+              .map((x) => (
+                <option key={x.id} value={x.id}>
+                  {fmtDate(x.startAt)} — {x.title}
+                </option>
+              ))}
+          </select>
+        </label>
+        <label className="inline-field">
+          <span>From</span>
+          <input type="date" value={from} onChange={(e) => set("from", e.target.value)} />
+        </label>
+        <label className="inline-field">
+          <span>To</span>
+          <input type="date" value={to} onChange={(e) => set("to", e.target.value)} />
+        </label>
+        {hasFilters && (
+          <button type="button" className="btn btn-small btn-ghost" onClick={() => setParams({}, { replace: true })}>
+            Clear filters
+          </button>
+        )}
+      </form>
+
+      {error && <ErrorBox message={error} onRetry={() => setTick((t) => t + 1)} />}
+      {items.length === 0 && loading ? (
+        <Loading />
+      ) : items.length === 0 ? (
+        <div className="empty">No activity{hasFilters ? " matches these filters" : " yet"}.</div>
+      ) : (
+        <ol className="feed">
+          {items.map((a) => (
+            <li key={a.id} className={`feed-item feed-${a.kind}`}>
+              <Avatar src={a.avatar} name={a.userName} />
+              <div className="feed-text">
+                <div>
+                  <Link to={`/people/${encodeURIComponent(a.userId)}`}>
+                    <strong>{a.userName}</strong>
+                  </Link>{" "}
+                  {a.kind === "first" ? (
+                    <>
+                      signed up as <strong>{label(a.action)}</strong> for{" "}
+                    </>
+                  ) : a.kind === "changed" ? (
+                    <>
+                      changed <strong>{label(a.previous)}</strong> → <strong>{label(a.action)}</strong> for{" "}
+                    </>
+                  ) : (
+                    <>
+                      tried to respond <strong>{label(a.action)}</strong> after responses closed for{" "}
+                    </>
+                  )}
+                  <Link to={`/events/${encodeURIComponent(a.eventId)}`}>{a.eventTitle}</Link>
+                  {a.eventStart > 0 && <span className="muted"> ({fmtDate(a.eventStart)})</span>}
+                </div>
+                <div className="muted small">
+                  <time dateTime={new Date(a.at).toISOString()}>{fmtDateTime(a.at)}</time>
+                  {a.source === "reminder_dm" && " · from reminder DM"}
+                  {a.kind === "rejected_late" && (
+                    <>
+                      {" "}
+                      <Badge tone="warn">Rejected (late)</Badge>
+                    </>
+                  )}
+                </div>
+              </div>
+            </li>
+          ))}
+        </ol>
+      )}
+      {next !== null && (
+        <div className="center">
+          <button type="button" className="btn" onClick={loadMore} disabled={loading}>
+            {loading ? "Loading…" : "Load more"}
+          </button>
+        </div>
+      )}
+    </>
+  );
+}

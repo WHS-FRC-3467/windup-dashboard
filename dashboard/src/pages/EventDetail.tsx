@@ -1,0 +1,328 @@
+import { useState } from "react";
+import { Link, useParams } from "react-router-dom";
+import type { EventDetail, EventPerson } from "../../../src/api/types";
+import { api, driveUrl, errorMessage } from "../api";
+import { Avatar, Badge, ErrorBox, Loading, PageHeader, useApi, useFlash, useIsAdmin } from "../components";
+import { fmtDateTime, fmtTime, fmtWhen, relative } from "../format";
+import { EventStatusBadges } from "./Events";
+
+export function EventDetailPage() {
+  const { id = "" } = useParams();
+  const admin = useIsAdmin();
+  const { data: ev, error, loading, reload } = useApi<EventDetail>(`/api/events/${encodeURIComponent(id)}`);
+  const flash = useFlash();
+  const [busy, setBusy] = useState<string | null>(null);
+
+  async function act(key: string, fn: () => Promise<unknown>, ok: string) {
+    setBusy(key);
+    try {
+      const r = (await fn()) as { warning?: string } | undefined;
+      if (r && typeof r === "object" && r.warning) flash.show("warn", r.warning);
+      else flash.show("good", ok);
+      reload();
+    } catch (e) {
+      flash.show("bad", errorMessage(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  if (loading && !ev) return <Loading />;
+  if (error && !ev) return <ErrorBox message={error} onRetry={reload} />;
+  if (!ev) return null;
+
+  const base = `/api/events/${encodeURIComponent(ev.id)}`;
+  const groups: { key: string; title: string; people: EventPerson[] }[] = [
+    { key: "attending", title: "Attending", people: ev.people.filter((p) => p.rsvp === "attending") },
+    { key: "not_attending", title: "Not attending", people: ev.people.filter((p) => p.rsvp === "not_attending") },
+    { key: "none", title: "No response", people: ev.people.filter((p) => p.rsvp === null) },
+  ];
+  const cancelled = ev.status === "cancelled";
+
+  const publish = (repost: boolean) => {
+    if (repost && !confirm("Post a fresh copy of this event in Slack? The old post will point to the new one.")) return;
+    void act("publish", () => api(`${base}/publish`, { method: "POST", body: { repost } }), repost ? "Reposted in Slack." : "Posted in Slack.");
+  };
+  const checkIn = (p: EventPerson) =>
+    act(`ci:${p.userId}`, () => api(`${base}/checkins`, { method: "POST", body: { userId: p.userId } }), `Checked in ${p.name}.`);
+  const undoCheckIn = (p: EventPerson) => {
+    if (!confirm(`Remove ${p.name}'s check-in?`)) return;
+    void act(`ci:${p.userId}`, () => api(`${base}/checkins/${encodeURIComponent(p.userId)}`, { method: "DELETE" }), `Removed ${p.name}'s check-in.`);
+  };
+  const setSlip = (p: EventPerson, status: "verified" | "rejected", label: string) => {
+    let note: string | undefined;
+    if (status === "rejected") {
+      const n = prompt(`Why is ${p.name}'s slip rejected? They'll be asked to upload a new one.`, "");
+      if (n === null) return;
+      note = n.trim() || undefined;
+    }
+    void act(`slip:${p.userId}`, () => api(`${base}/slips/${encodeURIComponent(p.userId)}`, { method: "PUT", body: { status, note } }), label);
+  };
+  const clearSlip = (p: EventPerson) => {
+    if (!confirm(`Clear ${p.name}'s slip status? It will show as missing.`)) return;
+    void act(`slip:${p.userId}`, () => api(`${base}/slips/${encodeURIComponent(p.userId)}`, { method: "DELETE" }), "Slip cleared.");
+  };
+
+  return (
+    <>
+      <p className="breadcrumb">
+        <Link to="/events">← Events</Link>
+      </p>
+      <PageHeader title={ev.title}>
+        <a className="btn btn-small" href={`/api/export/events/${encodeURIComponent(ev.id)}.csv`} download>
+          Download CSV
+        </a>
+        {admin && !cancelled && (
+          <>
+            {ev.published ? (
+              <button type="button" className="btn btn-small" disabled={busy === "publish"} onClick={() => publish(true)}>
+                Repost
+              </button>
+            ) : (
+              <button type="button" className="btn btn-small btn-primary" disabled={busy === "publish"} onClick={() => publish(false)}>
+                Post now
+              </button>
+            )}
+            {ev.checkinEnabled && (
+              <Link className="btn btn-small btn-primary" to={`/events/${encodeURIComponent(ev.id)}/qr`}>
+                Show check-in QR
+              </Link>
+            )}
+          </>
+        )}
+      </PageHeader>
+      {flash.node}
+
+      <section className="card event-header" aria-label="Event details">
+        <dl className="facts">
+          <div>
+            <dt>When</dt>
+            <dd>{fmtWhen(ev.startAt, ev.endAt, ev.allDay)}</dd>
+          </div>
+          {ev.location && (
+            <div>
+              <dt>Where</dt>
+              <dd>{ev.location}</dd>
+            </div>
+          )}
+          <div>
+            <dt>Type</dt>
+            <dd>{ev.typeName}</dd>
+          </div>
+          <div>
+            <dt>Channel</dt>
+            <dd>{ev.channelId ? <code>{ev.channelId}</code> : "—"}</dd>
+          </div>
+          <div>
+            <dt>Status</dt>
+            <dd>
+              <EventStatusBadges e={ev} />
+              {ev.published && ev.publishedAt && <span className="muted small"> posted {fmtDateTime(ev.publishedAt)}</span>}
+            </dd>
+          </div>
+          {ev.lockAt !== null && (
+            <div>
+              <dt>Responses close</dt>
+              <dd>
+                {fmtDateTime(ev.lockAt)} <span className="muted small">({relative(ev.lockAt)})</span>
+              </dd>
+            </div>
+          )}
+          {ev.checkinEnabled && ev.window && (
+            <div>
+              <dt>Check-in window</dt>
+              <dd>
+                {ev.allDay ? (
+                  <>
+                    {fmtDateTime(ev.window.opensAt)} – {fmtDateTime(ev.window.closesAt)}
+                  </>
+                ) : (
+                  <>
+                    {fmtTime(ev.window.opensAt)} – {fmtTime(ev.window.closesAt)}{" "}
+                    <span className="muted small">(late after {fmtTime(ev.window.lateAfter)})</span>
+                  </>
+                )}
+              </dd>
+            </div>
+          )}
+          {ev.slipRequired && ev.slipDeadline !== null && (
+            <div>
+              <dt>Permission slips due</dt>
+              <dd>{fmtDateTime(ev.slipDeadline)}</dd>
+            </div>
+          )}
+        </dl>
+        {ev.changeNote && <p className="note">{ev.changeNote}</p>}
+        {ev.htmlLink && (
+          <p className="small">
+            <a href={ev.htmlLink} target="_blank" rel="noreferrer">
+              Open in Google Calendar ↗
+            </a>
+          </p>
+        )}
+        <div className="stat-row" aria-label="Totals">
+          <Stat label="Attending" value={ev.counts.attending} />
+          <Stat label="Not attending" value={ev.counts.notAttending} />
+          <Stat label="No response" value={ev.counts.noResponse} />
+          <Stat label="Checked in" value={ev.counts.checkedIn} />
+          {ev.counts.slipsMissing !== null && <Stat label="Slips missing" value={ev.counts.slipsMissing} />}
+        </div>
+      </section>
+
+      {groups.map((g) => (
+        <section key={g.key} className="people-group" aria-labelledby={`grp-${g.key}`}>
+          <h2 id={`grp-${g.key}`}>
+            {g.title} <span className="count">{g.people.length}</span>
+          </h2>
+          {g.people.length === 0 ? (
+            <p className="muted small">Nobody.</p>
+          ) : (
+            <div className="table-wrap">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th scope="col">Name</th>
+                    <th scope="col">Responded</th>
+                    <th scope="col">Check-in</th>
+                    {ev.slipRequired && <th scope="col">Permission slip</th>}
+                  </tr>
+                </thead>
+                <tbody>
+                  {g.people.map((p) => (
+                    <PersonRow
+                      key={p.userId}
+                      ev={ev}
+                      p={p}
+                      admin={admin}
+                      busy={busy === `ci:${p.userId}` || busy === `slip:${p.userId}`}
+                      onCheckIn={() => checkIn(p)}
+                      onUndo={() => undoCheckIn(p)}
+                      onSlip={(s, label) => setSlip(p, s, label)}
+                      onClearSlip={() => clearSlip(p)}
+                    />
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      ))}
+    </>
+  );
+}
+
+function Stat({ label, value }: { label: string; value: number }) {
+  return (
+    <div className="stat">
+      <div className="stat-value">{value}</div>
+      <div className="stat-label">{label}</div>
+    </div>
+  );
+}
+
+function PersonRow(props: {
+  ev: EventDetail;
+  p: EventPerson;
+  admin: boolean;
+  busy: boolean;
+  onCheckIn: () => void;
+  onUndo: () => void;
+  onSlip: (s: "verified" | "rejected", label: string) => void;
+  onClearSlip: () => void;
+}) {
+  const { ev, p, admin, busy } = props;
+  const cancelled = ev.status === "cancelled";
+  return (
+    <tr>
+      <td>
+        <span className="person">
+          <Avatar src={p.avatar} name={p.name} />
+          <span>
+            <Link to={`/people/${encodeURIComponent(p.userId)}`}>{p.name}</Link>
+            {p.usergroups.length > 0 && <span className="muted small block">{p.usergroups.map((g) => `@${g}`).join(" ")}</span>}
+            {!p.expected && p.rsvp === null && <span className="muted small block">not on the roster</span>}
+          </span>
+        </span>
+      </td>
+      <td>
+        {p.respondedAt ? fmtDateTime(p.respondedAt) : <span className="muted">—</span>}
+        {p.changes > 1 && (
+          <Link className="small block" to={`/activity?event=${encodeURIComponent(ev.id)}&user=${encodeURIComponent(p.userId)}`}>
+            changed {p.changes - 1} time{p.changes - 1 === 1 ? "" : "s"}
+          </Link>
+        )}
+      </td>
+      <td>
+        {p.checkin ? (
+          <span className="badges">
+            <Badge tone="good" title={p.checkin.byEmail ? `Manual check-in by ${p.checkin.byEmail}` : undefined}>
+              ✔ {fmtTime(p.checkin.at)}
+            </Badge>
+            {p.checkin.late && <Badge tone="warn">Late</Badge>}
+            {p.checkin.method === "manual" && <Badge>Manual</Badge>}
+            {admin && (
+              <button type="button" className="btn-link small" disabled={busy} onClick={props.onUndo}>
+                Undo
+              </button>
+            )}
+          </span>
+        ) : admin && !cancelled ? (
+          <button type="button" className="btn btn-small" disabled={busy} onClick={props.onCheckIn} aria-label={`Check in ${p.name}`}>
+            Check in
+          </button>
+        ) : (
+          <span className="muted">—</span>
+        )}
+      </td>
+      {ev.slipRequired && (
+        <td>
+          <SlipCell {...props} />
+        </td>
+      )}
+    </tr>
+  );
+}
+
+function SlipCell({ p, admin, busy, onSlip, onClearSlip }: Parameters<typeof PersonRow>[0]) {
+  const s = p.slip;
+  const tone = !s ? (p.rsvp === "attending" ? "bad" : "neutral") : s.status === "verified" ? "good" : s.status === "submitted" ? "info" : "bad";
+  const label = !s ? "Missing" : s.status === "verified" ? "Verified" : s.status === "submitted" ? "Submitted" : "Rejected";
+  return (
+    <div className="slip">
+      <span className="badges">
+        <Badge tone={tone}>{label}</Badge>
+        {s?.fileIds.map((f, i) => (
+          <a key={f} href={driveUrl(f)} target="_blank" rel="noreferrer" className="small">
+            {s.fileIds.length > 1 ? `Photo ${i + 1}` : "Open in Drive"} ↗
+          </a>
+        ))}
+        {s && s.status === "verified" && s.fileIds.length === 0 && <span className="muted small">paper</span>}
+      </span>
+      {s?.note && <span className="muted small block">“{s.note}”</span>}
+      {admin && (
+        <span className="row-actions">
+          {!s && (
+            <button type="button" className="btn-link small" disabled={busy} onClick={() => onSlip("verified", "Paper slip marked received.")}>
+              Mark paper slip received
+            </button>
+          )}
+          {s?.status === "submitted" && (
+            <button type="button" className="btn-link small" disabled={busy} onClick={() => onSlip("verified", "Slip verified.")}>
+              Verify
+            </button>
+          )}
+          {s && s.status !== "rejected" && (
+            <button type="button" className="btn-link small danger" disabled={busy} onClick={() => onSlip("rejected", "Slip rejected; the student was asked for a new one.")}>
+              Reject
+            </button>
+          )}
+          {s && (
+            <button type="button" className="btn-link small" disabled={busy} onClick={onClearSlip}>
+              Clear
+            </button>
+          )}
+        </span>
+      )}
+    </div>
+  );
+}

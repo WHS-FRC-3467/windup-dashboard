@@ -1,0 +1,6 @@
+node_modules/
+dashboard/dist/
+.wrangler/
+.dev.vars
+*.log
+coverage/
