@@ -15,7 +15,7 @@ export async function listResponses(env: Env, eventId: string): Promise<Response
   return r.results;
 }
 
-type LockFields = Pick<EventRow, "type_id" | "start_at"> & Partial<Pick<EventRow, "responses_override" | "responses_override_at">>;
+type LockFields = Pick<EventRow, "type_id" | "start_at" | "end_at"> & Partial<Pick<EventRow, "responses_override" | "responses_override_at">>;
 
 /** When responses close per the event type's schedule, or null if the type has no lock. Ignores admin overrides. */
 export function lockTime(cfg: AppConfig, ev: Pick<EventRow, "type_id" | "start_at">): number | null {
@@ -25,11 +25,19 @@ export function lockTime(cfg: AppConfig, ev: Pick<EventRow, "type_id" | "start_a
 }
 
 /**
+ * When a reopen ends: reopened before the event starts -> at the start; reopened after it
+ * started (e.g. a meeting that locks at its start) -> when the event ends.
+ */
+export function reopenedUntil(ev: Pick<EventRow, "start_at" | "end_at"> & Pick<EventRow, "responses_override_at">): number {
+  return (ev.responses_override_at ?? 0) < ev.start_at ? ev.start_at : ev.end_at;
+}
+
+/**
  * When responses actually close, including an admin override:
- * reopened ('open') -> at the event start; closed early ('closed') -> when it was closed.
+ * reopened ('open') -> see reopenedUntil; closed early ('closed') -> when it was closed.
  */
 export function effectiveLockTime(cfg: AppConfig, ev: LockFields): number | null {
-  if (ev.responses_override === "open") return ev.start_at;
+  if (ev.responses_override === "open") return reopenedUntil(ev);
   if (ev.responses_override === "closed") return ev.responses_override_at ?? 0;
   return lockTime(cfg, ev);
 }
@@ -41,7 +49,7 @@ export function isLocked(cfg: AppConfig, ev: LockFields, now = Date.now()): bool
 
 /** True when an admin reopened responses after the scheduled lock passed. */
 export function isReopened(cfg: AppConfig, ev: LockFields, now = Date.now()): boolean {
-  if (ev.responses_override !== "open" || now >= ev.start_at) return false;
+  if (ev.responses_override !== "open" || now >= reopenedUntil(ev)) return false;
   const lt = lockTime(cfg, ev);
   return lt !== null && now >= lt;
 }

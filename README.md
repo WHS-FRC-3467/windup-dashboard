@@ -11,7 +11,8 @@ who actually showed up (rotating QR check-in) and who turned in a permission sli
 - **Competitions** (or any other event type) are posted a configurable lead time ahead to their own channel.
 - **Live posts** show who is attending; they update when the calendar event changes or is cancelled.
 - **Reminders** DM members of the roster's Slack user groups who haven't answered.
-- **Response lock** closes answers a configurable time before the event.
+- **Response lock** closes answers a configurable time before the event. Admins can reopen responses for any
+  event from the dashboard, even after it has started (open until it ends).
 - **Permission slips** are uploaded as photos inside Slack and saved to a per-event folder in the team Shared Drive.
 - **Check-in**: an admin displays a rotating QR code; students scan and sign in with Slack once.
 - **Dashboard** (Google sign-in, viewer/admin allowlists): events, activity log, per-person history,

@@ -52,18 +52,19 @@ async function recordJob(env: Env, job: string, key: string, at: number): Promis
  * the row is written only after a successful refresh, so failures retry next tick.
  */
 export async function refreshLockedPosts(env: Env, cfg: AppConfig, nowMs: number): Promise<number> {
-  // Types with a scheduled lock, plus any event an admin reopened (it locks again at its start).
+  // Types with a scheduled lock, plus any event an admin reopened (it locks again at its start, or
+  // at its end when reopened after it started).
   const typeIds = cfg.event_types.filter((t) => t.response_lock).map((t) => t.id);
   const typeFilter = typeIds.length ? `e.type_id IN (${typeIds.map((_, i) => `?${i + 2}`).join(",")}) OR ` : "";
   const rows = (
     await env.DB.prepare(
-      `SELECT e.id, e.type_id, e.start_at, e.responses_override, e.responses_override_at FROM events e
-        WHERE e.published_at IS NOT NULL AND e.status = 'scheduled' AND e.start_at > ?1
+      `SELECT e.id, e.type_id, e.start_at, e.end_at, e.responses_override, e.responses_override_at FROM events e
+        WHERE e.published_at IS NOT NULL AND e.status = 'scheduled' AND e.end_at > ?1
           AND (${typeFilter}e.responses_override = 'open')
           AND NOT EXISTS (SELECT 1 FROM job_runs j WHERE j.job = 'lock' AND j.run_key = e.id)`,
     )
       .bind(nowMs - 86_400_000, ...typeIds)
-      .all<Pick<EventRow, "id" | "type_id" | "start_at" | "responses_override" | "responses_override_at">>()
+      .all<Pick<EventRow, "id" | "type_id" | "start_at" | "end_at" | "responses_override" | "responses_override_at">>()
   ).results;
   let n = 0;
   for (const ev of rows) {
