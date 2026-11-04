@@ -57,6 +57,8 @@ Who may sign in is controlled by `access.admins` / `access.viewers` in the confi
 
 ## 4. Slack app
 
+0. Turn on **two-factor authentication** for your Slack account first. Without it Slack refuses to create
+   apps, with only a vague "Invalid app" / "Something went wrong" error, even for its own demo manifest.
 1. <https://api.slack.com/apps> → *Create New App* → *From a manifest* → pick the team workspace → paste `slack-app-manifest.yaml` **after replacing `REPLACE_ME_HOST` with `HOST`**.
 2. *Install to Workspace*.
 3. Collect:

@@ -1,6 +1,6 @@
 # Slack app manifest for Windham Watcher.
 # Create the app at https://api.slack.com/apps -> "Create New App" -> "From a manifest",
-# then replace REPLACE_ME_HOST with your Worker host (e.g. windham-watcher.team3467.workers.dev).
+# URLs point at the deployed Worker (https://windham-watcher.team3467.workers.dev); change them if you add a custom domain.
 display_information:
   name: Windham Watcher
   description: Team 3467 events, RSVPs, check-ins and permission slips.
@@ -11,7 +11,7 @@ features:
     always_online: true
 oauth_config:
   redirect_urls:
-    - https://REPLACE_ME_HOST/checkin/auth/slack/callback
+    - https://windham-watcher.team3467.workers.dev/checkin/auth/slack/callback
   scopes:
     bot:
       - chat:write          # post and update event messages, DMs
@@ -29,7 +29,7 @@ oauth_config:
 settings:
   interactivity:
     is_enabled: true
-    request_url: https://REPLACE_ME_HOST/slack/interactions
+    request_url: https://windham-watcher.team3467.workers.dev/slack/interactions
   org_deploy_enabled: false
   socket_mode_enabled: false
   token_rotation_enabled: false
