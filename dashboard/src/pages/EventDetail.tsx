@@ -60,7 +60,7 @@ export function EventDetailPage() {
     }
     void act(`slip:${p.userId}`, () => api(`${base}/slips/${encodeURIComponent(p.userId)}`, { method: "PUT", body: { status, note } }), label);
   };
-  const started = ev.startAt <= Date.now();
+  const ended = ev.endAt <= Date.now();
   const setResponses = (action: "reopen" | "close" | "reset", notify = false) =>
     act(
       "responses",
@@ -163,13 +163,18 @@ export function EventDetailPage() {
                     {ev.responsesOverride.state === "open" ? "🔓 Reopened" : "🔒 Closed early"}
                     {ev.responsesOverride.by && <> by {ev.responsesOverride.by}</>}
                     {ev.responsesOverride.at && <> · {fmtDateTime(ev.responsesOverride.at)}</>}
-                    {ev.responsesOverride.state === "open" && <span className="muted"> · open until the event starts</span>}
+                    {ev.responsesOverride.state === "open" && (
+                      <span className="muted">
+                        {" "}
+                        · open until the event {ev.responsesOverride.at !== null && ev.responsesOverride.at >= ev.startAt ? "ends" : "starts"}
+                      </span>
+                    )}
                   </div>
                 )}
               </dd>
             </div>
           )}
-          {admin && !cancelled && !started && (
+          {admin && !cancelled && !ended && (
             <div>
               <dt>Responses</dt>
               <dd>

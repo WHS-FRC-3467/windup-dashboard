@@ -45,7 +45,7 @@ describe("admin response override", () => {
 
   it("lock helpers honor the override", () => {
     const now = Date.now();
-    const ev = { type_id: "competition", start_at: now + DAY }; // 3d lock => already locked
+    const ev = { type_id: "competition", start_at: now + DAY, end_at: now + DAY + HOUR, responses_override_at: now }; // 3d lock => already locked
     expect(isLocked(cfg, ev, now)).toBe(true);
     expect(isLocked(cfg, { ...ev, responses_override: "open" as const }, now)).toBe(false);
     expect(isReopened(cfg, { ...ev, responses_override: "open" as const }, now)).toBe(true);
@@ -53,7 +53,7 @@ describe("admin response override", () => {
     // reopened events lock again at the start
     expect(isLocked(cfg, { ...ev, responses_override: "open" as const }, ev.start_at)).toBe(true);
     // closed early, before the scheduled lock
-    const later = { type_id: "competition", start_at: now + 10 * DAY };
+    const later = { type_id: "competition", start_at: now + 10 * DAY, end_at: now + 10 * DAY + HOUR };
     expect(isLocked(cfg, later, now)).toBe(false);
     expect(isLocked(cfg, { ...later, responses_override: "closed" as const, responses_override_at: now - 1 }, now)).toBe(true);
   });
@@ -102,10 +102,32 @@ describe("admin response override", () => {
     expect(notifyResponsesReopened).not.toHaveBeenCalled();
   });
 
-  it("is admin-only and refuses started or cancelled events and bad actions", async () => {
-    const id = await insertEvent(env, { start_at: Date.now() - HOUR, end_at: Date.now() + HOUR });
+  it("reopens any event type after it starts, until it ends", async () => {
+    const now = Date.now();
+    // meeting locks at its start (before_start: 0m), so it is already locked
+    const id = await insertEvent(env, { type_id: "meeting", start_at: now - HOUR, end_at: now + HOUR, message_ts: "1.3", channel_id: "C1" });
+    expect((await recordRsvp(env, cfg, id, "U1", "attending", "channel")).kind).toBe("locked");
+    const res = await call(`/api/events/${id}/responses`, { action: "reopen", notify: true });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: true, override: "open", locked: false, notified: 3 });
+    expect((await recordRsvp(env, cfg, id, "U1", "attending", "channel")).kind).toBe("recorded");
+    expect(await env.DB.prepare("SELECT late FROM response_log WHERE rejected = 0").first("late")).toBe(1);
+
+    const ev = await env.DB.prepare("SELECT * FROM events WHERE id = ?1").bind(id).first();
+    expect(effectiveLockTime(cfg, ev)).toBe(ev.end_at);
+    expect(isReopened(cfg, ev, now)).toBe(true);
+    expect(isLocked(cfg, ev, ev.end_at)).toBe(true);
+    expect(isReopened(cfg, ev, ev.end_at)).toBe(false);
+    // a reopen made before the start still ends at the start
+    expect(effectiveLockTime(cfg, { ...ev, responses_override_at: ev.start_at - 1 })).toBe(ev.start_at);
+  });
+
+  it("is admin-only and refuses ended or cancelled events and bad actions", async () => {
+    const id = await insertEvent(env, { start_at: Date.now() - 2 * HOUR, end_at: Date.now() - HOUR });
     expect((await call(`/api/events/${id}/responses`, { action: "reopen" }, "viewer@team3467.org")).status).toBe(403);
-    expect((await call(`/api/events/${id}/responses`, { action: "reopen" })).status).toBe(400);
+    const ended = await call(`/api/events/${id}/responses`, { action: "reopen" });
+    expect(ended.status).toBe(400);
+    expect(await ended.json()).toMatchObject({ error: "ended" });
     const c = await insertEvent(env, { status: "cancelled" });
     expect((await call(`/api/events/${c}/responses`, { action: "reopen" })).status).toBe(400);
     expect((await call(`/api/events/${id}/responses`, { action: "bogus" })).status).toBe(400);
