@@ -56,8 +56,8 @@ export class SlackClient {
     return this.call<{ ts: string; channel: string }>("chat.postMessage", { channel, text, blocks, unfurl_links: false, unfurl_media: false, ...extra });
   }
 
-  updateMessage(channel: string, ts: string, text: string, blocks?: Block[]) {
-    return this.call<{ ts: string; channel: string }>("chat.update", { channel, ts, text, blocks });
+  updateMessage(channel: string, ts: string, text: string, blocks?: Block[], extra: Record<string, unknown> = {}) {
+    return this.call<{ ts: string; channel: string }>("chat.update", { channel, ts, text, blocks, ...extra });
   }
 
   deleteMessage(channel: string, ts: string) {

@@ -376,7 +376,15 @@ function PersonRow(props: {
 
 function SlipCell({ p, admin, busy, onSlip, onClearSlip }: Parameters<typeof PersonRow>[0]) {
   const s = p.slip;
-  const tone = !s ? (p.rsvp === "attending" ? "bad" : "neutral") : s.status === "verified" ? "good" : s.status === "submitted" ? "info" : "bad";
+  if (!s && !p.slipNeeded) {
+    // Mentors, parents etc. who RSVP: tracked, but no permission slip is asked of them.
+    return (
+      <span className="muted small" title="Not in the event's student user groups, so no permission slip is required">
+        Not needed
+      </span>
+    );
+  }
+  const tone =!s ? (p.rsvp === "attending" ? "bad" : "neutral") : s.status === "verified" ? "good" : s.status === "submitted" ? "info" : "bad";
   const label = !s ? "Missing" : s.status === "verified" ? "Verified" : s.status === "submitted" ? "Submitted" : "Rejected";
   const files = s?.fileIds ?? [];
   return (

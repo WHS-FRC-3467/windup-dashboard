@@ -84,6 +84,14 @@ and `npm run build`; these are exactly what the deploy workflow runs.
 - **Slack messages**: never post a *new* message containing `<@U…>` mentions of the attendee
   lists (it pings everyone); post without names, then `chat.update` (see `publishEvent`).
   Escape user/calendar text with `esc()` in `src/slack/blocks.ts`.
+- **Slack event posts are "panels"**: the title header is a normal block, everything else goes in
+  one message attachment with a gold `#FFC000` bar (red when cancelled); see `toPanelMessage` in
+  `src/slack/blocks.ts`. Always send `attachments` with `chat.update` (or `[]` to clear them).
+- **Permission slips are for the roster only**: anyone can RSVP and is tracked, but only members
+  of the type's audience user groups are asked for slips, reminded, or counted as missing
+  (`slipRequiredFor` in `src/slack/roster.ts`; if the roster is empty, everyone is asked).
+- **Activity feed** merges `response_log` (RSVPs) and `slip_log` (uploads and mentor actions).
+  Record new slip actions with `logSlip()`. Pagination uses a string cursor `<at>_<r|s>_<id>`.
 - **QR tokens** sign the rotation length, event id and time slot; scans stay valid ≥ 60 s
   (`src/checkin/qr.ts`). Scans count only while an admin displays the code and within the window.
 - **Security**: every Slack request is signature-checked; dashboard routes use `requireViewer` /

@@ -9,6 +9,10 @@ import { formatWhen } from "../lib/time";
 export const ACTION_ATTEND = "rsvp_attend";
 export const ACTION_DECLINE = "rsvp_decline";
 
+/** Team gold (team3467.org) for the bar beside event posts; red when cancelled. */
+export const PANEL_COLOR = "#FFC000";
+export const PANEL_COLOR_CANCELLED = "#C62828";
+
 /** Slack limits. */
 export const SECTION_TEXT_LIMIT = 3000;
 const HEADER_LIMIT = 150;
@@ -24,6 +28,8 @@ export interface EventRenderInput {
   timezone: string;
   /** Event type label, e.g. "Team meeting". */
   typeName: string;
+  /** Optional emoji shown before the title, e.g. "🏆" (event type setting). */
+  emoji?: string;
   /** User ids, in response order. */
   attending: string[];
   notAttending: string[];
@@ -84,8 +90,8 @@ function strike(text: string): string {
 
 /** "*When:* …\n*Where:* …" lines (mrkdwn). */
 function detailLines(ev: EventForRender, tz: string): string[] {
-  const lines = [`*When:* ${formatWhen(tz, ev.start_at, ev.end_at, !!ev.all_day)}`];
-  if (ev.location) lines.push(`*Where:* ${esc(ev.location)}`);
+  const lines = [`📅 *When:* ${formatWhen(tz, ev.start_at, ev.end_at, !!ev.all_day)}`];
+  if (ev.location) lines.push(`📍 *Where:* ${esc(ev.location)}`);
   return lines;
 }
 
@@ -134,7 +140,11 @@ export function buildEventBlocks(input: EventRenderInput): { text: string; block
 
   blocks.push({
     type: "header",
-    text: { type: "plain_text", text: truncate(cancelled ? `❌ CANCELLED: ${ev.title}` : ev.title, HEADER_LIMIT), emoji: true },
+    text: {
+      type: "plain_text",
+      text: truncate(cancelled ? `❌ CANCELLED: ${ev.title}` : input.emoji ? `${input.emoji} ${ev.title}` : ev.title, HEADER_LIMIT),
+      emoji: true,
+    },
   });
 
   const details = detailLines(ev, tz);
@@ -210,4 +220,24 @@ export const LOCKED_TEXT = "🔒 Responses for this event are closed.";
 
 export function cancelledText(title: string, when: string): string {
   return `❌ *${esc(title)}* on ${when} has been cancelled.`;
+}
+
+/**
+ * Present an event post as a "panel": the title header stays a normal block on top, and the
+ * rest goes inside a message attachment, which Slack draws with a colored bar down the left
+ * (team gold; red when cancelled). Attachments are Slack's only way to frame a message.
+ */
+export function toPanelMessage(
+  msg: { text: string; blocks: Block[] },
+  opts: { cancelled?: boolean } = {},
+): { text: string; blocks: Block[]; attachments: Record<string, unknown>[] } {
+  const [first, ...rest] = msg.blocks;
+  const hasHeader = first?.type === "header";
+  const top = hasHeader ? [first] : [];
+  const body = hasHeader ? rest : msg.blocks;
+  return {
+    text: msg.text,
+    blocks: top,
+    attachments: [{ color: opts.cancelled ? PANEL_COLOR_CANCELLED : PANEL_COLOR, fallback: msg.text, blocks: body }],
+  };
 }
