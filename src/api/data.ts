@@ -7,7 +7,7 @@ import type { AppConfig, EventType } from "../config/schema";
 import { eventTypeById, parseDuration } from "../config/schema";
 import type { CheckinRow, EventRow, ResponseRow, SlipRow, SlackUserRow } from "../db/types";
 import { displayName } from "../db/types";
-import { isLocked, lockTime } from "../db/rsvp";
+import { isLocked, isReopened, lockTime } from "../db/rsvp";
 import { getExpectedResponders } from "../slack/roster";
 import { creditedHours } from "../lib/hours";
 import { checkinWindow } from "../checkin/record";
@@ -250,6 +250,10 @@ export async function getEventDetail(env: Env, cfg: AppConfig, ev: EventRow, now
     slipDeadline: reqSlip && t?.permission_slip ? ev.start_at - parseDuration(t.permission_slip.deadline_before) : null,
     checkinEnabled,
     lockAt: lockTime(cfg, ev),
+    responsesOverride: ev.responses_override
+      ? { state: ev.responses_override, by: ev.responses_override_by ?? null, at: ev.responses_override_at ?? null }
+      : null,
+    reopened: isReopened(cfg, ev),
     window: t?.checkin ? checkinWindow(cfg, ev) : null,
     people,
   };

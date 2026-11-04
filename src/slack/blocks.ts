@@ -30,6 +30,8 @@ export interface EventRenderInput {
   /** Expected responders who haven't answered. */
   noResponse: number;
   locked: boolean;
+  /** An admin reopened responses after the scheduled deadline. */
+  reopened?: boolean;
   /** Permission slip deadline (ms) or null when no slip is required. */
   slipDeadline: number | null;
 }
@@ -158,7 +160,10 @@ export function buildEventBlocks(input: EventRenderInput): { text: string; block
   }
 
   if (input.locked) blocks.push(context("🔒 Responses closed"));
-  else blocks.push(rsvpButtons(ev.id));
+  else {
+    if (input.reopened) blocks.push(context("🔓 Responses reopened"));
+    blocks.push(rsvpButtons(ev.id));
+  }
 
   blocks.push({ type: "divider" });
   blocks.push(section(formatNameList("✅ *Attending", input.attending)));

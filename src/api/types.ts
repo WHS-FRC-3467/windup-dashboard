@@ -84,7 +84,12 @@ export interface EventDetail extends EventSummary {
   slipRequired: boolean;
   slipDeadline: number | null;
   checkinEnabled: boolean;
+  /** Scheduled lock time from the event type (ignores admin overrides). */
   lockAt: number | null;
+  /** Admin override of the lock, if any. */
+  responsesOverride: { state: "open" | "closed"; by: string | null; at: number | null } | null;
+  /** Reopened by an admin after the scheduled lock passed. */
+  reopened: boolean;
   window: { opensAt: number; closesAt: number; lateAfter: number } | null;
   people: EventPerson[];
 }
@@ -201,8 +206,18 @@ export interface QrTokenResponse {
   url: string;
   token: string;
   slotEndsAt: number;
+  /** Config qr.rotation_seconds. */
+  rotationSeconds: number;
   displayExpiresAt: number;
   event: { id: string; title: string; start_at: number; end_at: number; all_day: boolean };
   window: { opensAt: number; closesAt: number; lateAfter: number };
   checkedInCount: number;
+}
+
+export interface ResponsesOverrideResult {
+  ok: true;
+  override: "open" | "closed" | null;
+  locked: boolean;
+  notified: number;
+  slackError: string | null;
 }

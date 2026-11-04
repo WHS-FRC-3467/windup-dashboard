@@ -3,7 +3,7 @@ import type { AppConfig } from "../config/schema";
 import { eventTypeById, parseDuration } from "../config/schema";
 import { getConfig } from "../config/load";
 import type { EventRow } from "../db/types";
-import { getEvent, isLocked, listResponses } from "../db/rsvp";
+import { getEvent, isLocked, isReopened, listResponses } from "../db/rsvp";
 import { eventFingerprint } from "../lib/fingerprint";
 import { formatWhen } from "../lib/time";
 import { SlackClient, type Block } from "./api";
@@ -38,6 +38,7 @@ export async function renderEventMessage(
     notAttending: responses.filter((r) => r.status === "not_attending").map((r) => r.user_id),
     noResponse: expected.filter((u) => !responded.has(u)).length,
     locked: isLocked(cfg, ev, now),
+    reopened: isReopened(cfg, ev, now),
     slipDeadline: slipDeadlineFor(cfg, ev),
   });
 }
