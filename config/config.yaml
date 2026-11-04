@@ -16,7 +16,7 @@ calendars:
 access:
   admins:
     - admin@team3467.org
-  viewers: [bhalsey@team3467.org]
+  viewers: [ bhalsey@team3467.org ]
 
 # Who is expected to respond. Members of these Slack user groups who have not
 # answered show as "No response" and get reminder DMs.
@@ -27,7 +27,7 @@ roster:
 
 # Permission slip photos are saved in a per-event folder inside this Shared Drive folder.
 slips:
-  drive_parent_folder: 1zMT1lmTU1eZRwcEn7xR7ctX7pmkGUt9G   # "E-SIGNED FORMS"
+  drive_parent_folder: 1zMT1lmTU1eZRwcEn7xR7ctX7pmkGUt9G # "E-SIGNED FORMS"
 
 # First matching type wins, so put the most specific types first.
 event_types:
@@ -35,8 +35,8 @@ event_types:
     name: Competition
     match:
       # e.g. "River Rage Offseason Event", "Week Zero Scrimmage", "NE District Championship"
-      title_contains: [offseason, scrimmage, competition, district, championship]
-      title_excludes: [meeting]
+      title_contains: [ offseason, scrimmage, competition, district, championship ]
+      title_excludes: [ meeting ]
     channel: C0B7ZJNV0CC
     publish:
       mode: lead_time
@@ -58,16 +58,16 @@ event_types:
       opens_before: 60m
       late_after: 30m
     counts_for_hours: true
-    all_day_hours_per_day: 8        # competitions are all-day events
+    all_day_hours_per_day: 8 # competitions are all-day events
 
   - id: meeting
     name: Team meeting
     match:
-      title_contains: [meeting]       # "Team Meeting - WHS"
-      title_excludes: [parent, "no 3467", "no meeting"]
+      title_contains: [ meeting ] # "Team Meeting - WHS"
+      title_excludes: [ parent, "no 3467", "no meeting" ]
     # All-day "NO 3467 Meeting (Elections)" entries cancel that day's meetings.
     blackout:
-      title_contains: ["no 3467 meeting", "no meeting"]
+      title_contains: [ "no 3467 meeting", "no meeting" ]
     channel: C0B7ZJNV0CC
     publish:
       mode: weekly
@@ -77,20 +77,20 @@ event_types:
       publish_late_additions: true
     reminders:
       - before: 24h
-    response_lock:
-      before_start: 0m
     checkin:
       enabled: true
-      opens_before: 30m
+      opens_before: 120m
       late_after: 10m
     counts_for_hours: true
+    response_lock:
+      before_start: 0m
 
   - id: outreach
     name: Outreach / other
     match:
       # e.g. "Season Kickoff", "WHS Club Fair Demo", "3467 Open House Night"
-      title_contains: [kickoff, demo, open house, outreach]
-      title_excludes: [meeting]
+      title_contains: [ kickoff, demo, open house, outreach ]
+      title_excludes: [ meeting ]
     channel: C0B7ZJNV0CC
     publish:
       mode: lead_time
