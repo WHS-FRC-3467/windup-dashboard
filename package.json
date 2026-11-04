@@ -1,0 +1,43 @@
+{
+  "name": "windham-watcher",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Windham Watcher: posts Google Calendar events to Slack with RSVP buttons, tracks attendance, check-ins and permission slips. Team 3467.",
+  "type": "module",
+  "scripts": {
+    "dev": "npm run build:dashboard && wrangler dev",
+    "dev:dashboard": "vite --config dashboard/vite.config.ts",
+    "build:dashboard": "vite build --config dashboard/vite.config.ts",
+    "build": "npm run build:dashboard",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p dashboard/tsconfig.json --noEmit",
+    "test": "vitest run",
+    "validate-config": "node --experimental-strip-types scripts/validate-config.ts",
+    "db:migrate:local": "wrangler d1 migrations apply windham-watcher --local",
+    "db:migrate:remote": "wrangler d1 migrations apply windham-watcher --remote",
+    "deploy": "npm run build && wrangler deploy",
+    "db:seed:local": "node scripts/seed-demo.mjs"
+  },
+  "dependencies": {
+    "hono": "^4.6.14",
+    "luxon": "^3.5.0",
+    "yaml": "^2.6.1",
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261103.1",
+    "@types/luxon": "^3.4.2",
+    "@types/node": "^22.10.2",
+    "@types/qrcode": "^1.5.5",
+    "@types/react": "^18.3.18",
+    "@types/react-dom": "^18.3.5",
+    "@vitejs/plugin-react": "^4.3.4",
+    "qrcode": "^1.5.4",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-router-dom": "^6.28.1",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.6",
+    "vitest": "^3.2.4",
+    "wrangler": "^4.20.0"
+  }
+}

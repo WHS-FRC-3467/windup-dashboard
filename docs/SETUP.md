@@ -1,0 +1,139 @@
+# Windham Watcher — Setup Guide
+
+This guide takes you from nothing to a running bot. Budget about an hour. You need admin access to:
+the **WHS-FRC-3467** GitHub org, the team **Slack** workspace, the team **Google Workspace**
+(calendar + the "E-SIGNED FORMS" Shared Drive), and a free **Cloudflare** account.
+
+Throughout, `HOST` means your Worker's hostname, e.g. `windham-watcher.<your-subdomain>.workers.dev`.
+
+---
+
+## 1. GitHub repository
+
+1. Create `WHS-FRC-3467/windham-watcher` (private is fine) and push this folder to `main`.
+2. Optional: publish these docs with GitHub Pages: **Settings → Pages → Deploy from a branch → `main` / `/docs`**.
+
+## 2. Cloudflare (Worker + database)
+
+```bash
+npm install
+npx wrangler login
+npx wrangler d1 create windham-watcher
+```
+
+1. Copy the printed `database_id` into `wrangler.toml` (`[[d1_databases]]`).
+2. Apply the schema and do a first deploy to learn your hostname:
+   ```bash
+   npm run db:migrate:remote
+   npm run deploy
+   ```
+3. Put the printed URL into `wrangler.toml` → `[vars] PUBLIC_BASE_URL` (no trailing slash). Commit.
+   (A custom domain such as `attendance.team3467.org` also works: Workers → your worker → Settings → Domains.)
+4. For automatic deploys, add two **GitHub Actions secrets** (repo → Settings → Secrets and variables → Actions):
+   - `CLOUDFLARE_ACCOUNT_ID`: Cloudflare dashboard → Workers & Pages → right sidebar.
+   - `CLOUDFLARE_API_TOKEN`: My Profile → API Tokens → *Create token* → template **Edit Cloudflare Workers**, then add the permission **Account → D1 → Edit**.
+
+From now on every push to `main` (including Settings saves from the dashboard) runs tests and deploys.
+
+## 3. Google Cloud
+
+Create (or reuse) a project at <https://console.cloud.google.com> under the team Workspace.
+
+**APIs:** APIs & Services → Library → enable **Google Calendar API** and **Google Drive API**.
+
+**Service account (reads the calendar, uploads permission slips):**
+1. IAM & Admin → Service accounts → *Create*. Name it `windham-watcher`. No roles needed.
+2. Keys → *Add key* → JSON. Keep this file safe; it becomes the `GOOGLE_SERVICE_ACCOUNT_JSON` secret.
+3. **Calendar:** in Google Calendar, open the team calendar's *Settings and sharing* → *Share with specific people* → add the service account email with **See all event details**. Copy the **Calendar ID** from *Integrate calendar* into `config/config.yaml → calendars`.
+4. **Permission slips:** the "E-SIGNED FORMS" folder is in a Shared Drive. Open that Shared Drive → *Manage members* → add the service account email as **Content manager**. The bot creates one sub-folder per event automatically (e.g. `2027-03-06 District Competition`).
+
+**Dashboard sign-in (OAuth client):**
+1. APIs & Services → OAuth consent screen → User type **Internal** (only `@team3467.org` accounts) or **External** if some viewers use other Google accounts. App name "Windham Watcher".
+2. Credentials → *Create credentials* → OAuth client ID → **Web application**.
+   Authorized redirect URI: `https://HOST/auth/google/callback`
+3. Keep the client ID and secret for step 5.
+
+Who may sign in is controlled by `access.admins` / `access.viewers` in the config, not by Google.
+
+## 4. Slack app
+
+1. <https://api.slack.com/apps> → *Create New App* → *From a manifest* → pick the team workspace → paste `slack-app-manifest.yaml` **after replacing `REPLACE_ME_HOST` with `HOST`**.
+2. *Install to Workspace*.
+3. Collect:
+   - **OAuth & Permissions → Bot User OAuth Token** (`xoxb-…`) → `SLACK_BOT_TOKEN`
+   - **Basic Information → Signing Secret** → `SLACK_SIGNING_SECRET`
+   - **Basic Information → Client ID / Client Secret** → `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET` (used by "Sign in with Slack" when students scan a check-in QR code)
+4. For **private** channels, invite the bot: `/invite @Windham Watcher`. Public channels work without an invite.
+5. Make sure the roster user groups exist (e.g. `@students`). Their ids (`S…`) are chosen on the Settings page, or found in Slack → People → User groups → the group → ⋮ → *Copy group ID*.
+
+## 5. GitHub token (lets Settings saves commit to the repo)
+
+GitHub → Settings → Developer settings → **Fine-grained tokens** → *Generate new token*:
+- Resource owner: **WHS-FRC-3467** (an org owner may need to approve it / allow fine-grained tokens)
+- Repository access: *Only select repositories* → `windham-watcher`
+- Permissions: **Contents → Read and write**
+- Expiration: up to a year — put a calendar reminder to rotate it.
+
+## 6. Worker secrets
+
+Run each and paste the value when prompted:
+
+```bash
+npx wrangler secret put SLACK_BOT_TOKEN
+npx wrangler secret put SLACK_SIGNING_SECRET
+npx wrangler secret put SLACK_CLIENT_ID
+npx wrangler secret put SLACK_CLIENT_SECRET
+npx wrangler secret put GOOGLE_SERVICE_ACCOUNT_JSON
+npx wrangler secret put GOOGLE_OAUTH_CLIENT_ID
+npx wrangler secret put GOOGLE_OAUTH_CLIENT_SECRET
+npx wrangler secret put SESSION_SECRET
+npx wrangler secret put GITHUB_TOKEN
+```
+
+For `SESSION_SECRET`, use a long random value, e.g. `openssl rand -base64 48` (or any 40+ random characters).
+For `GOOGLE_SERVICE_ACCOUNT_JSON`, paste the entire JSON key file contents on one line.
+
+## 7. Configure
+
+Edit `config/config.yaml` (or sign in to `https://HOST` as an admin and use **Settings**):
+- `calendars`: the team calendar id
+- `access.admins` / `access.viewers`: Google emails
+- `roster.default_usergroups`: Slack user group ids whose members should respond
+- each event type's `channel` (Slack channel id `C…`), match rules, publish schedule, reminders, lock, slips, check-in window
+
+Then on **Settings → Preview matching events** check that meetings and competitions are recognized and when each will be posted.
+
+## 8. Try it
+
+1. Dashboard → Events → pick an upcoming event → **Post now**. The post appears in its channel.
+2. Click **I will attend** in Slack → the post updates with your name, and **Activity** shows the sign-up.
+3. On a competition that needs a slip, the bot DMs an **Upload permission slip** button → upload a photo → it appears in the event's Drive folder and on the event page.
+4. During an event's check-in window, **Show check-in QR** → scan with a phone → sign in with Slack → ✅.
+
+## Local development
+
+```bash
+cp .dev.vars.example .dev.vars   # fill in values; PUBLIC_BASE_URL=http://localhost:8787
+npm run db:migrate:local
+npm run dev                      # Worker + built dashboard on http://localhost:8787
+npm run dev:dashboard            # optional: hot-reloading dashboard on :5173 (proxies the API)
+npm test
+```
+
+**Demo data (no Slack/Google needed):** `npm run db:seed:local` loads sample meetings, a competition with
+slips and check-ins, and students who changed answers. It also creates a local dashboard session: open
+<http://127.0.0.1:8787>, run `document.cookie = "att_dash=demo-admin-session; path=/"` in the browser
+console, and reload. Never run the seed against the remote database.
+
+Slack needs a public URL for buttons; use `npx cloudflared tunnel --url http://localhost:8787` and point a separate test Slack app at it.
+
+## Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| Buttons show "This app responded with an error" | Interactivity URL wrong, or `SLACK_SIGNING_SECRET` mismatch. Check `npx wrangler tail`. |
+| Nothing gets posted | Settings → Preview: does the event match a type? Is `publish` time reached? Is the bot able to post in the channel (private → invite it)? |
+| Slip upload fails with 403/404 | Add the service account to the Shared Drive as **Content manager**. |
+| Calendar errors 404 | Share the calendar with the service account email. |
+| Settings save says "not committed" | `GITHUB_TOKEN` expired or lacks Contents write; the change is still active. Re-save after fixing. |
+| "Not on the access list" | Add the email to `access.admins` or `access.viewers`. |

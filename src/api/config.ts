@@ -1,0 +1,110 @@
+/** Settings endpoints (admin): read, validate, preview, save + commit, Slack pickers. */
+import { Hono } from "hono";
+import { z } from "zod";
+import type { AppEnv } from "../env";
+import { requireAdmin, audit } from "../auth/session";
+import { getActiveConfig, recordConfigCommit, saveActiveConfig } from "../config/load";
+import { parseConfigYaml, roleForEmail } from "../config/schema";
+import { previewMatches } from "../jobs/preview";
+import { SlackClient } from "../slack/api";
+import { ApiError, jsonBody } from "./http";
+import { commitConfig } from "./github";
+import type { ConfigResponse, ConfigSaveResponse, SlackMeta } from "./types";
+
+export const configRoutes = new Hono<AppEnv>();
+// requireAdmin is applied per route: this router is mounted at the /api root.
+
+const YamlBody = z.object({ yaml: z.string().max(200_000) });
+
+configRoutes.get("/config", requireAdmin, async (c) => {
+  const active = await getActiveConfig(c.env);
+  const hist = await c.env.DB.prepare(
+    "SELECT version, source, updated_by, updated_at, commit_url FROM config_history ORDER BY id DESC LIMIT 20",
+  ).all<{ version: number; source: string; updated_by: string | null; updated_at: number; commit_url: string | null }>();
+  const body: ConfigResponse = {
+    yaml: active.yaml,
+    version: active.version,
+    updatedBy: active.updatedBy,
+    updatedAt: active.updatedAt,
+    commitUrl: active.commitUrl,
+    history: hist.results.map((h) => ({ version: h.version, source: h.source, updatedBy: h.updated_by, updatedAt: h.updated_at, commitUrl: h.commit_url })),
+  };
+  return c.json(body);
+});
+
+configRoutes.post("/config/validate", requireAdmin, async (c) => {
+  const { yaml } = await jsonBody(c, YamlBody);
+  const r = parseConfigYaml(yaml);
+  return c.json(r.ok ? { ok: true, errors: [] } : { ok: false, errors: r.errors });
+});
+
+configRoutes.post("/config/preview", requireAdmin, async (c) => {
+  const { yaml } = await jsonBody(c, YamlBody);
+  const r = parseConfigYaml(yaml);
+  if (!r.ok) throw new ApiError(400, "invalid_config", "The settings have errors.", { errors: r.errors });
+  try {
+    const items = await previewMatches(c.env, r.config);
+    return c.json({ items });
+  } catch (e) {
+    throw new ApiError(502, "preview_failed", `Couldn't read the calendar: ${(e as Error).message}`);
+  }
+});
+
+configRoutes.post("/config", requireAdmin, async (c) => {
+  const user = c.get("user")!;
+  const { yaml, baseVersion } = await jsonBody(c, YamlBody.extend({ baseVersion: z.number().int() }));
+  const parsed = parseConfigYaml(yaml);
+  if (!parsed.ok) throw new ApiError(400, "invalid_config", "The settings have errors.", { errors: parsed.errors });
+  if (roleForEmail(parsed.config, user.email) !== "admin") {
+    throw new ApiError(400, "invalid_config", `Saving this would remove your own admin access (${user.email}). Keep yourself in access.admins.`, {
+      errors: [`access.admins: must include ${user.email}`],
+    });
+  }
+
+  // Read straight from D1 (not the per-isolate cache) for the conflict check.
+  await getActiveConfig(c.env); // applies a newly deployed repo config first, if any
+  const cur = await c.env.DB.prepare("SELECT yaml, version FROM config WHERE id = 1").first<{ yaml: string; version: number }>();
+  if (!cur || cur.version !== baseVersion) {
+    throw new ApiError(409, "conflict", "Someone else saved first; reload to see their changes, then make yours again.", {
+      currentVersion: cur?.version ?? null,
+    });
+  }
+
+  const version = await saveActiveConfig(c.env, yaml, user.email);
+  await audit(c.env, user.email, "config_save", { version, baseVersion });
+
+  const commit = await commitConfig(c.env, cur.yaml, yaml, user.email);
+  let res: ConfigSaveResponse;
+  if (commit.committed) {
+    if (commit.sha && commit.url) await recordConfigCommit(c.env, version, commit.sha, commit.url);
+    res = { saved: true, version, committed: true, commitUrl: commit.url };
+  } else {
+    await audit(c.env, user.email, "config_commit_failed", { version, error: commit.error });
+    res = { saved: true, version, committed: false, commitError: commit.error };
+  }
+  return c.json(res);
+});
+
+configRoutes.get("/slack/meta", requireAdmin, async (c) => {
+  const out: SlackMeta = { channels: [], usergroups: [] };
+  const warnings: string[] = [];
+  const slack = SlackClient.fromEnv(c.env);
+  try {
+    out.channels = (await slack.conversationsList()).map((ch) => ({ id: ch.id, name: ch.name, isPrivate: !!ch.is_private }));
+    out.channels.sort((a, b) => a.name.localeCompare(b.name));
+  } catch (e) {
+    warnings.push(`Couldn't list Slack channels (${(e as Error).message}).`);
+  }
+  const ug = await c.env.DB.prepare("SELECT id, handle, name FROM usergroups ORDER BY handle").all<{ id: string; handle: string | null; name: string | null }>();
+  if (ug.results.length) {
+    out.usergroups = ug.results.map((g) => ({ id: g.id, handle: g.handle ?? g.id, name: g.name ?? g.handle ?? g.id }));
+  } else {
+    try {
+      out.usergroups = (await slack.usergroupsList()).usergroups.map((g) => ({ id: g.id, handle: g.handle, name: g.name }));
+    } catch (e) {
+      warnings.push(`Couldn't list Slack user groups (${(e as Error).message}).`);
+    }
+  }
+  if (warnings.length) out.warning = warnings.join(" ");
+  return c.json(out);
+});

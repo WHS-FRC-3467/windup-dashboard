@@ -1,0 +1,113 @@
+/**
+ * Session primitives shared by dashboard (Google) and check-in (Slack) sign-in.
+ * Sessions live in D1; the cookie holds only a random id.
+ */
+import type { Context, MiddlewareHandler } from "hono";
+import { getCookie, setCookie, deleteCookie } from "hono/cookie";
+import type { AppEnv, Env } from "../env";
+import { randomId } from "../lib/crypto";
+import { getConfig } from "../config/load";
+import { roleForEmail } from "../config/schema";
+
+export type SessionKind = "google" | "slack";
+
+export const COOKIE = { google: "att_dash", slack: "att_student" } as const;
+export const SESSION_TTL_MS = { google: 7 * 86_400_000, slack: 180 * 86_400_000 } as const;
+
+export interface SessionRow {
+  id: string;
+  kind: SessionKind;
+  subject: string;
+  name: string | null;
+  created_at: number;
+  expires_at: number;
+}
+
+export async function createSession(c: Context<AppEnv>, kind: SessionKind, subject: string, name: string | null): Promise<string> {
+  const id = randomId();
+  const now = Date.now();
+  const ttl = SESSION_TTL_MS[kind];
+  await c.env.DB.prepare("INSERT INTO sessions (id, kind, subject, name, created_at, expires_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)")
+    .bind(id, kind, subject, name, now, now + ttl)
+    .run();
+  setCookie(c, COOKIE[kind], id, {
+    httpOnly: true,
+    secure: true,
+    sameSite: "Lax",
+    path: "/",
+    maxAge: Math.floor(ttl / 1000),
+  });
+  return id;
+}
+
+export async function getSession(c: Context<AppEnv>, kind: SessionKind): Promise<SessionRow | null> {
+  const id = getCookie(c, COOKIE[kind]);
+  if (!id) return null;
+  const row = await c.env.DB.prepare("SELECT * FROM sessions WHERE id = ?1 AND kind = ?2").bind(id, kind).first<SessionRow>();
+  if (!row || row.expires_at < Date.now()) return null;
+  return row;
+}
+
+export async function destroySession(c: Context<AppEnv>, kind: SessionKind): Promise<void> {
+  const id = getCookie(c, COOKIE[kind]);
+  if (id) await c.env.DB.prepare("DELETE FROM sessions WHERE id = ?1").bind(id).run();
+  deleteCookie(c, COOKIE[kind], { path: "/" });
+}
+
+export async function purgeExpiredSessions(env: Env): Promise<void> {
+  const now = Date.now();
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM sessions WHERE expires_at < ?1").bind(now),
+    env.DB.prepare("DELETE FROM oauth_states WHERE expires_at < ?1").bind(now),
+  ]);
+}
+
+/**
+ * Dashboard auth. Role is recomputed from the current config on every request,
+ * so removing someone from the allowlist takes effect immediately.
+ */
+function requireRole(min: "viewer" | "admin"): MiddlewareHandler<AppEnv> {
+  return async (c, next) => {
+    const s = await getSession(c, "google");
+    if (!s) return c.json({ error: "unauthenticated" }, 401);
+    const role = roleForEmail(await getConfig(c.env), s.subject);
+    if (!role) return c.json({ error: "forbidden", message: "Your account is not on the dashboard allowlist." }, 403);
+    if (min === "admin" && role !== "admin") return c.json({ error: "forbidden", message: "Admins only." }, 403);
+    c.set("user", { email: s.subject, name: s.name, role });
+    await next();
+  };
+}
+
+export const requireViewer = requireRole("viewer");
+export const requireAdmin = requireRole("admin");
+
+export async function audit(env: Env, actor: string, action: string, detail?: unknown): Promise<void> {
+  await env.DB.prepare("INSERT INTO audit_log (actor, action, detail, at) VALUES (?1, ?2, ?3, ?4)")
+    .bind(actor, action, detail === undefined ? null : JSON.stringify(detail), Date.now())
+    .run();
+}
+
+/** Create a one-time OAuth state value. */
+export async function createOAuthState(env: Env, kind: string, redirect: string | null, nonce: string | null = null): Promise<string> {
+  const state = randomId(24);
+  await env.DB.prepare("INSERT INTO oauth_states (state, kind, redirect, nonce, expires_at) VALUES (?1, ?2, ?3, ?4, ?5)")
+    .bind(state, kind, redirect, nonce, Date.now() + 10 * 60_000)
+    .run();
+  return state;
+}
+
+/** Consume (delete) an OAuth state; returns it if valid. */
+export async function consumeOAuthState(env: Env, state: string, kind: string): Promise<{ redirect: string | null; nonce: string | null } | null> {
+  const row = await env.DB.prepare("SELECT redirect, nonce, expires_at FROM oauth_states WHERE state = ?1 AND kind = ?2")
+    .bind(state, kind)
+    .first<{ redirect: string | null; nonce: string | null; expires_at: number }>();
+  await env.DB.prepare("DELETE FROM oauth_states WHERE state = ?1").bind(state).run();
+  if (!row || row.expires_at < Date.now()) return null;
+  return { redirect: row.redirect, nonce: row.nonce };
+}
+
+/** Only allow same-site relative redirects ("/x"), never "//host" or absolute URLs. */
+export function safeRedirect(path: string | null | undefined, fallback = "/"): string {
+  if (!path || !path.startsWith("/") || path.startsWith("//") || path.includes("\\")) return fallback;
+  return path;
+}

@@ -1,0 +1,151 @@
+/**
+ * Dashboard sign-in with Google (OAuth 2.0 / OpenID Connect authorization code flow).
+ * Mounted at /auth.
+ *   GET  /auth/google/login?redirect=/path
+ *   GET  /auth/google/callback
+ *   POST /auth/logout
+ */
+import { Hono } from "hono";
+import type { AppEnv, Env } from "../env";
+import { getConfig } from "../config/load";
+import { roleForEmail } from "../config/schema";
+import { audit, consumeOAuthState, createOAuthState, createSession, destroySession, safeRedirect } from "../auth/session";
+import { base64urlDecodeToString, randomId } from "../lib/crypto";
+import { sameOriginOnly } from "./http";
+
+export const authRoutes = new Hono<AppEnv>();
+
+const GOOGLE_AUTH = "https://accounts.google.com/o/oauth2/v2/auth";
+const GOOGLE_TOKEN = "https://oauth2.googleapis.com/token";
+const GOOGLE_ISSUERS = new Set(["https://accounts.google.com", "accounts.google.com"]);
+
+export function googleRedirectUri(env: Env): string {
+  return `${env.PUBLIC_BASE_URL.replace(/\/+$/, "")}/auth/google/callback`;
+}
+
+export interface IdTokenClaims {
+  iss?: string;
+  aud?: string | string[];
+  exp?: number;
+  email?: string;
+  email_verified?: boolean | string;
+  name?: string;
+  nonce?: string;
+  sub?: string;
+}
+
+/**
+ * Decode the id_token payload. The token comes straight from Google's token endpoint over TLS
+ * (authenticated with our client secret), so per OIDC Core 3.1.3.7 the signature check may be skipped;
+ * the claims are still validated.
+ */
+export function decodeIdToken(idToken: string): IdTokenClaims | null {
+  const parts = idToken.split(".");
+  if (parts.length !== 3) return null;
+  try {
+    return JSON.parse(base64urlDecodeToString(parts[1])) as IdTokenClaims;
+  } catch {
+    return null;
+  }
+}
+
+export function validateClaims(claims: IdTokenClaims | null, env: Env, nonce: string | null, now = Date.now()): string | null {
+  if (!claims) return "Invalid ID token.";
+  const aud = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
+  if (!aud.includes(env.GOOGLE_OAUTH_CLIENT_ID)) return "ID token audience mismatch.";
+  if (!claims.iss || !GOOGLE_ISSUERS.has(claims.iss)) return "ID token issuer mismatch.";
+  if (!nonce || claims.nonce !== nonce) return "Sign-in nonce mismatch.";
+  if (typeof claims.exp === "number" && claims.exp * 1000 < now - 60_000) return "ID token expired.";
+  if (!claims.email) return "Google didn't share an email address.";
+  if (claims.email_verified !== true && claims.email_verified !== "true") return "Your Google email address isn't verified.";
+  return null;
+}
+
+const esc = (s: string) => s.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]!);
+
+function page(title: string, body: string): string {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(title)} · Windham Watcher</title>
+<style>
+:root{color-scheme:light dark;--bg:#f6f7f9;--fg:#1d2330;--card:#fff;--muted:#5b6475;--accent:#1f5fbf}
+@media (prefers-color-scheme:dark){:root{--bg:#12151b;--fg:#e6e9ef;--card:#1b2029;--muted:#9aa3b2;--accent:#6ea2ff}}
+body{margin:0;font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--fg);display:grid;place-items:center;min-height:100vh;padding:16px;box-sizing:border-box}
+main{background:var(--card);border-radius:12px;padding:28px 32px;max-width:460px;box-shadow:0 2px 12px rgba(0,0,0,.08)}
+h1{font-size:1.3rem;margin:0 0 12px}p{color:var(--muted)}a{color:var(--accent)}
+</style></head><body><main><h1>${esc(title)}</h1>${body}</main></body></html>`;
+}
+
+authRoutes.get("/google/login", async (c) => {
+  const redirect = safeRedirect(c.req.query("redirect"));
+  const nonce = randomId(16);
+  const state = await createOAuthState(c.env, "google", redirect, nonce);
+  const u = new URL(GOOGLE_AUTH);
+  u.searchParams.set("client_id", c.env.GOOGLE_OAUTH_CLIENT_ID);
+  u.searchParams.set("redirect_uri", googleRedirectUri(c.env));
+  u.searchParams.set("response_type", "code");
+  u.searchParams.set("scope", "openid email profile");
+  u.searchParams.set("state", state);
+  u.searchParams.set("nonce", nonce);
+  u.searchParams.set("prompt", "select_account");
+  return c.redirect(u.toString(), 302);
+});
+
+authRoutes.get("/google/callback", async (c) => {
+  const fail = (msg: string, status: 400 | 403 | 502 = 400) =>
+    c.html(page("Sign-in failed", `<p>${esc(msg)}</p><p><a href="/auth/google/login">Try again</a></p>`), status);
+
+  const err = c.req.query("error");
+  if (err) return fail(err === "access_denied" ? "Sign-in was cancelled." : `Google returned an error: ${err}`);
+  const code = c.req.query("code");
+  const stateParam = c.req.query("state");
+  if (!code || !stateParam) return fail("Missing sign-in parameters.");
+  const state = await consumeOAuthState(c.env, stateParam, "google");
+  if (!state) return fail("This sign-in link expired or was already used. Please try again.");
+
+  let idToken: string | undefined;
+  try {
+    const res = await fetch(GOOGLE_TOKEN, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        code,
+        client_id: c.env.GOOGLE_OAUTH_CLIENT_ID,
+        client_secret: c.env.GOOGLE_OAUTH_CLIENT_SECRET,
+        redirect_uri: googleRedirectUri(c.env),
+        grant_type: "authorization_code",
+      }).toString(),
+    });
+    const body = (await res.json()) as { id_token?: string; error?: string; error_description?: string };
+    if (!res.ok || !body.id_token) return fail(`Google sign-in failed: ${body.error_description ?? body.error ?? res.status}`, 502);
+    idToken = body.id_token;
+  } catch (e) {
+    return fail(`Couldn't reach Google: ${(e as Error).message}`, 502);
+  }
+
+  const claims = decodeIdToken(idToken);
+  const invalid = validateClaims(claims, c.env, state.nonce);
+  if (invalid) return fail(invalid);
+  const email = claims!.email!.trim().toLowerCase();
+  const name = claims!.name ?? null;
+
+  const role = roleForEmail(await getConfig(c.env), email);
+  if (!role) {
+    await audit(c.env, email, "signin_denied");
+    return c.html(
+      page(
+        "No access",
+        `<p>Your account (<strong>${esc(email)}</strong>) isn't on the Windham Watcher access list — ask an admin to add you.</p>
+         <p><a href="/auth/google/login">Use a different account</a></p>`,
+      ),
+      403,
+    );
+  }
+  await createSession(c, "google", email, name);
+  await audit(c.env, email, "signin", { role });
+  return c.redirect(safeRedirect(state.redirect), 302);
+});
+
+authRoutes.post("/logout", sameOriginOnly, async (c) => {
+  await destroySession(c, "google");
+  return c.json({ ok: true });
+});

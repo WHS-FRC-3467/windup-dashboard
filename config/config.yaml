@@ -1,0 +1,107 @@
+# Windham Watcher configuration.
+#
+# This file is the saved copy of the bot's settings. Admins can edit it from the
+# dashboard's Settings page (which commits here), or edit it directly and push.
+# Durations: "30m", "24h", "21d", "1w". Times: 24-hour "HH:MM" in `timezone`.
+#
+# REPLACE the placeholder ids (calendar, channels C..., user groups S...) during setup.
+
+timezone: America/New_York
+
+# Google Calendar ids to read (Calendar settings -> "Integrate calendar" -> Calendar ID).
+calendars:
+  - c_22c32bfaa6f2de88588a11344c0a26c31ff11d551d82534087b3ee07073210a6@group.calendar.google.com
+
+# Who may sign in to the dashboard (Google accounts).
+access:
+  admins:
+    - admin@team3467.org
+  viewers: []
+
+# Who is expected to respond. Members of these Slack user groups who have not
+# answered show as "No response" and get reminder DMs.
+roster:
+  default_usergroups:
+    - S0000STUDENTS
+  exclude_slack_users: []
+
+# Permission slip photos are saved in a per-event folder inside this Shared Drive folder.
+slips:
+  drive_parent_folder: 1zMT1lmTU1eZRwcEn7xR7ctX7pmkGUt9G   # "E-SIGNED FORMS"
+
+# First matching type wins, so put the most specific types first.
+event_types:
+  - id: competition
+    name: Competition
+    match:
+      # e.g. "River Rage Offseason Event", "Week Zero Scrimmage", "NE District Championship"
+      title_contains: [offseason, scrimmage, competition, district, championship]
+      title_excludes: [meeting]
+    channel: C0000COMPETE
+    publish:
+      mode: lead_time
+      lead: 21d
+      at: "09:00"
+    reminders:
+      - before: 7d
+      - before: 2d
+    response_lock:
+      before_start: 3d
+    permission_slip:
+      required: true
+      deadline_before: 7d
+      reminders:
+        - before: 3d
+        - before: 1d
+    checkin:
+      enabled: true
+      opens_before: 60m
+      late_after: 30m
+    counts_for_hours: true
+    all_day_hours_per_day: 8        # competitions are all-day events
+
+  - id: meeting
+    name: Team meeting
+    match:
+      title_contains: [meeting]       # "Team Meeting - WHS"
+      title_excludes: [parent, "no 3467", "no meeting"]
+    # All-day "NO 3467 Meeting (Elections)" entries cancel that day's meetings.
+    blackout:
+      title_contains: ["no 3467 meeting", "no meeting"]
+    channel: C0000MEETING
+    publish:
+      mode: weekly
+      day: sunday
+      at: "18:00"
+      horizon: 7d
+      publish_late_additions: true
+    reminders:
+      - before: 24h
+    response_lock:
+      before_start: 0m
+    checkin:
+      enabled: true
+      opens_before: 30m
+      late_after: 10m
+    counts_for_hours: true
+
+  - id: outreach
+    name: Outreach / other
+    match:
+      # e.g. "Season Kickoff", "WHS Club Fair Demo", "3467 Open House Night"
+      title_contains: [kickoff, demo, open house, outreach]
+      title_excludes: [meeting]
+    channel: C0000OUTREACH
+    publish:
+      mode: lead_time
+      lead: 7d
+      at: "09:00"
+    reminders:
+      - before: 2d
+    response_lock:
+      before_start: 0m
+    checkin:
+      enabled: true
+      opens_before: 30m
+      late_after: 15m
+    counts_for_hours: true

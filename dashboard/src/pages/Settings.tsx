@@ -1,0 +1,365 @@
+import { useEffect, useMemo, useState } from "react";
+import { parseConfigYaml } from "../../../src/config/schema";
+import type { ConfigResponse, ConfigSaveResponse, PreviewItemDto, SlackMeta } from "../../../src/api/types";
+import { api, ApiError, errorMessage } from "../api";
+import { Badge, ErrorBox, Loading, PageHeader, useApi, useMe } from "../components";
+import { fmtDateTime } from "../format";
+import { appendItem, editYaml, moveItem, readRaw, removeItem, setPath, type Path } from "../settings/yamlDoc";
+import { ListInput, MultiIdPicker, TextInput, type PickOption } from "../settings/fields";
+import { EventTypeEditor } from "../settings/EventTypeEditor";
+
+type Tab = "form" | "yaml";
+type SaveState = { kind: "idle" } | { kind: "saving" } | { kind: "done"; res: ConfigSaveResponse } | { kind: "error"; message: string; conflict?: boolean };
+
+export function SettingsPage() {
+  const me = useMe();
+  const cfg = useApi<ConfigResponse>("/api/config");
+  const meta = useApi<SlackMeta>("/api/slack/meta");
+  const [yaml, setYaml] = useState<string | null>(null);
+  const [tab, setTab] = useState<Tab>("form");
+  const [save, setSave] = useState<SaveState>({ kind: "idle" });
+  const [editError, setEditError] = useState<string | null>(null);
+
+  // Initialise the editor from the server copy (and after a reload).
+  useEffect(() => {
+    if (cfg.data) setYaml(cfg.data.yaml);
+  }, [cfg.data]);
+
+  const dirty = yaml !== null && cfg.data !== null && yaml !== cfg.data.yaml;
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
+
+  const validation = useMemo(() => (yaml === null ? null : parseConfigYaml(yaml)), [yaml]);
+  const raw = useMemo(() => (yaml === null ? null : readRaw(yaml)), [yaml]);
+
+  const channels: PickOption[] = useMemo(() => (meta.data?.channels ?? []).map((c) => ({ id: c.id, label: `#${c.name}${c.isPrivate ? " 🔒" : ""}` })), [meta.data]);
+  const usergroups: PickOption[] = useMemo(() => (meta.data?.usergroups ?? []).map((g) => ({ id: g.id, label: `@${g.handle}${g.name && g.name !== g.handle ? ` (${g.name})` : ""}` })), [meta.data]);
+
+  if (cfg.loading && !cfg.data) return <Loading />;
+  if (cfg.error && !cfg.data) return <ErrorBox message={cfg.error} onRetry={cfg.reload} />;
+  if (!cfg.data || yaml === null || !raw || !validation) return null;
+  const base = cfg.data;
+
+  const edit = (fn: Parameters<typeof editYaml>[1]) => {
+    try {
+      setYaml(editYaml(yaml, fn));
+      setEditError(null);
+      if (save.kind === "done" || save.kind === "error") setSave({ kind: "idle" });
+    } catch (e) {
+      setEditError(errorMessage(e));
+    }
+  };
+  const set = (path: Path, value: unknown) => edit((doc) => setPath(doc, path, value));
+
+  const doSave = async () => {
+    setSave({ kind: "saving" });
+    try {
+      const res = await api<ConfigSaveResponse>("/api/config", { method: "POST", body: { yaml, baseVersion: base.version } });
+      setSave({ kind: "done", res });
+      cfg.reload();
+    } catch (e) {
+      const errs = e instanceof ApiError && Array.isArray(e.body.errors) ? `: ${(e.body.errors as string[]).join("; ")}` : "";
+      setSave({ kind: "error", message: errorMessage(e) + errs, conflict: e instanceof ApiError && e.status === 409 });
+    }
+  };
+
+  const discard = () => {
+    if (dirty && !confirm("Discard your unsaved changes?")) return;
+    setYaml(base.yaml);
+    setSave({ kind: "idle" });
+  };
+
+  const r = raw.raw ?? {};
+  const types: any[] = Array.isArray(r.event_types) ? r.event_types : [];
+  const calendars: string[] = Array.isArray(r.calendars) ? r.calendars : [];
+
+  return (
+    <>
+      <PageHeader title="Settings">
+        <span className="muted small">
+          Version {base.version} · {base.updatedBy ?? "—"} · {fmtDateTime(base.updatedAt)}
+        </span>
+      </PageHeader>
+
+      <div className="tabs" role="tablist" aria-label="Editor">
+        <button type="button" role="tab" aria-selected={tab === "form"} onClick={() => setTab("form")}>
+          Form
+        </button>
+        <button type="button" role="tab" aria-selected={tab === "yaml"} onClick={() => setTab("yaml")}>
+          YAML
+        </button>
+      </div>
+
+      {meta.data?.warning && <div className="alert alert-warn">{meta.data.warning} You can still type ids by hand.</div>}
+      {editError && <ErrorBox message={editError} />}
+
+      {tab === "yaml" ? (
+        <div className="card">
+          <label htmlFor="yaml-editor" className="sr-only">
+            Configuration YAML
+          </label>
+          <textarea id="yaml-editor" className="yaml-editor mono" spellCheck={false} value={yaml} onChange={(e) => setYaml(e.target.value)} rows={30} />
+          <p className="hint">Comments are kept. Durations: "30m", "24h", "21d". Times are 24-hour "HH:MM" in the configured timezone.</p>
+        </div>
+      ) : raw.error ? (
+        <div className="alert alert-error" role="alert">
+          The YAML has a syntax error, so the form can't show it. Fix it in the YAML tab: {raw.error}
+        </div>
+      ) : (
+        <div className="settings-form">
+          <section className="card">
+            <h2>General</h2>
+            <div className="grid-2">
+              <TextInput label="Timezone" value={r.timezone} onChange={(v) => set(["timezone"], v)} placeholder="America/New_York" hint="IANA name, e.g. America/New_York" />
+              <ListInput label="Google Calendar ids" lines value={calendars} onChange={(v) => set(["calendars"], v)} hint="One per line." />
+            </div>
+          </section>
+
+          <section className="card">
+            <h2>Dashboard access</h2>
+            <div className="grid-2">
+              <ListInput label="Admins (can change settings, check-ins, slips)" lines value={r.access?.admins} onChange={(v) => set(["access", "admins"], v)} hint="Google account emails, one per line." />
+              <ListInput label="Viewers (read-only)" lines value={r.access?.viewers} onChange={(v) => set(["access", "viewers"], v)} />
+            </div>
+            {!(r.access?.admins ?? []).map((a: string) => a.toLowerCase()).includes(me.email.toLowerCase()) && (
+              <p className="alert alert-warn">You ({me.email}) aren't in the admin list; saving will be refused so you don't lock yourself out.</p>
+            )}
+          </section>
+
+          <section className="card">
+            <h2>Roster</h2>
+            <div className="grid-2">
+              <MultiIdPicker
+                label="Default user groups expected to respond"
+                value={r.roster?.default_usergroups}
+                options={usergroups}
+                onChange={(v) => set(["roster", "default_usergroups"], v)}
+                placeholder="S0123ABCD"
+              />
+              <ListInput
+                label="Exclude these Slack users"
+                value={r.roster?.exclude_slack_users}
+                onChange={(v) => set(["roster", "exclude_slack_users"], v)}
+                placeholder="U0123ABCD, U0456EFGH"
+                hint="Slack user ids that never count as “no response” (e.g. mentors in the student group)."
+              />
+            </div>
+          </section>
+
+          <section className="card">
+            <h2>Permission slips</h2>
+            <TextInput
+              label="Drive folder id"
+              mono
+              value={r.slips?.drive_parent_folder}
+              onChange={(v) => set(["slips"], v ? { drive_parent_folder: v } : undefined)}
+              hint="Per-event folders are created inside this folder."
+            />
+          </section>
+
+          <h2>Event types</h2>
+          <p className="muted small">The first type whose rules match a calendar event wins, so put the most specific types first.</p>
+          {types.map((t, i) => (
+            <EventTypeEditor
+              key={i}
+              index={i}
+              count={types.length}
+              t={t}
+              calendars={calendars}
+              channels={channels}
+              usergroups={usergroups}
+              set={set}
+              move={(to) => edit((doc) => moveItem(doc, ["event_types"], i, to))}
+              remove={() => edit((doc) => removeItem(doc, ["event_types"], i))}
+            />
+          ))}
+          <button
+            type="button"
+            className="btn"
+            onClick={() =>
+              edit((doc) =>
+                appendItem(doc, ["event_types"], {
+                  id: `type${types.length + 1}`,
+                  name: "New type",
+                  match: { title_contains: ["change me"] },
+                  channel: channels[0]?.id ?? "C0000000000",
+                  publish: { mode: "lead_time", lead: "7d", at: "09:00" },
+                  reminders: [{ before: "24h" }],
+                  checkin: { enabled: true, opens_before: "30m", late_after: "10m" },
+                  counts_for_hours: true,
+                }),
+              )
+            }
+          >
+            + Add event type
+          </button>
+        </div>
+      )}
+
+      <section className="card save-bar" aria-label="Validation and save">
+        {validation.ok ? (
+          <p className="ok-text">✔ Settings are valid.</p>
+        ) : (
+          <div role="alert">
+            <p className="error-text">Fix these before saving:</p>
+            <ul className="errors">
+              {validation.errors.map((e) => (
+                <li key={e}>
+                  <code>{e}</code>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        <div className="row-gap">
+          <button type="button" className="btn btn-primary" disabled={!dirty || !validation.ok || save.kind === "saving"} onClick={doSave}>
+            {save.kind === "saving" ? "Saving…" : "Save and commit"}
+          </button>
+          <button type="button" className="btn" disabled={!dirty} onClick={discard}>
+            Discard changes
+          </button>
+          {dirty && <Badge tone="warn">Unsaved changes</Badge>}
+        </div>
+        {save.kind === "done" &&
+          (save.res.committed ? (
+            <p className="alert alert-good">
+              Saved (version {save.res.version}) and committed
+              {save.res.commitUrl ? (
+                <>
+                  {" "}
+                  —{" "}
+                  <a href={save.res.commitUrl} target="_blank" rel="noreferrer">
+                    view commit ↗
+                  </a>
+                </>
+              ) : (
+                " (the repo already had this exact file)"
+              )}
+              .
+            </p>
+          ) : (
+            <p className="alert alert-warn">
+              Saved (version {save.res.version}) and active now, but not committed to GitHub: {save.res.commitError}
+            </p>
+          ))}
+        {save.kind === "error" && (
+          <div className="alert alert-error" role="alert">
+            <span>{save.message}</span>
+            {save.conflict && (
+              <button
+                type="button"
+                className="btn btn-small"
+                onClick={() => {
+                  if (confirm("Reload the latest settings? Your unsaved edits will be lost.")) {
+                    setSave({ kind: "idle" });
+                    cfg.reload();
+                  }
+                }}
+              >
+                Reload
+              </button>
+            )}
+          </div>
+        )}
+      </section>
+
+      <Preview yaml={yaml} valid={validation.ok} />
+
+      <section className="card">
+        <h2>History</h2>
+        <div className="table-wrap">
+          <table className="table">
+            <thead>
+              <tr>
+                <th scope="col">Version</th>
+                <th scope="col">Source</th>
+                <th scope="col">By</th>
+                <th scope="col">When</th>
+                <th scope="col">Commit</th>
+              </tr>
+            </thead>
+            <tbody>
+              {base.history.map((h) => (
+                <tr key={`${h.version}-${h.source}-${h.updatedAt}`}>
+                  <td>{h.version}</td>
+                  <td>{h.source === "repo" ? "Repo (deploy)" : "Dashboard"}</td>
+                  <td>{h.updatedBy ?? "—"}</td>
+                  <td>{fmtDateTime(h.updatedAt)}</td>
+                  <td>
+                    {h.commitUrl ? (
+                      <a href={h.commitUrl} target="_blank" rel="noreferrer">
+                        commit ↗
+                      </a>
+                    ) : (
+                      <span className="muted">—</span>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </>
+  );
+}
+
+function Preview({ yaml, valid }: { yaml: string; valid: boolean }) {
+  const [state, setState] = useState<{ loading: boolean; items: PreviewItemDto[] | null; error: string | null }>({ loading: false, items: null, error: null });
+  const run = async () => {
+    setState({ loading: true, items: null, error: null });
+    try {
+      const r = await api<{ items: PreviewItemDto[] }>("/api/config/preview", { method: "POST", body: { yaml } });
+      setState({ loading: false, items: r.items, error: null });
+    } catch (e) {
+      setState({ loading: false, items: null, error: errorMessage(e) });
+    }
+  };
+  const parsed = useMemo(() => {
+    const r = parseConfigYaml(yaml);
+    return r.ok ? new Map(r.config.event_types.map((t) => [t.id, t.name ?? t.id])) : new Map<string, string>();
+  }, [yaml]);
+  return (
+    <section className="card">
+      <div className="page-header">
+        <h2>Preview matching events</h2>
+        <button type="button" className="btn btn-small" disabled={!valid || state.loading} onClick={run}>
+          {state.loading ? "Checking calendar…" : "Run preview"}
+        </button>
+      </div>
+      <p className="muted small">Shows the next 60 days of calendar events and which type each matches with the settings above (saved or not).</p>
+      {state.error && <ErrorBox message={state.error} />}
+      {state.items &&
+        (state.items.length === 0 ? (
+          <div className="empty">No calendar events in the next 60 days.</div>
+        ) : (
+          <div className="table-wrap">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th scope="col">Start</th>
+                  <th scope="col">Calendar event</th>
+                  <th scope="col">Type</th>
+                  <th scope="col">Will be posted</th>
+                </tr>
+              </thead>
+              <tbody>
+                {state.items.map((i) => (
+                  <tr key={`${i.calendarId}/${i.gcalEventId}`} className={i.typeId ? undefined : "row-muted"}>
+                    <td className="nowrap">{fmtDateTime(i.start)}</td>
+                    <td>{i.title}</td>
+                    <td>{i.typeId ? parsed.get(i.typeId) ?? i.typeId : <span className="muted">no match</span>}</td>
+                    <td>{i.alreadyPublished ? <Badge tone="good">Already posted</Badge> : i.plannedPublishAt ? fmtDateTime(i.plannedPublishAt) : <span className="muted">—</span>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ))}
+    </section>
+  );
+}
