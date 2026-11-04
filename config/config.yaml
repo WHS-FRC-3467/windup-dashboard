@@ -37,6 +37,7 @@ qr:
 event_types:
   - id: competition
     name: Competition
+    emoji: "🏆"                    # shown before the title in Slack posts
     match:
       # e.g. "River Rage Offseason Event", "Week Zero Scrimmage", "NE District Championship"
       title_contains: [ offseason, scrimmage, competition, district, championship ]
@@ -66,6 +67,7 @@ event_types:
 
   - id: meeting
     name: Team meeting
+    emoji: "🔧"
     match:
       title_contains: [ meeting ] # "Team Meeting - WHS"
       title_excludes: [ parent, "no 3467", "no meeting" ]
@@ -91,6 +93,7 @@ event_types:
 
   - id: outreach
     name: Outreach / other
+    emoji: "📣"
     match:
       # e.g. "Season Kickoff", "WHS Club Fair Demo", "3467 Open House Night"
       title_contains: [ kickoff, demo, open house, outreach ]

@@ -57,6 +57,7 @@ export function EventTypeEditor({ index, count, t, calendars, channels, usergrou
       <div className="grid-2">
         <TextInput label="Id" mono value={t?.id} onChange={(v) => set(p("id"), v)} hint="lowercase letters, digits, - and _; stored on events, avoid renaming" />
         <TextInput label="Name" value={t?.name} onChange={(v) => set(p("name"), v)} placeholder={t?.id} />
+        <TextInput label="Emoji" value={t?.emoji} onChange={(v) => set(p("emoji"), v)} placeholder="🏆" hint="Shown before the event title in Slack posts. Optional." />
       </div>
 
       <fieldset>

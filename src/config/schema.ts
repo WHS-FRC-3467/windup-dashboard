@@ -63,6 +63,8 @@ export const EventType = z.object({
   id: z.string().regex(/^[a-z0-9_-]+$/, "lowercase letters, digits, - and _ only"),
   /** Human label, e.g. "Team meeting". Defaults to id. */
   name: z.string().optional(),
+  /** Emoji shown before the title in Slack posts, e.g. "🏆". */
+  emoji: z.string().max(16).optional(),
   match: MatchRule,
   /** Slack channel id (C...). */
   channel: z.string().regex(/^[CG][A-Z0-9]+$/, "Slack channel id, e.g. C0123ABCD"),

@@ -23,3 +23,15 @@ export async function getExpectedResponders(env: Env, cfg: AppConfig, typeId: st
   const exclude = new Set(cfg.roster.exclude_slack_users);
   return r.results.map((x) => x.user_id).filter((u) => !exclude.has(u));
 }
+
+/**
+ * Whether this person must hand in a permission slip for events of this type.
+ * Only expected responders (the type's student user groups) need one; mentors, parents and
+ * other non-roster people who RSVP are tracked but never asked. If the roster is empty
+ * (groups not configured or not synced yet) everyone who attends is asked, so slips are
+ * never skipped silently.
+ */
+export function slipRequiredFor(expected: ReadonlySet<string> | readonly string[], userId: string): boolean {
+  const set = expected instanceof Set ? expected : new Set(expected as readonly string[]);
+  return set.size === 0 || set.has(userId);
+}

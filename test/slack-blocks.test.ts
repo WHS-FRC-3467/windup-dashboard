@@ -74,7 +74,7 @@ describe("buildEventBlocks", () => {
     const { text, blocks } = buildEventBlocks(base({}, { status: "cancelled", change_note: "Time changed" }));
     expect(blocks[0]).toMatchObject({ type: "header", text: { text: "❌ CANCELLED: Team meeting" } });
     expect(actions(blocks)).toHaveLength(0);
-    expect(json(blocks)).toContain("~*When:*");
+    expect(json(blocks)).toContain("~📅 *When:*");
     expect(json(blocks)).not.toContain("Updated");
     expect(text).toMatch(/^CANCELLED/);
   });
@@ -116,5 +116,46 @@ describe("verifySlackSignature", () => {
     const ts = "1700000000";
     const sig = `v0=${await hmacHex(secret, `v0:${ts}:${body}`)}`;
     expect(await verifySlackSignature(secret, ts, sig, body, 1700000000 + 301)).toBe(false);
+  });
+});
+
+describe("toPanelMessage", () => {
+  const msg = {
+    text: "Team meeting",
+    blocks: [
+      { type: "header", text: { type: "plain_text", text: "🔧 Team meeting" } },
+      { type: "section", text: { type: "mrkdwn", text: "📅 *When:* now" } },
+      { type: "actions", elements: [] },
+    ],
+  };
+
+  it("keeps the header on top and puts the rest in a gold attachment", async () => {
+    const { toPanelMessage, PANEL_COLOR } = await import("../src/slack/blocks");
+    const p = toPanelMessage(msg);
+    expect(p.blocks).toEqual([msg.blocks[0]]);
+    expect(p.attachments).toEqual([{ color: PANEL_COLOR, fallback: "Team meeting", blocks: msg.blocks.slice(1) }]);
+    expect(PANEL_COLOR).toBe("#FFC000");
+  });
+
+  it("uses red for cancelled events", async () => {
+    const { toPanelMessage, PANEL_COLOR_CANCELLED } = await import("../src/slack/blocks");
+    expect(toPanelMessage(msg, { cancelled: true }).attachments[0].color).toBe(PANEL_COLOR_CANCELLED);
+  });
+
+  it("shows the type emoji before the title", async () => {
+    const { buildEventBlocks } = await import("../src/slack/blocks");
+    const now = Date.now();
+    const out = buildEventBlocks({
+      event: { id: "e", title: "Team Meeting - WHS", description: null, location: null, start_at: now, end_at: now + 3_600_000, all_day: 0, html_link: null, status: "scheduled", change_note: null },
+      timezone: "America/New_York",
+      typeName: "Team meeting",
+      emoji: "🔧",
+      attending: [],
+      notAttending: [],
+      noResponse: 0,
+      locked: false,
+      slipDeadline: null,
+    });
+    expect((out.blocks[0] as any).text.text).toBe("🔧 Team Meeting - WHS");
   });
 });

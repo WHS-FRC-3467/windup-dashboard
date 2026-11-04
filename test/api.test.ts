@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { Hono } from "hono";
 
-vi.mock("../src/slack/roster", () => ({ getExpectedResponders: vi.fn(async () => []) }));
+vi.mock("../src/slack/roster", async (orig) => ({ ...(await orig<typeof import("../src/slack/roster")>()), getExpectedResponders: vi.fn(async () => []) }));
 vi.mock("../src/slack/publish", () => ({ publishEvent: vi.fn(async () => {}), refreshEventMessage: vi.fn(async () => {}) }));
 vi.mock("../src/slack/jobs", () => ({ notifyResponsesReopened: vi.fn(async () => 0) }));
 vi.mock("../src/jobs/preview", () => ({ previewMatches: vi.fn(async () => []) }));

@@ -14,7 +14,7 @@ const insert = (table, row) => `INSERT INTO ${table} (${Object.keys(row).join(",
 const CAL = "c_22c32bfaa6f2de88588a11344c0a26c31ff11d551d82534087b3ee07073210a6@group.calendar.google.com";
 const WHS = "Windham High School, 64 London Bridge Rd, Windham, NH 03087";
 const sql = [
-  "DELETE FROM response_log; DELETE FROM responses; DELETE FROM checkins; DELETE FROM slips; DELETE FROM events;",
+  "DELETE FROM slip_log; DELETE FROM response_log; DELETE FROM responses; DELETE FROM checkins; DELETE FROM slips; DELETE FROM events;",
   "DELETE FROM slack_users; DELETE FROM usergroups; DELETE FROM usergroup_members; DELETE FROM sessions WHERE id = 'demo-admin-session';",
 ];
 
@@ -71,6 +71,14 @@ sql.push(insert("slips", { event_id: "ev-riverrage", user_id: "U02", status: "su
 sql.push(insert("slips", { event_id: "ev-riverrage", user_id: "U03", status: "rejected", drive_file_ids: '["demo-file-4"]', submitted_at: t("2026-10-13T21:00"), verified_by: "admin@team3467.org", verified_at: t("2026-10-14T18:00"), note: "Parent signature missing on page 2", updated_at: now }));
 for (const u of ["U01", "U02", "U04"]) sql.push(insert("checkins", { event_id: "ev-riverrage", user_id: u, checked_in_at: t("2026-10-24T07:45"), method: "qr", late: 0, by_email: null }));
 sql.push(insert("checkins", { event_id: "ev-riverrage", user_id: "U05", checked_in_at: t("2026-10-24T09:10"), method: "manual", late: 0, by_email: "admin@team3467.org" }));
+
+// Permission slip history (Activity page)
+const slipLog = (user_id, action, at, o = {}) => sql.push(insert("slip_log", { event_id: "ev-riverrage", user_id, action, files: null, note: null, by_email: null, at, ...o }));
+slipLog("U01", "submitted", t("2026-10-08T20:00"), { files: 2 });
+slipLog("U01", "verified", t("2026-10-09T18:00"), { by_email: "admin@team3467.org" });
+slipLog("U02", "submitted", t("2026-10-12T21:00"), { files: 1 });
+slipLog("U03", "submitted", t("2026-10-13T21:00"), { files: 1 });
+slipLog("U03", "rejected", t("2026-10-14T18:00"), { note: "Parent signature missing on page 2", by_email: "admin@team3467.org" });
 
 // Local dashboard session for admin@team3467.org
 sql.push(insert("sessions", { id: "demo-admin-session", kind: "google", subject: "admin@team3467.org", name: "Demo Admin", created_at: now, expires_at: now + 7 * 86_400_000 }));

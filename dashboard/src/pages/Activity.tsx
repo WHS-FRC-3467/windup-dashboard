@@ -25,7 +25,7 @@ export function ActivityPage() {
   }, [user, event, from, to]);
 
   const [items, setItems] = useState<ActivityItem[]>([]);
-  const [next, setNext] = useState<number | null>(null);
+  const [next, setNext] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
@@ -48,7 +48,7 @@ export function ActivityPage() {
     if (next === null) return;
     setLoading(true);
     try {
-      const r = await api<ActivityResponse>(`/api/activity?limit=100&before=${next}&${query}`);
+      const r = await api<ActivityResponse>(`/api/activity?limit=100&before=${encodeURIComponent(next)}&${query}`);
       setItems((cur) => [...cur, ...r.items]);
       setNext(r.nextBefore);
     } catch (e) {
@@ -132,14 +132,35 @@ export function ActivityPage() {
       ) : (
         <ol className="feed">
           {items.map((a) => (
-            <li key={a.id} className={`feed-item feed-${a.kind}`}>
+            <li key={a.key} className={`feed-item feed-${a.kind}`}>
               <Avatar src={a.avatar} name={a.userName} />
               <div className="feed-text">
                 <div>
                   <Link to={`/people/${encodeURIComponent(a.userId)}`}>
                     <strong>{a.userName}</strong>
                   </Link>{" "}
-                  {a.kind === "first" ? (
+                  {a.kind === "slip_submitted" ? (
+                    <>
+                      📝 uploaded a permission slip
+                      {a.slip?.files ? ` (${a.slip.files} photo${a.slip.files === 1 ? "" : "s"})` : ""} for{" "}
+                    </>
+                  ) : a.kind === "slip_verified" ? (
+                    <>
+                      ✅ had their permission slip <strong>verified</strong> for{" "}
+                    </>
+                  ) : a.kind === "slip_paper" ? (
+                    <>
+                      ✅ handed in a <strong>paper</strong> permission slip for{" "}
+                    </>
+                  ) : a.kind === "slip_rejected" ? (
+                    <>
+                      ⚠️ had their permission slip <strong>rejected</strong> for{" "}
+                    </>
+                  ) : a.kind === "slip_cleared" ? (
+                    <>
+                      had their permission slip status <strong>cleared</strong> for{" "}
+                    </>
+                  ) : a.kind === "first" ? (
                     <>
                       signed up as <strong>{label(a.action)}</strong> for{" "}
                     </>
@@ -158,6 +179,8 @@ export function ActivityPage() {
                 <div className="muted small">
                   <time dateTime={new Date(a.at).toISOString()}>{fmtDateTime(a.at)}</time>
                   {a.source === "reminder_dm" && " · from reminder DM"}
+                  {a.slip?.by && ` · by ${a.slip.by}`}
+                  {a.kind === "slip_rejected" && a.slip?.note && <span className="block">“{a.slip.note}”</span>}
                   {a.kind === "rejected_late" && (
                     <>
                       {" "}

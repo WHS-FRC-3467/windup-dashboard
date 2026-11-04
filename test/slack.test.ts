@@ -153,7 +153,11 @@ describe("publish", () => {
     expect(ev.fingerprint).toBeTruthy();
     const post = of(calls, "chat.postMessage")[0].body;
     expect(post.channel).toBe("C0MEETING");
-    expect(JSON.stringify(post.blocks)).toContain("No response yet: 3");
+    expect(JSON.stringify([post.blocks, post.attachments])).toContain("No response yet: 3");
+    // Title header on top, everything else inside a gold-barred attachment.
+    expect(post.blocks.map((b: any) => b.type)).toEqual(["header"]);
+    expect(post.attachments).toHaveLength(1);
+    expect(post.attachments[0].color).toBe("#FFC000");
 
     await publishEvent(env, id);
     expect(of(calls, "chat.postMessage")).toHaveLength(1);
@@ -166,7 +170,7 @@ describe("publish", () => {
     const upd = of(calls, "chat.update")[0].body;
     expect(upd.ts).toBe("1001.0001");
     expect(upd.text).toContain("reposted below");
-    expect(JSON.stringify(upd.blocks)).not.toContain("rsvp_attend");
+    expect(JSON.stringify([upd.blocks, upd.attachments])).not.toContain("rsvp_attend");
   });
 
   it("skips cancelled events and refresh is a no-op when unpublished", async () => {
@@ -215,8 +219,8 @@ describe("POST /slack/interactions", () => {
     expect(await env.DB.prepare("SELECT display_name FROM slack_users WHERE user_id = 'U2'").first("display_name")).toBe("Disp");
     const upd = of(calls, "chat.update")[0].body;
     expect(upd).toMatchObject({ channel: "C0MEETING", ts: "7.7" });
-    expect(JSON.stringify(upd.blocks)).toContain("Attending (1):* <@U2>");
-    expect(JSON.stringify(upd.blocks)).toContain("No response yet: 2");
+    expect(JSON.stringify([upd.blocks, upd.attachments])).toContain("Attending (1):* <@U2>");
+    expect(JSON.stringify([upd.blocks, upd.attachments])).toContain("No response yet: 2");
     const eph = of(calls, "chat.postEphemeral")[0].body;
     expect(eph).toMatchObject({ channel: "C0MEETING", user: "U2" });
     expect(eph.text).toContain("You're marked as attending");

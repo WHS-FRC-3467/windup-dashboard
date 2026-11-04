@@ -7,7 +7,7 @@ import { getEvent, isLocked, isReopened, listResponses } from "../db/rsvp";
 import { eventFingerprint } from "../lib/fingerprint";
 import { formatWhen } from "../lib/time";
 import { SlackClient, type Block } from "./api";
-import { buildEventBlocks, buildRepostedBlocks, cancelledText } from "./blocks";
+import { buildEventBlocks, buildRepostedBlocks, cancelledText, toPanelMessage } from "./blocks";
 import { getExpectedResponders } from "./roster";
 
 /** Permission slip deadline for an event, or null if its type doesn't require a slip. */
@@ -23,17 +23,18 @@ export async function renderEventMessage(
   ev: EventRow,
   now = Date.now(),
   opts: { omitNames?: boolean } = {},
-): Promise<{ text: string; blocks: Block[] }> {
+): Promise<{ text: string; blocks: Block[]; attachments: Record<string, unknown>[] }> {
   const type = eventTypeById(cfg, ev.type_id);
   // omitNames: a *new* message containing <@U> mentions would notify everyone listed (reposts),
   // so post without names first and add them with chat.update, which doesn't notify.
   const responses = opts.omitNames ? [] : await listResponses(env, ev.id);
   const expected = await getExpectedResponders(env, cfg, ev.type_id);
   const responded = new Set(responses.map((r) => r.user_id));
-  return buildEventBlocks({
+  const msg = buildEventBlocks({
     event: ev,
     timezone: cfg.timezone,
     typeName: type?.name ?? type?.id ?? ev.type_id,
+    emoji: type?.emoji,
     attending: responses.filter((r) => r.status === "attending").map((r) => r.user_id),
     notAttending: responses.filter((r) => r.status === "not_attending").map((r) => r.user_id),
     noResponse: expected.filter((u) => !responded.has(u)).length,
@@ -41,6 +42,8 @@ export async function renderEventMessage(
     reopened: isReopened(cfg, ev, now),
     slipDeadline: slipDeadlineFor(cfg, ev),
   });
+  // Gold bar down the left of the post (red when cancelled).
+  return toPanelMessage(msg, { cancelled: ev.status === "cancelled" });
 }
 
 /**
@@ -63,11 +66,11 @@ export async function publishEvent(env: Env, eventId: string, opts: { repost?: b
   const now = Date.now();
   const hasResponses = (await listResponses(env, ev.id)).length > 0;
   const msg = await renderEventMessage(env, cfg, ev, now, { omitNames: hasResponses });
-  const posted = await client.postMessage(type.channel, msg.text, msg.blocks);
+  const posted = await client.postMessage(type.channel, msg.text, msg.blocks, { attachments: msg.attachments });
   if (hasResponses) {
     const full = await renderEventMessage(env, cfg, ev, now);
     try {
-      await client.updateMessage(posted.channel ?? type.channel, posted.ts, full.text, full.blocks);
+      await client.updateMessage(posted.channel ?? type.channel, posted.ts, full.text, full.blocks, { attachments: full.attachments });
     } catch (e) {
       console.error(`publishEvent: could not fill names on repost of ${eventId}`, e);
     }
@@ -76,7 +79,7 @@ export async function publishEvent(env: Env, eventId: string, opts: { repost?: b
   if (ev.message_ts && ev.channel_id) {
     const old = buildRepostedBlocks(ev.title);
     try {
-      await client.updateMessage(ev.channel_id, ev.message_ts, old.text, old.blocks);
+      await client.updateMessage(ev.channel_id, ev.message_ts, old.text, old.blocks, { attachments: [] });
     } catch (e) {
       console.error(`publishEvent: could not update old message for ${eventId}`, e);
     }
@@ -97,7 +100,7 @@ export async function refreshEventMessage(env: Env, eventId: string): Promise<vo
   if (!ev?.message_ts || !ev.channel_id) return;
   const cfg = await getConfig(env);
   const msg = await renderEventMessage(env, cfg, ev);
-  await SlackClient.fromEnv(env).updateMessage(ev.channel_id, ev.message_ts, msg.text, msg.blocks);
+  await SlackClient.fromEnv(env).updateMessage(ev.channel_id, ev.message_ts, msg.text, msg.blocks, { attachments: msg.attachments });
   await env.DB.prepare("UPDATE events SET fingerprint = ?1 WHERE id = ?2").bind(eventFingerprint(ev), eventId).run();
 }
 
@@ -109,7 +112,7 @@ export async function announceCancellation(env: Env, eventId: string): Promise<v
   const client = SlackClient.fromEnv(env);
   const cancelled: EventRow = { ...ev, status: "cancelled" };
   const msg = await renderEventMessage(env, cfg, cancelled);
-  await client.updateMessage(ev.channel_id, ev.message_ts, msg.text, msg.blocks);
+  await client.updateMessage(ev.channel_id, ev.message_ts, msg.text, msg.blocks, { attachments: msg.attachments });
 
   let text = cancelledText(ev.title, formatWhen(cfg.timezone, ev.start_at, ev.end_at, !!ev.all_day));
   if (ev.change_note) text += ` Reason: ${ev.change_note}`;

@@ -8,7 +8,7 @@ import { eventTypeById, parseDuration } from "../config/schema";
 import type { CheckinRow, EventRow, ResponseRow, SlipRow, SlackUserRow } from "../db/types";
 import { displayName } from "../db/types";
 import { isLocked, isReopened, lockTime } from "../db/rsvp";
-import { getExpectedResponders } from "../slack/roster";
+import { getExpectedResponders, slipRequiredFor } from "../slack/roster";
 import { creditedHours } from "../lib/hours";
 import { checkinWindow } from "../checkin/record";
 import type {
@@ -182,7 +182,10 @@ export async function listEventSummaries(env: Env, cfg: AppConfig, q: EventQuery
     let slipsMissing: number | null = null;
     if (slipRequired(t)) {
       const sm = slipBy.get(ev.id);
-      slipsMissing = rs.filter((r) => r.status === "attending" && !["submitted", "verified"].includes(sm?.get(r.user_id) ?? "")).length;
+      // Only roster members (students) need slips; other attendees are tracked but not counted.
+      slipsMissing = rs.filter(
+        (r) => r.status === "attending" && slipRequiredFor(expected, r.user_id) && !["submitted", "verified"].includes(sm?.get(r.user_id) ?? ""),
+      ).length;
     }
     out.push({
       ...summaryBase(cfg, ev, now),
@@ -214,6 +217,7 @@ export async function getEventDetail(env: Env, cfg: AppConfig, ev: EventRow, now
 
   const ids = new Set<string>([...expected, ...respBy.keys(), ...checkBy.keys(), ...changeBy.keys()]);
   const user = await loadUsers(env, ids);
+  const reqSlip = slipRequired(t);
   const people: EventPerson[] = [...ids].map((id) => {
     const u = user(id);
     const r = respBy.get(id);
@@ -223,6 +227,7 @@ export async function getEventDetail(env: Env, cfg: AppConfig, ev: EventRow, now
       avatar: u.avatar,
       usergroups: u.usergroups,
       expected: expected.has(id),
+      slipNeeded: reqSlip && slipRequiredFor(expected, id),
       rsvp: r?.status ?? null,
       respondedAt: r?.responded_at ?? null,
       firstRespondedAt: r?.first_responded_at ?? null,
@@ -234,7 +239,6 @@ export async function getEventDetail(env: Env, cfg: AppConfig, ev: EventRow, now
   people.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
 
   const attending = people.filter((p) => p.rsvp === "attending");
-  const reqSlip = slipRequired(t);
   const checkinEnabled = !!t?.checkin?.enabled;
   return {
     ...summaryBase(cfg, ev, now),
@@ -243,7 +247,7 @@ export async function getEventDetail(env: Env, cfg: AppConfig, ev: EventRow, now
       notAttending: people.filter((p) => p.rsvp === "not_attending").length,
       noResponse: people.filter((p) => p.rsvp === null && p.expected).length,
       checkedIn: checks.results.length,
-      slipsMissing: reqSlip ? attending.filter((p) => !slipOk(slipBy.get(p.userId))).length : null,
+      slipsMissing: reqSlip ? attending.filter((p) => p.slipNeeded && !slipOk(slipBy.get(p.userId))).length : null,
     },
     description: ev.description,
     slipRequired: reqSlip,

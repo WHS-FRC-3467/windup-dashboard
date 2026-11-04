@@ -8,6 +8,7 @@ import { getEvent } from "../db/rsvp";
 import { DAY_MS, computePeopleStats, getEventDetail, listEventSummaries } from "./data";
 import { queryActivity } from "./activity";
 import { csvResponse, type Cell } from "./csv";
+import type { ActivityKind } from "./types";
 import { OptString, TimeParam, notFound, queryParams } from "./http";
 import { isoDate } from "../lib/time";
 
@@ -73,12 +74,23 @@ exportRoutes.get("/events/:file", async (c) => {
   );
 });
 
+const ACTIVITY_KIND_LABEL: Record<ActivityKind, string> = {
+  first: "First response",
+  changed: "Changed",
+  rejected_late: "Rejected (responses closed)",
+  slip_submitted: "Permission slip uploaded",
+  slip_verified: "Permission slip verified",
+  slip_paper: "Paper permission slip received",
+  slip_rejected: "Permission slip rejected",
+  slip_cleared: "Permission slip cleared",
+};
+
 exportRoutes.get("/activity.csv", async (c) => {
   const q = queryParams(c, z.object({ from: TimeParam, to: TimeParam, user: OptString, event: OptString }));
   const cfg = await getConfig(c.env);
   const tz = cfg.timezone;
   const rows: Cell[][] = [];
-  let before: number | undefined;
+  let before: string | undefined;
   // Page through everything in the range (capped to keep the Worker within limits).
   for (let i = 0; i < 50; i++) {
     const page = await queryActivity(c.env, { ...q, limit: 500, before });
@@ -89,16 +101,16 @@ exportRoutes.get("/activity.csv", async (c) => {
         a.userId,
         a.eventTitle,
         fmt(tz, a.eventStart),
-        a.kind === "first" ? "First response" : a.kind === "changed" ? "Changed" : "Rejected (responses closed)",
+        ACTIVITY_KIND_LABEL[a.kind],
         a.previous ? rsvpLabel(a.previous) : "",
-        rsvpLabel(a.action),
-        a.source,
+        a.action ? rsvpLabel(a.action) : a.slip?.files ? `${a.slip.files} photo${a.slip.files === 1 ? "" : "s"}` : (a.slip?.note ?? ""),
+        a.slip?.by ?? a.source,
       ]);
     }
     if (page.nextBefore === null) break;
     before = page.nextBefore;
   }
-  return csvResponse("activity.csv", ["Time", "Name", "Slack id", "Event", "Event start", "Kind", "From", "To", "Source"], rows);
+  return csvResponse("activity.csv", ["Time", "Name", "Slack id", "Event", "Event start", "Kind", "From", "To / details", "Source / by"], rows);
 });
 
 exportRoutes.get("/hours.csv", async (c) => {

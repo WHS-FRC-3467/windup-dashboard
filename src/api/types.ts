@@ -71,6 +71,8 @@ export interface EventPerson {
   avatar: string | null;
   usergroups: string[];
   expected: boolean;
+  /** This person must hand in a permission slip (slip-required event and on the student roster). */
+  slipNeeded: boolean;
   rsvp: Rsvp | null;
   respondedAt: number | null;
   firstRespondedAt: number | null;
@@ -94,13 +96,24 @@ export interface EventDetail extends EventSummary {
   people: EventPerson[];
 }
 
-export type ActivityKind = "first" | "changed" | "rejected_late";
+export type ActivityKind =
+  | "first"
+  | "changed"
+  | "rejected_late"
+  | "slip_submitted"
+  | "slip_verified"
+  | "slip_paper"
+  | "slip_rejected"
+  | "slip_cleared";
 
 export interface ActivityItem {
+  /** Unique across both logs, e.g. "r12" (RSVP) or "s5" (permission slip). */
+  key: string;
   id: number;
   at: number;
   kind: ActivityKind;
-  action: Rsvp;
+  /** RSVP answer; null for permission slip items. */
+  action: Rsvp | null;
   previous: Rsvp | null;
   source: string;
   late: boolean;
@@ -110,12 +123,14 @@ export interface ActivityItem {
   eventId: string;
   eventTitle: string;
   eventStart: number;
+  /** Permission slip details (slip_* kinds only). by = admin email, null when the student uploaded. */
+  slip: { files: number | null; note: string | null; by: string | null } | null;
 }
 
 export interface ActivityResponse {
   items: ActivityItem[];
   /** Pass as `before` to load the next page; null when there is nothing older. */
-  nextBefore: number | null;
+  nextBefore: string | null;
 }
 
 export interface PersonStats {

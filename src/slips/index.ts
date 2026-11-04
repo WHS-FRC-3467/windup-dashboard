@@ -9,6 +9,8 @@ import { eventTypeById, parseDuration, type AppConfig, type EventType } from "..
 import { SlackClient, type Block, type SlackFile } from "../slack/api";
 import { ensureEventFolder, uploadToDrive } from "../google/drive";
 import { formatShort, isoDate } from "../lib/time";
+import { logSlip } from "./log";
+import { getExpectedResponders, slipRequiredFor } from "../slack/roster";
 
 /** Action id of the "Upload permission slip" button (value = event id). Routed by src/slack/routes.ts. */
 export const SLIP_UPLOAD_ACTION = "slip_upload";
@@ -73,6 +75,8 @@ export async function promptForSlip(env: Env, eventId: string, userId: string): 
   if (!ev || ev.status === "cancelled") return;
   const cfg = await getConfig(env);
   if (!slipSettings(cfg, ev)) return;
+  // Only students (the type's roster groups) need slips; other attendees are just tracked.
+  if (!slipRequiredFor(await getExpectedResponders(env, cfg, ev.type_id), userId)) return;
   const slip = await loadSlip(env, eventId, userId);
   if (slip && (slip.status === "submitted" || slip.status === "verified")) return;
   const msg = slipPromptMessage(cfg, ev, slip);
@@ -235,6 +239,7 @@ export async function processSlipUpload(env: Env, eventId: string, userId: strin
       .run();
 
     const n = ids.length;
+    await logSlip(env, { eventId, userId, action: "submitted", files: n, at: now });
     await slack.postDm(userId, `✅ Got your permission slip for ${title} (${n} ${n === 1 ? "photo" : "photos"}). A mentor will verify it.`);
   } catch (e) {
     console.error("Permission slip upload failed", { eventId, userId }, e);
@@ -283,7 +288,9 @@ export async function runSlipReminders(env: Env, now: Date): Promise<void> {
           .bind(ev.id)
           .all<{ user_id: string; slip_status: SlipRow["status"] | null; slip_note: string | null }>()
       ).results;
+      const expected = new Set(await getExpectedResponders(env, cfg, ev.type_id));
       for (const u of users) {
+        if (!slipRequiredFor(expected, u.user_id)) continue;
         const slip = u.slip_status ? ({ status: u.slip_status, note: u.slip_note } as SlipRow) : null;
         const msg = slipPromptMessage(cfg, ev, slip, "Reminder: ");
         try {

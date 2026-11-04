@@ -12,6 +12,7 @@ import { getEvent, isLocked, lockTime } from "../db/rsvp";
 import { publishEvent, refreshEventMessage } from "../slack/publish";
 import { notifyResponsesReopened } from "../slack/jobs";
 import { notifySlipVerified, promptForSlip } from "../slips/index";
+import { logSlip } from "../slips/log";
 import { recordCheckin } from "../checkin/record";
 import { ApiError, OptString, TimeParam, jsonBody, jsonErrorHandler, notFound, queryParams, sameOriginOnly } from "./http";
 import { DAY_MS, computePeopleStats, getEventDetail, listEventSummaries } from "./data";
@@ -193,6 +194,22 @@ apiRoutes.put("/events/:id/slips/:userId", requireAdmin, async (c) => {
     .bind(id, userId, status, status === "rejected" ? null : now, verified ? user.email : null, verified ? now : null, note ?? null, now)
     .run();
   await audit(c.env, user.email, `slip_${status}`, { eventId: id, userId, note: note ?? null });
+  // History for the Activity page: a verify with no uploaded photos is a paper slip.
+  const row = await c.env.DB.prepare("SELECT drive_file_ids FROM slips WHERE event_id = ?1 AND user_id = ?2").bind(id, userId).first<{ drive_file_ids: string | null }>();
+  let photos = 0;
+  try {
+    photos = row?.drive_file_ids ? (JSON.parse(row.drive_file_ids) as string[]).length : 0;
+  } catch {
+    photos = 0;
+  }
+  await logSlip(c.env, {
+    eventId: id,
+    userId,
+    action: status === "verified" ? (photos > 0 ? "verified" : "paper") : status,
+    note: status === "rejected" ? (note ?? null) : null,
+    byEmail: user.email,
+    at: now,
+  });
   let warning: string | undefined;
   if (status === "rejected") {
     try {
@@ -217,6 +234,7 @@ apiRoutes.delete("/events/:id/slips/:userId", requireAdmin, async (c) => {
   await loadEvent(c, id);
   const r = await c.env.DB.prepare("DELETE FROM slips WHERE event_id = ?1 AND user_id = ?2").bind(id, userId).run();
   await audit(c.env, user.email, "slip_clear", { eventId: id, userId });
+  if (r.meta.changes > 0) await logSlip(c.env, { eventId: id, userId, action: "cleared", byEmail: user.email });
   return c.json({ ok: true, removed: r.meta.changes > 0 });
 });
 
@@ -229,7 +247,7 @@ export const ActivityQuery = z.object({
   from: TimeParam,
   to: TimeParam,
   limit: z.coerce.number().int().min(1).max(500).default(100),
-  before: z.coerce.number().int().positive().optional(),
+  before: z.string().regex(/^\d{1,15}_[rs]_\d{1,15}$/, "Invalid cursor").optional(),
 });
 
 apiRoutes.get("/activity", async (c) => {
