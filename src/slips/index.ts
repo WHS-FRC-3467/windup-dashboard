@@ -79,6 +79,31 @@ export async function promptForSlip(env: Env, eventId: string, userId: string): 
   await SlackClient.fromEnv(env).postDm(userId, msg.text, msg.blocks);
 }
 
+/**
+ * Tell the student their slip was verified by a mentor. Wording differs for an uploaded photo
+ * vs. a paper slip an admin marked as received. Returns false if nothing was sent.
+ */
+export async function notifySlipVerified(env: Env, eventId: string, userId: string): Promise<boolean> {
+  const ev = await loadEvent(env, eventId);
+  if (!ev || ev.status === "cancelled") return false;
+  const slip = await loadSlip(env, eventId, userId);
+  if (!slip || slip.status !== "verified") return false;
+  const cfg = await getConfig(env);
+  let uploaded = false;
+  try {
+    uploaded = !!slip.drive_file_ids && (JSON.parse(slip.drive_file_ids) as string[]).length > 0;
+  } catch {
+    uploaded = false;
+  }
+  const title = ev.title.replace(/[&<>]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[ch]!);
+  const when = formatShort(cfg.timezone, ev.start_at);
+  const text = uploaded
+    ? `✅ Your permission slip for *${title}* (${when}) has been verified by a mentor. You're all set!`
+    : `✅ A mentor received your paper permission slip for *${title}* (${when}). You're all set!`;
+  await SlackClient.fromEnv(env).postDm(userId, text.replace(/\*/g, ""), [{ type: "section", text: { type: "mrkdwn", text } }]);
+  return true;
+}
+
 /** Open the upload modal (file_input block) in response to the button. Must be called within 3s of the click. */
 export async function openSlipModal(env: Env, triggerId: string, eventId: string, userId: string): Promise<void> {
   const ev = await loadEvent(env, eventId);

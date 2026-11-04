@@ -42,6 +42,9 @@ See **[docs/SETUP.md](docs/SETUP.md)**. The design is described in [docs/PLAN.md
 
 ## Development
 
+Conventions, architecture notes and gotchas for anyone (or any AI coding agent) changing the code
+are in **[AGENTS.md](AGENTS.md)**. Claude Code also reads [CLAUDE.md](CLAUDE.md), which imports it.
+
 ```bash
 npm install
 npm test            # unit + integration tests (in-memory SQLite)

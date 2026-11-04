@@ -378,41 +378,51 @@ function SlipCell({ p, admin, busy, onSlip, onClearSlip }: Parameters<typeof Per
   const s = p.slip;
   const tone = !s ? (p.rsvp === "attending" ? "bad" : "neutral") : s.status === "verified" ? "good" : s.status === "submitted" ? "info" : "bad";
   const label = !s ? "Missing" : s.status === "verified" ? "Verified" : s.status === "submitted" ? "Submitted" : "Rejected";
+  const files = s?.fileIds ?? [];
   return (
-    <div className="slip">
-      <span className="badges">
+    <div className="slip-cell">
+      <div className="slip-status">
         <Badge tone={tone}>{label}</Badge>
-        {s?.fileIds.map((f, i) => (
-          <a key={f} href={driveUrl(f)} target="_blank" rel="noreferrer" className="small">
-            {s.fileIds.length > 1 ? `Photo ${i + 1}` : "Open in Drive"} ↗
-          </a>
-        ))}
-        {s && s.status === "verified" && s.fileIds.length === 0 && <span className="muted small">paper</span>}
-      </span>
-      {s?.note && <span className="muted small block">“{s.note}”</span>}
+        {s && s.status === "verified" && files.length === 0 && <span className="muted small">paper copy</span>}
+      </div>
+      {files.length > 0 && (
+        <div className="slip-files small">
+          {files.map((f, i) => (
+            <a key={f} href={driveUrl(f)} target="_blank" rel="noreferrer">
+              {files.length > 1 ? `Photo ${i + 1}` : "View photo"} ↗
+            </a>
+          ))}
+        </div>
+      )}
+      {s?.note && <div className="muted small">“{s.note}”</div>}
       {admin && (
-        <span className="row-actions">
+        <div className="slip-actions">
           {!s && (
-            <button type="button" className="btn-link small" disabled={busy} onClick={() => onSlip("verified", "Paper slip marked received.")}>
-              Mark paper slip received
+            <button type="button" className="btn btn-xs" disabled={busy} onClick={() => onSlip("verified", "Paper slip marked received.")}>
+              Paper slip received
             </button>
           )}
           {s?.status === "submitted" && (
-            <button type="button" className="btn-link small" disabled={busy} onClick={() => onSlip("verified", "Slip verified.")}>
+            <button
+              type="button"
+              className="btn btn-xs btn-primary"
+              disabled={busy}
+              onClick={() => onSlip("verified", `Slip verified. ${p.name} was sent a DM.`)}
+            >
               Verify
             </button>
           )}
           {s && s.status !== "rejected" && (
-            <button type="button" className="btn-link small danger" disabled={busy} onClick={() => onSlip("rejected", "Slip rejected; the student was asked for a new one.")}>
+            <button type="button" className="btn btn-xs btn-danger-outline" disabled={busy} onClick={() => onSlip("rejected", "Slip rejected; the student was asked for a new one.")}>
               Reject
             </button>
           )}
           {s && (
-            <button type="button" className="btn-link small" disabled={busy} onClick={onClearSlip}>
+            <button type="button" className="btn btn-xs btn-ghost" disabled={busy} onClick={onClearSlip} title="Remove the status so it shows as missing">
               Clear
             </button>
           )}
-        </span>
+        </div>
       )}
     </div>
   );

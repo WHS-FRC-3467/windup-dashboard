@@ -135,7 +135,9 @@ Slack needs a public URL for buttons; use `npx cloudflared tunnel --url http://l
 |---|---|
 | Buttons show "This app responded with an error" | Interactivity URL wrong, or `SLACK_SIGNING_SECRET` mismatch. Check `npx wrangler tail`. |
 | Nothing gets posted | Settings → Preview: does the event match a type? Is `publish` time reached? Is the bot able to post in the channel (private → invite it)? |
+| Slip upload DMs "Upload failed"; logs say "Google Drive API has not been used in project … or it is disabled" | Enable the **Google Drive API** in the Google Cloud project (APIs & Services → Library), wait a few minutes, retry. |
 | Slip upload fails with 403/404 | Add the service account to the Shared Drive as **Content manager**. |
+| Anything else failing silently | Run `npx wrangler tail windham-watcher --format pretty` and retry; errors are logged with the reason. |
 | Calendar errors 404 | Share the calendar with the service account email. |
 | Settings save says "not committed" | `GITHUB_TOKEN` expired or lacks Contents write; the change is still active. Re-save after fixing. |
 | "Not on the access list" | Add the email to `access.admins` or `access.viewers`. |

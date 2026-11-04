@@ -5,12 +5,12 @@ vi.mock("../src/slack/roster", () => ({ getExpectedResponders: vi.fn(async () =>
 vi.mock("../src/slack/publish", () => ({ publishEvent: vi.fn(async () => {}), refreshEventMessage: vi.fn(async () => {}) }));
 vi.mock("../src/slack/jobs", () => ({ notifyResponsesReopened: vi.fn(async () => 0) }));
 vi.mock("../src/jobs/preview", () => ({ previewMatches: vi.fn(async () => []) }));
-vi.mock("../src/slips/index", () => ({ promptForSlip: vi.fn(async () => {}) }));
+vi.mock("../src/slips/index", () => ({ promptForSlip: vi.fn(async () => {}), notifySlipVerified: vi.fn(async () => true) }));
 
 import { getExpectedResponders } from "../src/slack/roster";
 import { publishEvent } from "../src/slack/publish";
 import { previewMatches } from "../src/jobs/preview";
-import { promptForSlip } from "../src/slips/index";
+import { notifySlipVerified, promptForSlip } from "../src/slips/index";
 import { apiRoutes } from "../src/api/routes";
 import { authRoutes } from "../src/api/auth";
 import { csvCell, toCsv } from "../src/api/csv";
@@ -218,6 +218,7 @@ describe("admin event actions", () => {
     expect((await call(`/api/events/${id}/slips/U9`, { method: "PUT", body: { status: "verified" }, as: ADMIN })).status).toBe(200);
     let slip = await env.DB.prepare("SELECT * FROM slips WHERE event_id = ?1 AND user_id = 'U9'").bind(id).first();
     expect(slip).toMatchObject({ status: "verified", verified_by: ADMIN, drive_file_ids: null });
+    expect(notifySlipVerified).toHaveBeenCalledWith(env, id, "U9");
 
     // Reject asks the student again.
     expect((await call(`/api/events/${id}/slips/U9`, { method: "PUT", body: { status: "rejected", note: "Unsigned" }, as: ADMIN })).status).toBe(200);
