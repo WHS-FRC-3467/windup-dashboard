@@ -1,0 +1,117 @@
+# AGENTS.md: guide for coding agents working on Windham Watcher
+
+Windham Watcher is FRC Team 3467's (Windham Windup) attendance bot. It reads the team Google
+Calendar, posts events to Slack with **I will attend / I will not make it** buttons, logs every
+answer and change of answer, runs rotating-QR check-in, collects permission-slip photos into a
+Shared Drive, and serves an admin/viewer dashboard. Product decisions and their rationale live in
+[docs/PLAN.md](docs/PLAN.md); setup of the external accounts is in [docs/SETUP.md](docs/SETUP.md).
+
+**Production:** https://windham-watcher.team3467.workers.dev (Cloudflare Worker + D1), repo
+`WHS-FRC-3467/windham-watcher`. **Every push to `main` deploys to production** via
+`.github/workflows/deploy.yml` (validate config → typecheck → tests → build → D1 migrations →
+`wrangler deploy`). Treat `main` as live: real students get Slack DMs from this bot.
+
+## Commands
+
+```bash
+npm install
+npm test                  # vitest, ~2 s; in-memory SQLite stands in for D1
+npm run typecheck         # Worker + dashboard (two tsconfigs)
+npm run validate-config   # checks config/config.yaml against the schema
+npm run build             # builds the dashboard into dashboard/dist (served by the Worker)
+npm run dev               # local Worker on :8787 (needs .dev.vars; see .dev.vars.example)
+npm run db:migrate:local  # apply migrations to the local D1
+npm run db:seed:local     # demo data + admin session cookie att_dash=demo-admin-session (LOCAL ONLY)
+npx wrangler tail windham-watcher --format pretty   # live production logs, for debugging
+```
+
+Before saying a change is done, run `npm test`, `npm run typecheck`, `npm run validate-config`
+and `npm run build`; these are exactly what the deploy workflow runs.
+
+## Layout
+
+| Path | What it is |
+|---|---|
+| `src/index.ts` | Hono app: routes + the 5-minute cron entry (`scheduled`) |
+| `src/config/schema.ts` | **The config schema (zod)**, shared by Worker, dashboard and CI. Defaults live here. |
+| `src/config/load.ts` | Active config: D1 `config` table, refreshed from the bundled `config/config.yaml` when a deploy changes it |
+| `src/db/` | Row types, RSVP recording and lock logic (`recordRsvp`, `isLocked`, `effectiveLockTime`) |
+| `src/slack/` | Slack Web API client, Block Kit messages, button/modal handling, reminders, roster |
+| `src/google/` | Service-account auth (WebCrypto JWT), Calendar listing, event matching, Drive uploads |
+| `src/jobs/` | Cron: calendar sync, blackout dates, weekly/lead-time publishing, lock re-render |
+| `src/checkin/` | Rotating QR tokens, student check-in pages (server-rendered HTML), Sign in with Slack |
+| `src/slips/` | Permission slip prompt/modal/upload/reminders/verified DM |
+| `src/api/` | Dashboard JSON API, Google sign-in, CSV export, GitHub commit of config |
+| `src/auth/session.ts` | Sessions (cookies `att_dash` for dashboard, `att_student` for check-in), role checks, audit log |
+| `dashboard/` | React + Vite SPA (dark/gold team theme in `dashboard/src/styles.css`) |
+| `migrations/` | D1 schema, applied in order by the deploy workflow |
+| `config/config.yaml` | Bot settings (event types, channels, schedules, access lists) |
+| `test/` | Vitest suites; `test/helpers/d1.ts` (D1 shim) and `test/helpers/config.ts` (test config) |
+
+## How the pieces fit
+
+- **Cron (every 5 min)** → `runScheduledJobs`: sync calendars → publish due events → re-render
+  posts whose response lock passed → RSVP reminders → slip reminders → hourly roster refresh →
+  daily session purge. Each step is isolated in try/catch; the function must never throw.
+- **Slack buttons** → `POST /slack/interactions` (signature-verified). Slack needs a 200 within
+  **3 seconds**, so slow work goes in `c.executionCtx.waitUntil(...)`.
+- **Dashboard** → same Worker serves `/api/*`, `/auth/*`, `/checkin*`, `/slack/*`; everything else
+  is the SPA from `dashboard/dist` (`wrangler.toml` `[assets]`, `run_worker_first`).
+- **Config flow** → Settings page saves to D1 (applies immediately) **and commits
+  `config/config.yaml` to GitHub**, which triggers a deploy. Editing the YAML in the repo works
+  too; on deploy the bundled file replaces the active config if its hash changed.
+
+## Rules and conventions
+
+- **Pull before you push.** The dashboard commits config changes to `main` on its own
+  (`config: update from dashboard by …`). Always `git fetch` and `git pull --rebase` before
+  pushing, and keep both sides' edits when `config/config.yaml` conflicts.
+- **Config changes start in the schema.** New setting → add it to `src/config/schema.ts` with a
+  default (so existing YAML stays valid), document it in `config/config.yaml`, expose it on the
+  Settings page (`dashboard/src/pages/Settings.tsx` or `dashboard/src/settings/EventTypeEditor.tsx`,
+  which edit YAML via `yamlDoc.ts` and preserve comments), and add a test.
+- **DB changes are new migration files** (`migrations/000N_name.sql`), never edits to old ones.
+  Add new columns to `src/db/types.ts` as optional. Apply locally with `npm run db:migrate:local`.
+  The deploy workflow applies them to production.
+- **Times**: store ms since epoch (UTC). Do calendar math in `cfg.timezone` with luxon (see
+  `src/jobs/plan.ts`, `src/lib/time.ts`); the test suite covers DST transitions.
+- **All-day events** (competitions) start at local midnight and have an exclusive end date:
+  check-ins are never "late"; hours credit `all_day_hours_per_day` per day (`src/lib/hours.ts`).
+- **Blackout entries** like "NO 3467 Meeting (Elections)" are never posted; they cancel that
+  type's events on those dates (`src/jobs/blackout.ts`).
+- **Response lock**: use `isLocked` / `effectiveLockTime` (they honor admin reopen/close
+  overrides), not `lockTime`, which is the raw schedule.
+- **Slack messages**: never post a *new* message containing `<@U…>` mentions of the attendee
+  lists (it pings everyone); post without names, then `chat.update` (see `publishEvent`).
+  Escape user/calendar text with `esc()` in `src/slack/blocks.ts`.
+- **QR tokens** sign the rotation length, event id and time slot; scans stay valid ≥ 60 s
+  (`src/checkin/qr.ts`). Scans count only while an admin displays the code and within the window.
+- **Security**: every Slack request is signature-checked; dashboard routes use `requireViewer` /
+  `requireAdmin` (role re-read from config on each request); mutating `/api` calls reject
+  cross-site `Origin`; admin actions call `audit()`. Keep it that way for new endpoints.
+- **Secrets** live only in Cloudflare (`wrangler secret put`) and GitHub Actions secrets. Never
+  commit `.dev.vars`, keys or tokens. `npx wrangler secret list` shows which are set.
+- **Dashboard style** follows team3467.org: dark only, gold `#FFC000` accent, headings
+  Roboto 900 italic in `#FFD700`. Reuse the CSS variables in `styles.css`; keep body text at
+  ≥ 4.5:1 contrast and the QR code black-on-white.
+
+## Testing patterns
+
+- Tests run in Node with `test/helpers/d1.ts`, a D1 shim over `node:sqlite` with all migrations
+  applied. `makeEnv()` gives an Env with fake secrets; `insertEvent()` and `seedConfig()` set up data.
+- Mock other modules with `vi.mock(...)`. When you add an export that a route imports, add it to
+  the existing `vi.mock` factories in `test/api.test.ts` and `test/reopen.test.ts`, or those suites fail.
+- Mock Slack/Google HTTP by stubbing global `fetch` (see `fakeWorld()` in `test/slips.test.ts`).
+- Dashboard sessions in tests: insert a `sessions` row (kind `google`) and send `cookie: att_dash=<id>`.
+
+## Local preview
+
+`npm run db:migrate:local && npm run db:seed:local && npm run dev`, open http://127.0.0.1:8787,
+set `document.cookie = "att_dash=demo-admin-session; path=/"`, reload. Slack/Google calls fail
+locally with fake secrets; that's expected (pickers fall back to typing ids).
+
+## Troubleshooting production
+
+Run `npx wrangler tail windham-watcher --format pretty` and reproduce. The
+[docs/SETUP.md](docs/SETUP.md) troubleshooting table lists known errors: Google API not enabled,
+service account missing from the Shared Drive, Slack 2FA needed to create apps, and others.
