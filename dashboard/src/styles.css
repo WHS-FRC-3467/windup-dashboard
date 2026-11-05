@@ -1022,3 +1022,87 @@ legend {
     padding-top: 14px;
   }
 }
+
+/* Help page */
+.help {
+  max-width: 860px;
+}
+.help-lead {
+  font-size: 1.05rem;
+  margin: 0 0 16px;
+}
+.help-section {
+  scroll-margin-top: 90px;
+}
+.help-section p,
+.help-section ul,
+.help-section ol {
+  line-height: 1.6;
+}
+.help-section h3 {
+  margin: 18px 0 6px;
+}
+.help-toc ol {
+  margin: 0;
+  padding-left: 22px;
+  columns: 2 240px;
+  column-gap: 32px;
+}
+.help-toc li {
+  margin: 3px 0;
+  break-inside: avoid;
+}
+.help-toc .admin-tag {
+  margin-left: 6px;
+}
+.admin-tag {
+  display: inline-block;
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  vertical-align: middle;
+  padding: 1px 7px;
+  border-radius: 999px;
+  color: var(--accent);
+  border: 1px solid var(--accent-deep);
+  background: var(--accent-soft);
+}
+.steps > li {
+  margin-bottom: 6px;
+}
+.ui-label {
+  display: inline-block;
+  padding: 0 7px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-2);
+  font-weight: 600;
+  font-size: 0.92em;
+  line-height: 1.5;
+}
+.help-defs dt {
+  font-weight: 700;
+  color: var(--heading);
+  margin-top: 10px;
+}
+.help-defs dd {
+  margin: 2px 0 0;
+  line-height: 1.6;
+}
+.tip {
+  border-left: 3px solid var(--accent);
+  background: var(--accent-soft);
+  padding: 8px 12px;
+  border-radius: 0 6px 6px 0;
+}
+.help-top {
+  margin: 12px 0 0;
+  text-align: right;
+}
+@media (max-width: 640px) {
+  /* The top bar wraps to three rows on phones. */
+  .help-section {
+    scroll-margin-top: 180px;
+  }
+}
