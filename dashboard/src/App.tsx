@@ -11,6 +11,7 @@ import { ActivityPage } from "./pages/Activity";
 import { PeoplePage } from "./pages/People";
 import { PersonPage } from "./pages/Person";
 import { SettingsPage } from "./pages/Settings";
+import { HelpPage } from "./pages/Help";
 
 type State = { kind: "loading" } | { kind: "ready"; me: MeResponse } | { kind: "unauthenticated" } | { kind: "forbidden" } | { kind: "error"; message: string };
 
@@ -87,6 +88,7 @@ function SignedIn({ me }: { me: MeResponse }) {
             <NavLink to="/activity">Activity</NavLink>
             <NavLink to="/people">People</NavLink>
             {admin && <NavLink to="/settings">Settings</NavLink>}
+            <NavLink to="/help">Help</NavLink>
           </nav>
           <div className="userbox">
             <span className="user-email">
@@ -108,6 +110,7 @@ function SignedIn({ me }: { me: MeResponse }) {
           <Route path="/people" element={<PeoplePage />} />
           <Route path="/people/:userId" element={<PersonPage />} />
           <Route path="/settings" element={admin ? <SettingsPage /> : <ErrorBox message="Only admins can change settings." />} />
+          <Route path="/help" element={<HelpPage />} />
           <Route path="*" element={<NotFound />} />
         </Routes>
       </main>
