@@ -1,5 +1,6 @@
 /**
- * Windham Watcher — Cloudflare Worker entry point.
+ * Windup Dashboard (Windham Watcher Worker) — Cloudflare Worker entry point.
+ * Apps (Windup Attendance, ...) are registered in src/apps/index.ts.
  *
  * Routes:
  *   /slack/*      Slack interactivity (buttons, modals)          -> src/slack/routes.ts
@@ -17,6 +18,7 @@ import { authRoutes } from "./api/auth";
 import { apiRoutes } from "./api/routes";
 import { checkinRoutes, qrApiRoutes } from "./checkin/routes";
 import { runScheduledJobs } from "./jobs/index";
+import { APPS } from "./apps/index";
 
 const app = new Hono<AppEnv>();
 
@@ -24,6 +26,8 @@ app.get("/healthz", (c) => c.json({ ok: true }));
 app.route("/slack", slackRoutes);
 app.route("/auth", authRoutes);
 app.route("/api/qr", qrApiRoutes);
+// Each hub app's own API (src/apps/<id>), before the shared /api router.
+for (const a of APPS) if (a.api) app.route(`/api/${a.id}`, a.api);
 app.route("/api", apiRoutes);
 app.route("/checkin", checkinRoutes);
 

@@ -12,10 +12,8 @@ import { formatShort, isoDate } from "../lib/time";
 import { logSlip } from "./log";
 import { getExpectedResponders, slipRequiredFor } from "../slack/roster";
 
-/** Action id of the "Upload permission slip" button (value = event id). Routed by src/slack/routes.ts. */
-export const SLIP_UPLOAD_ACTION = "slip_upload";
-/** callback_id of the upload modal. view_submission with this id is routed to handleSlipSubmission. */
-export const SLIP_MODAL_CALLBACK = "slip_upload_modal";
+import { SLIP_MODAL_CALLBACK, SLIP_UPLOAD_ACTION } from "./ids";
+export { SLIP_MODAL_CALLBACK, SLIP_UPLOAD_ACTION };
 
 const MAX_FILES = 10;
 

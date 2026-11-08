@@ -4,14 +4,12 @@ import type { MeResponse } from "../../src/api/types";
 import { api, ApiError, AUTH_EVENT, signInUrl, signOut, type AuthProblem } from "./api";
 import { ErrorBox, Loading, MeContext } from "./components";
 import { setTimezone } from "./format";
-import { EventsPage } from "./pages/Events";
-import { EventDetailPage } from "./pages/EventDetail";
-import { QrDisplayPage } from "./pages/QrDisplay";
-import { ActivityPage } from "./pages/Activity";
-import { PeoplePage } from "./pages/People";
-import { PersonPage } from "./pages/Person";
 import { SettingsPage } from "./pages/Settings";
 import { HelpPage } from "./pages/Help";
+import { APPS } from "./apps/index";
+
+/** The page that opens at "/". */
+const HOME = APPS[0].home;
 
 type State = { kind: "loading" } | { kind: "ready"; me: MeResponse } | { kind: "unauthenticated" } | { kind: "forbidden" } | { kind: "error"; message: string };
 
@@ -62,14 +60,15 @@ export function App() {
 function SignedIn({ me }: { me: MeResponse }) {
   const location = useLocation();
   const admin = me.role === "admin";
-  // The QR display is full-screen (no navigation chrome).
-  if (/^\/events\/[^/]+\/qr\/?$/.test(location.pathname)) {
-    return admin ? (
+  // Full-screen pages (e.g. the check-in QR display) have no navigation chrome.
+  const full = APPS.flatMap((a) => a.fullScreen ?? []).find((f) => f.match.test(location.pathname));
+  if (full) {
+    return admin || !full.route.adminOnly ? (
       <Routes>
-        <Route path="/events/:id/qr" element={<QrDisplayPage />} />
+        <Route path={full.route.path} element={full.route.element} />
       </Routes>
     ) : (
-      <Navigate to="/events" replace />
+      <Navigate to={HOME} replace />
     );
   }
   return (
@@ -79,14 +78,18 @@ function SignedIn({ me }: { me: MeResponse }) {
       </a>
       <header className="topbar">
         <div className="topbar-inner">
-          <NavLink to="/events" className="brand">
+          <NavLink to={HOME} className="brand">
             <img className="brand-mark" src="/logo.png" alt="" width={40} height={40} />
             <span>Windham Watcher</span>
           </NavLink>
           <nav aria-label="Main" className="mainnav">
-            <NavLink to="/events">Events</NavLink>
-            <NavLink to="/activity">Activity</NavLink>
-            <NavLink to="/people">People</NavLink>
+            {APPS.flatMap((a) => a.nav)
+              .filter((n) => admin || !n.adminOnly)
+              .map((n) => (
+                <NavLink key={n.to} to={n.to}>
+                  {n.label}
+                </NavLink>
+              ))}
             {admin && <NavLink to="/settings">Settings</NavLink>}
             <NavLink to="/help">Help</NavLink>
           </nav>
@@ -103,12 +106,10 @@ function SignedIn({ me }: { me: MeResponse }) {
       </header>
       <main id="main" className="container">
         <Routes>
-          <Route path="/" element={<Navigate to="/events" replace />} />
-          <Route path="/events" element={<EventsPage />} />
-          <Route path="/events/:id" element={<EventDetailPage />} />
-          <Route path="/activity" element={<ActivityPage />} />
-          <Route path="/people" element={<PeoplePage />} />
-          <Route path="/people/:userId" element={<PersonPage />} />
+          <Route path="/" element={<Navigate to={HOME} replace />} />
+          {APPS.flatMap((a) => a.routes).map((r) => (
+            <Route key={r.path} path={r.path} element={admin || !r.adminOnly ? r.element : <ErrorBox message="Only admins can open this page." />} />
+          ))}
           <Route path="/settings" element={admin ? <SettingsPage /> : <ErrorBox message="Only admins can change settings." />} />
           <Route path="/help" element={<HelpPage />} />
           <Route path="*" element={<NotFound />} />
@@ -168,7 +169,7 @@ function NotFound() {
     <div className="card">
       <h1>Page not found</h1>
       <p>
-        <NavLink to="/events">Go to Events</NavLink>
+        <NavLink to={HOME}>Go to Events</NavLink>
       </p>
     </div>
   );

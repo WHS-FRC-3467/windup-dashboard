@@ -6,6 +6,11 @@ answer and change of answer, runs rotating-QR check-in, collects permission-slip
 Shared Drive, and serves an admin/viewer dashboard. Product decisions and their rationale live in
 [docs/PLAN.md](docs/PLAN.md); setup of the external accounts is in [docs/SETUP.md](docs/SETUP.md).
 
+It is becoming **Windup Dashboard**, a hub of apps: today's product is the first app,
+**Windup Attendance**, and **Windup Transport** is planned. See [docs/HUB_PLAN.md](docs/HUB_PLAN.md)
+and [docs/TRANSPORT_PLAN.md](docs/TRANSPORT_PLAN.md). Phase 1 (the app registry) is done; the
+user-visible rename is phase 2.
+
 **Production:** https://windham-watcher.team3467.workers.dev (Cloudflare Worker + D1), repo
 `WHS-FRC-3467/windham-watcher`. **Every push to `main` deploys to production** via
 `.github/workflows/deploy.yml` (validate config → typecheck → tests → build → D1 migrations →
@@ -33,6 +38,7 @@ and `npm run build`; these are exactly what the deploy workflow runs.
 | Path | What it is |
 |---|---|
 | `src/index.ts` | Hono app: routes + the 5-minute cron entry (`scheduled`) |
+| `src/apps/` | **Hub app registry.** `types.ts` is the app contract (`HubApp`: Slack action/view handlers, cron jobs, optional API at `/api/<id>`); `index.ts` lists apps and checks ids are unique; `attendance/` wires up Windup Attendance, whose code still lives in the folders below |
 | `src/config/schema.ts` | **The config schema (zod)**, shared by Worker, dashboard and CI. Defaults live here. |
 | `src/config/load.ts` | Active config: D1 `config` table, refreshed from the bundled `config/config.yaml` when a deploy changes it |
 | `src/db/` | Row types, RSVP recording and lock logic (`recordRsvp`, `isLocked`, `effectiveLockTime`) |
@@ -43,18 +49,25 @@ and `npm run build`; these are exactly what the deploy workflow runs.
 | `src/slips/` | Permission slip prompt/modal/upload/reminders/verified DM |
 | `src/api/` | Dashboard JSON API, Google sign-in, CSV export, GitHub commit of config |
 | `src/auth/session.ts` | Sessions (cookies `att_dash` for dashboard, `att_student` for check-in), role checks, audit log |
-| `dashboard/` | React + Vite SPA (dark/gold team theme in `dashboard/src/styles.css`) |
+| `dashboard/` | React + Vite SPA (dark/gold team theme in `dashboard/src/styles.css`). `App.tsx` is the shell; each app's pages, nav and routes are in `dashboard/src/apps/<id>/` (registry `dashboard/src/apps/index.ts`); hub-wide pages (Settings) stay in `dashboard/src/pages/` |
 | `migrations/` | D1 schema, applied in order by the deploy workflow |
 | `config/config.yaml` | Bot settings (event types, channels, schedules, access lists) |
 | `test/` | Vitest suites; `test/helpers/d1.ts` (D1 shim) and `test/helpers/config.ts` (test config) |
 
 ## How the pieces fit
 
-- **Cron (every 5 min)** → `runScheduledJobs`: sync calendars → publish due events → re-render
-  posts whose response lock passed → RSVP reminders → slip reminders → hourly roster refresh →
-  daily session purge. Each step is isolated in try/catch; the function must never throw.
-- **Slack buttons** → `POST /slack/interactions` (signature-verified). Slack needs a 200 within
-  **3 seconds**, so slow work goes in `c.executionCtx.waitUntil(...)`.
+- **Cron (every 5 min)** → `runScheduledJobs`: sync calendars → roster bootstrap → **each app's
+  `jobs` in registry order** (attendance: publish due events → re-render posts whose response lock
+  passed → RSVP reminders → slip reminders) → hourly roster refresh → daily session purge. Each
+  step is isolated in try/catch; the function must never throw.
+- **Slack buttons** → `POST /slack/interactions` (signature-verified), then dispatched to the app
+  that registered the `action_id` / modal `callback_id` (`src/apps/index.ts`). New apps prefix
+  their ids with `<app id>:`; attendance keeps its original ids because posts already in Slack
+  carry them. Slack needs a 200 within **3 seconds**: action handlers run after the ack, view
+  handlers are awaited (keep them fast).
+- **Adding an app** → `src/apps/<id>/index.ts` exporting a `HubApp`, listed in `src/apps/index.ts`;
+  `dashboard/src/apps/<id>/index.tsx` exporting a `DashboardApp`, listed in
+  `dashboard/src/apps/index.ts`. Apps own their folders, so subagents can work on one app each.
 - **Dashboard** → same Worker serves `/api/*`, `/auth/*`, `/checkin*`, `/slack/*`; everything else
   is the SPA from `dashboard/dist` (`wrangler.toml` `[assets]`, `run_worker_first`).
 - **Config flow** → Settings page saves to D1 (applies immediately) **and commits
