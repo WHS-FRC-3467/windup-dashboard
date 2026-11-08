@@ -1,8 +1,8 @@
 import { useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import type { PersonStats } from "../../../src/api/types";
-import { Avatar, ErrorBox, Loading, PageHeader, useApi } from "../components";
-import { dayStart, hrs, pct } from "../format";
+import type { PersonStats } from "../../../../../src/api/types";
+import { Avatar, ErrorBox, Loading, PageHeader, useApi } from "../../../components";
+import { dayStart, hrs, pct } from "../../../format";
 
 type SortKey = "name" | "hours" | "attendanceRate" | "responses" | "checkins";
 const DAY = 86_400_000;

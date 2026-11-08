@@ -1,8 +1,8 @@
 import { Link, useParams } from "react-router-dom";
-import type { PersonDetail } from "../../../src/api/types";
-import { driveUrl } from "../api";
-import { Avatar, Badge, ErrorBox, Loading, PageHeader, useApi } from "../components";
-import { fmtDateTime, fmtTime, fmtWhen, hrs, pct } from "../format";
+import type { PersonDetail } from "../../../../../src/api/types";
+import { driveUrl } from "../../../api";
+import { Avatar, Badge, ErrorBox, Loading, PageHeader, useApi } from "../../../components";
+import { fmtDateTime, fmtTime, fmtWhen, hrs, pct } from "../../../format";
 
 export function PersonPage() {
   const { userId = "" } = useParams();

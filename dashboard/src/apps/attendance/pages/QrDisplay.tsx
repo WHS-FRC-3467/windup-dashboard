@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import QRCode from "qrcode";
-import type { QrTokenResponse } from "../../../src/api/types";
-import { api, ApiError, errorMessage } from "../api";
-import { fmtTime, fmtWhen } from "../format";
+import type { QrTokenResponse } from "../../../../../src/api/types";
+import { api, ApiError, errorMessage } from "../../../api";
+import { fmtTime, fmtWhen } from "../../../format";
 
 const POLL_MS = 10_000;
 

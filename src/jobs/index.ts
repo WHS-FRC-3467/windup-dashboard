@@ -1,32 +1,23 @@
-// OWNER: Google/scheduler module.
 /**
  * 5-minute cron entry point:
- *   getConfig -> calendar sync -> (roster bootstrap if usergroup_members is empty) -> publish
- *   -> response-lock re-render -> RSVP reminders -> slip reminders -> roster refresh (hourly) -> purge sessions (daily).
+ *   getConfig -> calendar sync -> (roster bootstrap if usergroup_members is empty)
+ *   -> each app's jobs in registry order (src/apps/index.ts; for Windup Attendance: publish,
+ *      response-lock re-render, RSVP reminders, slip reminders)
+ *   -> roster refresh (hourly) -> purge sessions (daily).
  * Each step is isolated in try/catch; this function never throws.
  */
 import type { Env } from "../env";
 import type { AppConfig } from "../config/schema";
 import { getConfig } from "../config/load";
-import { runRsvpReminders, refreshRoster } from "../slack/jobs";
-import { runSlipReminders } from "../slips/index";
+import { refreshRoster } from "../slack/jobs";
 import { purgeExpiredSessions } from "../auth/session";
-import { refreshEventMessage } from "../slack/publish";
-import { effectiveLockTime } from "../db/rsvp";
-import type { EventRow } from "../db/types";
-import { syncCalendars, type SyncSummary } from "./sync";
-import { publishDueEvents, type PublishSummary } from "./publish";
+import type { HubApp, JobSummary } from "../apps/types";
+import { APPS } from "../apps/index";
+import { syncCalendars } from "./sync";
+import { jobRan, recordJob } from "./jobRuns";
 
-export interface JobSummary {
-  sync: SyncSummary | null;
-  publish: PublishSummary | null;
-  /** Posts re-rendered because their response lock passed. */
-  locksRefreshed: number;
-  rosterRefreshed: boolean;
-  sessionsPurged: boolean;
-  /** Names of steps that threw. */
-  errors: string[];
-}
+export type { JobSummary } from "../apps/types";
+export { refreshLockedPosts } from "./locks";
 
 async function step<T>(name: string, summary: JobSummary, fn: () => Promise<T>): Promise<T | undefined> {
   try {
@@ -38,51 +29,8 @@ async function step<T>(name: string, summary: JobSummary, fn: () => Promise<T>):
   }
 }
 
-async function jobRan(env: Env, job: string, key: string): Promise<boolean> {
-  return !!(await env.DB.prepare("SELECT 1 AS x FROM job_runs WHERE job = ?1 AND run_key = ?2").bind(job, key).first());
-}
-
-async function recordJob(env: Env, job: string, key: string, at: number): Promise<void> {
-  await env.DB.prepare("INSERT OR IGNORE INTO job_runs (job, run_key, ran_at) VALUES (?1, ?2, ?3)").bind(job, key, at).run();
-}
-
-/**
- * Re-render each published, scheduled event once when its response lock time passes
- * (buttons -> "Responses are closed"). Deduped via job_runs (job='lock', run_key=event id);
- * the row is written only after a successful refresh, so failures retry next tick.
- */
-export async function refreshLockedPosts(env: Env, cfg: AppConfig, nowMs: number): Promise<number> {
-  // Types with a scheduled lock, plus any event an admin reopened (it locks again at its start, or
-  // at its end when reopened after it started).
-  const typeIds = cfg.event_types.filter((t) => t.response_lock).map((t) => t.id);
-  const typeFilter = typeIds.length ? `e.type_id IN (${typeIds.map((_, i) => `?${i + 2}`).join(",")}) OR ` : "";
-  const rows = (
-    await env.DB.prepare(
-      `SELECT e.id, e.type_id, e.start_at, e.end_at, e.responses_override, e.responses_override_at FROM events e
-        WHERE e.published_at IS NOT NULL AND e.status = 'scheduled' AND e.end_at > ?1
-          AND (${typeFilter}e.responses_override = 'open')
-          AND NOT EXISTS (SELECT 1 FROM job_runs j WHERE j.job = 'lock' AND j.run_key = e.id)`,
-    )
-      .bind(nowMs - 86_400_000, ...typeIds)
-      .all<Pick<EventRow, "id" | "type_id" | "start_at" | "end_at" | "responses_override" | "responses_override_at">>()
-  ).results;
-  let n = 0;
-  for (const ev of rows) {
-    const lt = effectiveLockTime(cfg, ev);
-    if (lt === null || lt > nowMs) continue;
-    try {
-      await refreshEventMessage(env, ev.id);
-      await recordJob(env, "lock", ev.id, nowMs);
-      n++;
-    } catch (e) {
-      console.error(`Lock refresh failed for ${ev.id}`, e);
-    }
-  }
-  return n;
-}
-
 /** Entry point for the 5-minute cron. Must never throw (log and continue per job). */
-export async function runScheduledJobs(env: Env, now: Date): Promise<JobSummary> {
+export async function runScheduledJobs(env: Env, now: Date, apps: readonly HubApp[] = APPS): Promise<JobSummary> {
   const summary: JobSummary = { sync: null, publish: null, locksRefreshed: 0, rosterRefreshed: false, sessionsPurged: false, errors: [] };
   try {
     const nowMs = now.getTime();
@@ -103,14 +51,14 @@ export async function runScheduledJobs(env: Env, now: Date): Promise<JobSummary>
           summary.rosterRefreshed = true;
         }
       });
-
-      summary.publish = (await step("publish", summary, () => publishDueEvents(env, cfg, now))) ?? null;
-
-      summary.locksRefreshed = (await step("response-locks", summary, () => refreshLockedPosts(env, cfg, nowMs))) ?? 0;
     }
 
-    await step("rsvp-reminders", summary, () => runRsvpReminders(env, now));
-    await step("slip-reminders", summary, () => runSlipReminders(env, now));
+    for (const app of apps) {
+      for (const job of app.jobs ?? []) {
+        if (job.needsConfig && !cfg) continue;
+        await step(job.name, summary, () => job.run({ env, cfg, now, summary }));
+      }
+    }
 
     await step("roster", summary, async () => {
       if (await jobRan(env, "roster", hourKey)) return;
