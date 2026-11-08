@@ -15,7 +15,7 @@ export function PersonPage() {
   return (
     <>
       <p className="breadcrumb">
-        <Link to="/people">← People</Link>
+        <Link to="/attendance/people">← People</Link>
       </p>
       <PageHeader
         title={
@@ -25,7 +25,7 @@ export function PersonPage() {
           </span>
         }
       >
-        <Link className="btn btn-small" to={`/activity?user=${encodeURIComponent(s.userId)}`}>
+        <Link className="btn btn-small" to={`/attendance/activity?user=${encodeURIComponent(s.userId)}`}>
           View activity
         </Link>
       </PageHeader>
@@ -59,7 +59,7 @@ export function PersonPage() {
               {timeline.map((t) => (
                 <tr key={t.eventId} className={t.status === "cancelled" ? "row-cancelled" : undefined}>
                   <td>
-                    <Link to={`/events/${encodeURIComponent(t.eventId)}`}>{t.title}</Link>
+                    <Link to={`/attendance/events/${encodeURIComponent(t.eventId)}`}>{t.title}</Link>
                     <span className="muted small block">
                       {fmtWhen(t.startAt, t.endAt, t.allDay)} · {t.typeName}
                       {t.status === "cancelled" && " · cancelled"}
@@ -75,7 +75,7 @@ export function PersonPage() {
                     )}
                     {t.respondedAt && <span className="muted small block">{fmtDateTime(t.respondedAt)}</span>}
                     {t.changes > 1 && (
-                      <Link className="small block" to={`/activity?event=${encodeURIComponent(t.eventId)}&user=${encodeURIComponent(s.userId)}`}>
+                      <Link className="small block" to={`/attendance/activity?event=${encodeURIComponent(t.eventId)}&user=${encodeURIComponent(s.userId)}`}>
                         changed {t.changes - 1}×
                       </Link>
                     )}

@@ -65,7 +65,7 @@ const esc = (s: string) => s.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "
 
 function page(title: string, body: string): string {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${esc(title)} · Windham Watcher</title>
+<title>${esc(title)} · Windup Dashboard</title>
 <style>
 :root{color-scheme:light dark;--bg:#f6f7f9;--fg:#1d2330;--card:#fff;--muted:#5b6475;--accent:#1f5fbf}
 @media (prefers-color-scheme:dark){:root{--bg:#12151b;--fg:#e6e9ef;--card:#1b2029;--muted:#9aa3b2;--accent:#6ea2ff}}
@@ -134,7 +134,7 @@ authRoutes.get("/google/callback", async (c) => {
     return c.html(
       page(
         "No access",
-        `<p>Your account (<strong>${esc(email)}</strong>) isn't on the Windham Watcher access list — ask an admin to add you.</p>
+        `<p>Your account (<strong>${esc(email)}</strong>) isn't on the Windup Dashboard access list — ask an admin to add you.</p>
          <p><a href="/auth/google/login">Use a different account</a></p>`,
       ),
       403,

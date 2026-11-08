@@ -83,11 +83,11 @@ export function PeoplePage() {
             </thead>
             <tbody>
               {people.map((p) => (
-                <tr key={p.userId} onClick={() => navigate(`/people/${encodeURIComponent(p.userId)}`)}>
+                <tr key={p.userId} onClick={() => navigate(`/attendance/people/${encodeURIComponent(p.userId)}`)}>
                   <td>
                     <span className="person">
                       <Avatar src={p.avatar} name={p.name} />
-                      <Link to={`/people/${encodeURIComponent(p.userId)}`} onClick={(e) => e.stopPropagation()}>
+                      <Link to={`/attendance/people/${encodeURIComponent(p.userId)}`} onClick={(e) => e.stopPropagation()}>
                         {p.name}
                       </Link>
                     </span>

@@ -93,7 +93,7 @@ export function EventDetailPage() {
   return (
     <>
       <p className="breadcrumb">
-        <Link to="/events">← Events</Link>
+        <Link to="/attendance/events">← Events</Link>
       </p>
       <PageHeader title={ev.title}>
         <a className="btn btn-small" href={`/api/export/events/${encodeURIComponent(ev.id)}.csv`} download>
@@ -111,7 +111,7 @@ export function EventDetailPage() {
               </button>
             )}
             {ev.checkinEnabled && (
-              <Link className="btn btn-small btn-primary" to={`/events/${encodeURIComponent(ev.id)}/qr`}>
+              <Link className="btn btn-small btn-primary" to={`/attendance/events/${encodeURIComponent(ev.id)}/qr`}>
                 Show check-in QR
               </Link>
             )}
@@ -334,7 +334,7 @@ function PersonRow(props: {
         <span className="person">
           <Avatar src={p.avatar} name={p.name} />
           <span>
-            <Link to={`/people/${encodeURIComponent(p.userId)}`}>{p.name}</Link>
+            <Link to={`/attendance/people/${encodeURIComponent(p.userId)}`}>{p.name}</Link>
             {p.usergroups.length > 0 && <span className="muted small block">{p.usergroups.map((g) => `@${g}`).join(" ")}</span>}
             {!p.expected && p.rsvp === null && <span className="muted small block">not on the roster</span>}
           </span>
@@ -343,7 +343,7 @@ function PersonRow(props: {
       <td>
         {p.respondedAt ? fmtDateTime(p.respondedAt) : <span className="muted">—</span>}
         {p.changes > 1 && (
-          <Link className="small block" to={`/activity?event=${encodeURIComponent(ev.id)}&user=${encodeURIComponent(p.userId)}`}>
+          <Link className="small block" to={`/attendance/activity?event=${encodeURIComponent(ev.id)}&user=${encodeURIComponent(p.userId)}`}>
             changed {p.changes - 1} time{p.changes - 1 === 1 ? "" : "s"}
           </Link>
         )}
