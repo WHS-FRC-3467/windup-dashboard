@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import type { MeResponse } from "../../src/api/types";
 import { api, ApiError, AUTH_EVENT, signInUrl, signOut, type AuthProblem } from "./api";
@@ -6,10 +6,10 @@ import { ErrorBox, Loading, MeContext } from "./components";
 import { setTimezone } from "./format";
 import { SettingsPage } from "./pages/Settings";
 import { HelpPage } from "./pages/Help";
+import { HomePage } from "./pages/Home";
 import { APPS } from "./apps/index";
-
-/** The page that opens at "/". */
-const HOME = APPS[0].home;
+import type { DashboardApp } from "./apps/types";
+import { appForPath, legacyTarget } from "./apps/paths";
 
 type State = { kind: "loading" } | { kind: "ready"; me: MeResponse } | { kind: "unauthenticated" } | { kind: "forbidden" } | { kind: "error"; message: string };
 
@@ -68,9 +68,10 @@ function SignedIn({ me }: { me: MeResponse }) {
         <Route path={full.route.path} element={full.route.element} />
       </Routes>
     ) : (
-      <Navigate to={HOME} replace />
+      <Navigate to="/" replace />
     );
   }
+  const current = appForPath(APPS, location.pathname);
   return (
     <>
       <a className="skip-link" href="#main">
@@ -78,12 +79,13 @@ function SignedIn({ me }: { me: MeResponse }) {
       </a>
       <header className="topbar">
         <div className="topbar-inner">
-          <NavLink to={HOME} className="brand">
+          <NavLink to="/" className="brand" end>
             <img className="brand-mark" src="/logo.png" alt="" width={40} height={40} />
-            <span>Windham Watcher</span>
+            <span>Windup Dashboard</span>
           </NavLink>
-          <nav aria-label="Main" className="mainnav">
-            {APPS.flatMap((a) => a.nav)
+          <AppSwitcher current={current} />
+          <nav aria-label={current ? current.name : "Main"} className="mainnav">
+            {(current?.nav ?? [])
               .filter((n) => admin || !n.adminOnly)
               .map((n) => (
                 <NavLink key={n.to} to={n.to}>
@@ -106,16 +108,67 @@ function SignedIn({ me }: { me: MeResponse }) {
       </header>
       <main id="main" className="container">
         <Routes>
-          <Route path="/" element={<Navigate to={HOME} replace />} />
+          <Route path="/" element={<HomePage />} />
           {APPS.flatMap((a) => a.routes).map((r) => (
             <Route key={r.path} path={r.path} element={admin || !r.adminOnly ? r.element : <ErrorBox message="Only admins can open this page." />} />
           ))}
+          {APPS.flatMap((a) => (a.legacyPrefixes ?? []).map((p) => <Route key={p} path={`${p}/*`} element={<LegacyRedirect base={a.base} />} />))}
           <Route path="/settings" element={admin ? <SettingsPage /> : <ErrorBox message="Only admins can change settings." />} />
           <Route path="/help" element={<HelpPage />} />
           <Route path="*" element={<NotFound />} />
         </Routes>
       </main>
     </>
+  );
+}
+
+/** Old pre-hub URL (e.g. /events/123?x=1) → same path under the app's base. */
+function LegacyRedirect({ base }: { base: string }) {
+  const { pathname, search, hash } = useLocation();
+  return <Navigate to={legacyTarget(base, pathname, search, hash)} replace />;
+}
+
+/** Dropdown in the top bar to jump between the hub home and each app. */
+function AppSwitcher({ current }: { current: DashboardApp | undefined }) {
+  const ref = useRef<HTMLDetailsElement>(null);
+  const location = useLocation();
+  useEffect(() => {
+    if (ref.current) ref.current.open = false;
+  }, [location.pathname]);
+  useEffect(() => {
+    const close = (e: MouseEvent | KeyboardEvent) => {
+      const d = ref.current;
+      if (!d?.open) return;
+      if (e instanceof KeyboardEvent ? e.key === "Escape" : !d.contains(e.target as Node)) d.open = false;
+    };
+    document.addEventListener("click", close);
+    document.addEventListener("keydown", close);
+    return () => {
+      document.removeEventListener("click", close);
+      document.removeEventListener("keydown", close);
+    };
+  }, []);
+  return (
+    <details className="app-switcher" ref={ref}>
+      <summary>
+        <span className="app-switcher-label">{current ? current.name : "Apps"}</span>
+        <span aria-hidden="true" className="app-switcher-caret">▾</span>
+      </summary>
+      <ul className="app-switcher-menu">
+        <li>
+          <NavLink to="/" end>
+            Home
+          </NavLink>
+        </li>
+        {APPS.map((a) => (
+          <li key={a.id}>
+            <NavLink to={a.home} className={a === current ? "active" : undefined} aria-current={a === current ? "true" : undefined}>
+              {a.name}
+            </NavLink>
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
 
@@ -128,8 +181,8 @@ function SignIn() {
     <Centered>
       <div className="card signin">
         <img className="brand-mark brand-mark-lg" src="/logo.png" alt="" width={120} height={120} />
-        <h1>Windham Watcher</h1>
-        <p className="muted">RSVPs, check-ins and attendance for FRC Team 3467.</p>
+        <h1>Windup Dashboard</h1>
+        <p className="muted">Team tools for FRC Team 3467: attendance, check-ins and more.</p>
         <a className="btn btn-primary btn-google" href={signInUrl()}>
           <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
             <path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z" />
@@ -150,7 +203,7 @@ function NoAccess() {
       <div className="card signin">
         <img className="brand-mark brand-mark-lg" src="/logo.png" alt="" width={120} height={120} />
         <h1>No access</h1>
-        <p>Your Google account isn't on the Windham Watcher access list. Ask an admin to add you, or sign in with a different account.</p>
+        <p>Your Google account isn't on the Windup Dashboard access list. Ask an admin to add you, or sign in with a different account.</p>
         <div className="row-gap center">
           <a className="btn btn-primary" href={signInUrl()}>
             Use a different account
@@ -169,7 +222,7 @@ function NotFound() {
     <div className="card">
       <h1>Page not found</h1>
       <p>
-        <NavLink to={HOME}>Go to Events</NavLink>
+        <NavLink to="/">Go to the home page</NavLink>
       </p>
     </div>
   );

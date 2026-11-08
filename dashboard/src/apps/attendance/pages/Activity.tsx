@@ -136,7 +136,7 @@ export function ActivityPage() {
               <Avatar src={a.avatar} name={a.userName} />
               <div className="feed-text">
                 <div>
-                  <Link to={`/people/${encodeURIComponent(a.userId)}`}>
+                  <Link to={`/attendance/people/${encodeURIComponent(a.userId)}`}>
                     <strong>{a.userName}</strong>
                   </Link>{" "}
                   {a.kind === "slip_submitted" ? (
@@ -173,7 +173,7 @@ export function ActivityPage() {
                       tried to respond <strong>{label(a.action)}</strong> after responses closed for{" "}
                     </>
                   )}
-                  <Link to={`/events/${encodeURIComponent(a.eventId)}`}>{a.eventTitle}</Link>
+                  <Link to={`/attendance/events/${encodeURIComponent(a.eventId)}`}>{a.eventTitle}</Link>
                   {a.eventStart > 0 && <span className="muted"> ({fmtDate(a.eventStart)})</span>}
                 </div>
                 <div className="muted small">

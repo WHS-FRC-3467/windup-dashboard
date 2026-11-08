@@ -89,7 +89,7 @@ export async function commitConfig(
         content: utf8ToBase64(newYaml),
         ...(sha ? { sha } : {}),
         branch,
-        committer: { name: "Windham Watcher", email: "noreply@team3467.org" },
+        committer: { name: "Windup Dashboard", email: "noreply@team3467.org" },
       }),
     });
     if (!putRes.ok) {

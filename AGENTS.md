@@ -8,8 +8,9 @@ Shared Drive, and serves an admin/viewer dashboard. Product decisions and their 
 
 It is becoming **Windup Dashboard**, a hub of apps: today's product is the first app,
 **Windup Attendance**, and **Windup Transport** is planned. See [docs/HUB_PLAN.md](docs/HUB_PLAN.md)
-and [docs/TRANSPORT_PLAN.md](docs/TRANSPORT_PLAN.md). Phase 1 (the app registry) is done; the
-user-visible rename is phase 2.
+and [docs/TRANSPORT_PLAN.md](docs/TRANSPORT_PLAN.md). Phases 1–2 are done (app registry; Windup names,
+hub home page at `/`, app switcher, attendance pages under `/attendance/*` with redirects from the
+old paths). The Slack app's display name is still "Windham Watcher" until it's renamed in Slack.
 
 **Production:** https://windham-watcher.team3467.workers.dev (Cloudflare Worker + D1), repo
 `WHS-FRC-3467/windham-watcher`. **Every push to `main` deploys to production** via
@@ -49,7 +50,7 @@ and `npm run build`; these are exactly what the deploy workflow runs.
 | `src/slips/` | Permission slip prompt/modal/upload/reminders/verified DM |
 | `src/api/` | Dashboard JSON API, Google sign-in, CSV export, GitHub commit of config |
 | `src/auth/session.ts` | Sessions (cookies `att_dash` for dashboard, `att_student` for check-in), role checks, audit log |
-| `dashboard/` | React + Vite SPA (dark/gold team theme in `dashboard/src/styles.css`). `App.tsx` is the shell; each app's pages, nav and routes are in `dashboard/src/apps/<id>/` (registry `dashboard/src/apps/index.ts`); hub-wide pages (Settings) stay in `dashboard/src/pages/` |
+| `dashboard/` | React + Vite SPA (dark/gold team theme in `dashboard/src/styles.css`). `App.tsx` is the shell; each app's pages, nav and routes are in `dashboard/src/apps/<id>/` (registry `dashboard/src/apps/index.ts`); hub-wide pages (Home, Settings, Help) stay in `dashboard/src/pages/`. Every app's pages live under its `base` path (e.g. `/attendance/...`); `legacyPrefixes` redirect old URLs |
 | `migrations/` | D1 schema, applied in order by the deploy workflow |
 | `config/config.yaml` | Bot settings (event types, channels, schedules, access lists) |
 | `test/` | Vitest suites; `test/helpers/d1.ts` (D1 shim) and `test/helpers/config.ts` (test config) |

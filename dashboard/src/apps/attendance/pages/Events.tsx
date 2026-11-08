@@ -96,10 +96,10 @@ export function EventsPage() {
             </thead>
             <tbody>
               {events.map((e) => (
-                <tr key={e.id} onClick={() => navigate(`/events/${e.id}`)} className={e.status === "cancelled" ? "row-cancelled" : undefined}>
+                <tr key={e.id} onClick={() => navigate(`/attendance/events/${e.id}`)} className={e.status === "cancelled" ? "row-cancelled" : undefined}>
                   <td className="nowrap">{fmtWhen(e.startAt, e.endAt, e.allDay)}</td>
                   <td>
-                    <Link to={`/events/${e.id}`} onClick={(ev) => ev.stopPropagation()}>
+                    <Link to={`/attendance/events/${e.id}`} onClick={(ev) => ev.stopPropagation()}>
                       {e.title}
                     </Link>
                   </td>

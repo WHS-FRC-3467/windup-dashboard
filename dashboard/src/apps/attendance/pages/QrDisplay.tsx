@@ -81,7 +81,7 @@ export function QrDisplayPage() {
 
   const stop = () => {
     stopped.current = true;
-    navigate(`/events/${encodeURIComponent(id)}`);
+    navigate(`/attendance/events/${encodeURIComponent(id)}`);
   };
 
   return (
@@ -112,7 +112,7 @@ export function QrDisplayPage() {
           <div className="qr-message" role="alert">
             <h2>Check-in isn't available</h2>
             <p>{closed}</p>
-            <Link className="btn" to={`/events/${encodeURIComponent(id)}`}>
+            <Link className="btn" to={`/attendance/events/${encodeURIComponent(id)}`}>
               Back to event
             </Link>
           </div>
