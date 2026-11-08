@@ -52,7 +52,7 @@ export function HelpPage() {
     <div className="help" id="top">
       <PageHeader title="Help" />
       <p className="help-lead">
-        How to use Windham Watcher, step by step. You don't need to know anything technical. Sections marked <span className="admin-tag">Admin</span> need
+        How to use Windup Attendance, step by step. You don't need to know anything technical. Sections marked <span className="admin-tag">Admin</span> need
         an admin account{admin ? "; you have one" : ". You're a viewer, so you can read everything but can't press those buttons"}.
       </p>
 
@@ -69,7 +69,7 @@ export function HelpPage() {
       </nav>
 
       <Section id="how-it-works">
-        <p>Windham Watcher keeps track of who is coming to team events, who actually showed up, and who has turned in a permission slip. It works like this:</p>
+        <p>Windup Attendance keeps track of who is coming to team events, who actually showed up, and who has turned in a permission slip. It works like this:</p>
         <ol className="steps">
           <li>
             <strong>Google Calendar is the source.</strong> Mentors add events to the team calendar as usual. The bot reads the calendar and sorts each event into
@@ -94,7 +94,7 @@ export function HelpPage() {
             <strong>Check-in.</strong> At the event, an admin shows a QR code on a screen. Students scan it with their phone to check in.
           </li>
           <li>
-            <strong>Hours and attendance</strong> are worked out from check-ins and shown on the <Link to="/people">People</Link> page.
+            <strong>Hours and attendance</strong> are worked out from check-ins and shown on the <Link to="/attendance/people">People</Link> page.
           </li>
         </ol>
         <p className="tip">
@@ -104,20 +104,24 @@ export function HelpPage() {
       </Section>
 
       <Section id="pages">
+        <p>
+          Windup Attendance is one app inside <strong>Windup Dashboard</strong>. The <Link to="/">home page</Link> shows a tile for each app with what's coming
+          up. Use the app menu next to the logo to switch apps; the tabs beside it belong to the app you're in.
+        </p>
         <dl className="help-defs">
           <dt>
-            <Link to="/events">Events</Link>
+            <Link to="/attendance/events">Events</Link>
           </dt>
           <dd>
             Every event the bot knows about. Switch between <Ui>Upcoming</Ui> and <Ui>Past</Ui>, filter by <Ui>Type</Ui>, and click a row to open the event.
             The columns show ✅ attending, ❌ not attending, ⏳ no response, how many checked in, and how many slips are missing.
           </dd>
           <dt>
-            <Link to="/activity">Activity</Link>
+            <Link to="/attendance/activity">Activity</Link>
           </dt>
           <dd>A history of every button click: who signed up, who changed their answer, and who tried to answer after responses closed.</dd>
           <dt>
-            <Link to="/people">People</Link>
+            <Link to="/attendance/people">People</Link>
           </dt>
           <dd>Everyone on the roster, with their hours, attendance rate, check-ins and responses. Click a name to see that person's history.</dd>
           {admin && (
@@ -140,7 +144,7 @@ export function HelpPage() {
         <p>Events are posted automatically on schedule. You only need these buttons if you want to post early or bring an old post back to the top of the channel.</p>
         <ol className="steps">
           <li>
-            Open <Link to="/events">Events</Link> and click the event.
+            Open <Link to="/attendance/events">Events</Link> and click the event.
           </li>
           <li>
             If it hasn't been posted yet, click <Ui>Post now</Ui>. It appears in the event type's Slack channel right away.
@@ -153,7 +157,7 @@ export function HelpPage() {
       </Section>
 
       <Section id="who">
-        <p>Open the event from <Link to="/events">Events</Link>. The page shows the totals at the top and three lists:</p>
+        <p>Open the event from <Link to="/attendance/events">Events</Link>. The page shows the totals at the top and three lists:</p>
         <ul>
           <li>
             <strong>Attending</strong> and <strong>Not attending</strong>: everyone who clicked a button, with the time they answered. "changed 2 times" means
@@ -298,7 +302,7 @@ export function HelpPage() {
 
       <Section id="hours">
         <p>
-          The <Link to="/people">People</Link> page lists everyone with these columns. Click a column heading to sort by it.
+          The <Link to="/attendance/people">People</Link> page lists everyone with these columns. Click a column heading to sort by it.
         </p>
         <dl className="help-defs">
           <dt>Hours</dt>
@@ -316,7 +320,7 @@ export function HelpPage() {
 
       <Section id="activity">
         <p>
-          The <Link to="/activity">Activity</Link> page lists every answer, newest first. Use the filters to narrow it down by person, event, or dates, and{" "}
+          The <Link to="/attendance/activity">Activity</Link> page lists every answer, newest first. Use the filters to narrow it down by person, event, or dates, and{" "}
           <Ui>Clear filters</Ui> to reset. Click <Ui>Load more</Ui> at the bottom for older entries.
         </p>
         <p>
@@ -418,7 +422,7 @@ export function HelpPage() {
         <ol className="steps">
           <li>Make sure the competition is on the team Google Calendar with a title the competition type recognizes (e.g. "District Championship").</li>
           <li>
-            Check that it shows on <Link to="/events">Events</Link> with the type <em>Competition</em>. It's posted automatically a few weeks ahead.
+            Check that it shows on <Link to="/attendance/events">Events</Link> with the type <em>Competition</em>. It's posted automatically a few weeks ahead.
           </li>
           <li>
             Over the following weeks, watch the ✅ ⏳ and <strong>Slips missing</strong> numbers. Verify slips as they come in.
@@ -433,7 +437,7 @@ export function HelpPage() {
         <h3>An event never showed up in Slack</h3>
         <ol className="steps">
           <li>
-            Is it on <Link to="/events">Events</Link>? If not, its title doesn't match any type. Run <strong>Preview matching events</strong> in Settings and
+            Is it on <Link to="/attendance/events">Events</Link>? If not, its title doesn't match any type. Run <strong>Preview matching events</strong> in Settings and
             adjust the title in Google Calendar or the type's match words.
           </li>
           <li>

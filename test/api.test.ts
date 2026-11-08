@@ -421,7 +421,7 @@ describe("config save", () => {
     expect(calls[0].headers).toMatchObject({ authorization: "Bearer ghp_test", "user-agent": "windham-watcher", "x-github-api-version": "2022-11-28" });
     const put = calls[1];
     expect(put.method).toBe("PUT");
-    expect(put.body).toMatchObject({ sha: "filesha1", branch: "main", message: `config: update from dashboard by ${ADMIN}`, committer: { name: "Windham Watcher" } });
+    expect(put.body).toMatchObject({ sha: "filesha1", branch: "main", message: `config: update from dashboard by ${ADMIN}`, committer: { name: "Windup Dashboard" } });
     expect(base64ToUtf8(put.body.content)).toBe(NEW_YAML);
     const row = await env.DB.prepare("SELECT version, yaml, commit_url, updated_by FROM config WHERE id = 1").first();
     expect(row).toMatchObject({ version: 2, yaml: NEW_YAML, updated_by: ADMIN, commit_url: "https://github.com/WHS-FRC-3467/windham-watcher/commit/c0ffee" });

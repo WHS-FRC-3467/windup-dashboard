@@ -138,10 +138,10 @@ and driver phone numbers, "no login" is done with a **secret link**, not a fully
 
 ## 6. Build phases
 
-1. **Refactor, no visible change** (safe to ship): move attendance into `src/apps/attendance`
+1. ✅ **Refactor, no visible change** (safe to ship): move attendance into `src/apps/attendance`
    and `dashboard/src/apps/attendance`; add the Slack dispatcher, the job runner and the app
    registry; all tests still pass unchanged.
-2. **Shell, names + URLs:** rename to Windup Dashboard / Windup Attendance, hub home, app
+2. ✅ **Shell, names + URLs:** rename to Windup Dashboard / Windup Attendance, hub home, app
    switcher, `/attendance/*` paths with redirects.
 3. **Student sign-in:** Slack sign-in for the dashboard, `student` role, "My stuff" pages for
    attendance (my RSVPs, hours, slips). Useful on its own even before transport.

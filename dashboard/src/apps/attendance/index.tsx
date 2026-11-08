@@ -6,22 +6,28 @@ import { QrDisplayPage } from "./pages/QrDisplay";
 import { ActivityPage } from "./pages/Activity";
 import { PeoplePage } from "./pages/People";
 import { PersonPage } from "./pages/Person";
+import { AttendanceHomeCard } from "./HomeCard";
 
 export const attendanceApp: DashboardApp = {
   id: "attendance",
   name: "Windup Attendance",
-  home: "/events",
+  description: "RSVPs, QR check-in, permission slips and hours for team events.",
+  base: "/attendance",
+  home: "/attendance/events",
   nav: [
-    { to: "/events", label: "Events" },
-    { to: "/activity", label: "Activity" },
-    { to: "/people", label: "People" },
+    { to: "/attendance/events", label: "Events" },
+    { to: "/attendance/activity", label: "Activity" },
+    { to: "/attendance/people", label: "People" },
   ],
   routes: [
-    { path: "/events", element: <EventsPage /> },
-    { path: "/events/:id", element: <EventDetailPage /> },
-    { path: "/activity", element: <ActivityPage /> },
-    { path: "/people", element: <PeoplePage /> },
-    { path: "/people/:userId", element: <PersonPage /> },
+    { path: "/attendance/events", element: <EventsPage /> },
+    { path: "/attendance/events/:id", element: <EventDetailPage /> },
+    { path: "/attendance/activity", element: <ActivityPage /> },
+    { path: "/attendance/people", element: <PeoplePage /> },
+    { path: "/attendance/people/:userId", element: <PersonPage /> },
   ],
-  fullScreen: [{ match: /^\/events\/[^/]+\/qr\/?$/, route: { path: "/events/:id/qr", element: <QrDisplayPage />, adminOnly: true } }],
+  fullScreen: [{ match: /^\/attendance\/events\/[^/]+\/qr\/?$/, route: { path: "/attendance/events/:id/qr", element: <QrDisplayPage />, adminOnly: true } }],
+  // Pre-hub URLs (bookmarks, Help links in old messages) redirect to /attendance/...
+  legacyPrefixes: ["/events", "/activity", "/people"],
+  HomeCard: AttendanceHomeCard,
 };
