@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import type { ActivityItem, ActivityResponse, EventSummary, PersonStats } from "../../../src/api/types";
-import { api, errorMessage } from "../api";
-import { Avatar, Badge, ErrorBox, Loading, PageHeader, useApi } from "../components";
-import { dayStart, fmtDate, fmtDateTime } from "../format";
+import type { ActivityItem, ActivityResponse, EventSummary, PersonStats } from "../../../../../src/api/types";
+import { api, errorMessage } from "../../../api";
+import { Avatar, Badge, ErrorBox, Loading, PageHeader, useApi } from "../../../components";
+import { dayStart, fmtDate, fmtDateTime } from "../../../format";
 
 const DAY = 86_400_000;
 const label = (s: string | null) => (s === "attending" ? "Attending" : s === "not_attending" ? "Not attending" : "—");

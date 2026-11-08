@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import type { EventDetail, EventPerson, ResponsesOverrideResult } from "../../../src/api/types";
-import { api, driveUrl, errorMessage } from "../api";
-import { Avatar, Badge, ErrorBox, Loading, PageHeader, useApi, useFlash, useIsAdmin } from "../components";
-import { fmtDateTime, fmtTime, fmtWhen, relative } from "../format";
+import type { EventDetail, EventPerson, ResponsesOverrideResult } from "../../../../../src/api/types";
+import { api, driveUrl, errorMessage } from "../../../api";
+import { Avatar, Badge, ErrorBox, Loading, PageHeader, useApi, useFlash, useIsAdmin } from "../../../components";
+import { fmtDateTime, fmtTime, fmtWhen, relative } from "../../../format";
 import { EventStatusBadges } from "./Events";
 
 export function EventDetailPage() {

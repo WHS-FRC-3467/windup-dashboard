@@ -1,8 +1,8 @@
 import { useMemo } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import type { EventSummary } from "../../../src/api/types";
-import { Badge, ErrorBox, Loading, PageHeader, useApi, useMe } from "../components";
-import { fmtWhen } from "../format";
+import type { EventSummary } from "../../../../../src/api/types";
+import { Badge, ErrorBox, Loading, PageHeader, useApi, useMe } from "../../../components";
+import { fmtWhen } from "../../../format";
 
 const DAY = 86_400_000;
 
