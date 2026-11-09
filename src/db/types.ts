@@ -29,6 +29,9 @@ export interface EventRow {
   responses_override?: ResponsesOverride | null;
   responses_override_by?: string | null;
   responses_override_at?: number | null;
+  /** Set when an admin cancelled the event from the dashboard (migration 0007); calendar sync leaves it alone. */
+  cancelled_by?: string | null;
+  cancelled_at?: number | null;
   created_at: number;
   updated_at: number;
 }

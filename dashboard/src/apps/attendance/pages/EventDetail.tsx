@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import type { EventDetail, EventPerson, ResponsesOverrideResult } from "../../../../../src/api/types";
+import type { CancelEventResult, EventDetail, EventPerson, ResponsesOverrideResult } from "../../../../../src/api/types";
 import { api, driveUrl, errorMessage } from "../../../api";
 import { Avatar, Badge, ErrorBox, Loading, PageHeader, useApi, useFlash, useIsAdmin } from "../../../components";
 import { fmtDateTime, fmtTime, fmtWhen, relative } from "../../../format";
@@ -14,6 +14,8 @@ export function EventDetailPage() {
   const [busy, setBusy] = useState<string | null>(null);
   const [reopenOpen, setReopenOpen] = useState(false);
   const [reopenNotify, setReopenNotify] = useState(false);
+  const [cancelOpen, setCancelOpen] = useState(false);
+  const [cancelReason, setCancelReason] = useState("");
 
   async function act(key: string, fn: () => Promise<unknown>, ok: string) {
     setBusy(key);
@@ -85,6 +87,41 @@ export function EventDetailPage() {
           ? "Responses closed."
           : "Back to the normal schedule.",
     ).then(() => setReopenOpen(false));
+  const cancelEvent = () =>
+    act(
+      "cancel",
+      async () => {
+        const r = await api<CancelEventResult>(`${base}/cancel`, { method: "POST", body: { reason: cancelReason.trim() || undefined } });
+        const who = r.dmsSkipped
+          ? "No DMs were sent because the event has already ended."
+          : !r.published
+            ? "No DMs were sent because it wasn't posted in Slack."
+            : r.attending === 0
+              ? "Nobody had said they'd attend, so no DMs were sent."
+              : r.notified === r.attending
+                ? `Sent a DM to ${r.notified} ${r.notified === 1 ? "person" : "people"} who said they'd attend.`
+                : `Sent ${r.notified} of ${r.attending} DMs to people who said they'd attend; the rest failed.`;
+        if (r.slackError) return { warning: `Event cancelled, but the Slack post couldn't be updated: ${r.slackError}. ${who}` };
+        if (r.notified < r.attending) return { warning: `Event cancelled. ${who}` };
+        return { message: `Event cancelled. ${who}` };
+      },
+      "Event cancelled.",
+    ).then(() => {
+      setCancelOpen(false);
+      setCancelReason("");
+    });
+  const reinstate = () => {
+    if (!confirm("Reinstate this event? Responses and check-ins open again on the normal schedule and the Slack post gets its buttons back. Nobody is DMed.")) return;
+    void act(
+      "cancel",
+      async () => {
+        const r = await api<{ slackError: string | null }>(`${base}/reinstate`, { method: "POST", body: {} });
+        if (r.slackError) return { warning: `Event reinstated, but the Slack post couldn't be updated: ${r.slackError}` };
+        return { message: "Event reinstated." };
+      },
+      "Event reinstated.",
+    );
+  };
   const clearSlip = (p: EventPerson) => {
     if (!confirm(`Clear ${p.name}'s slip status? It will show as missing.`)) return;
     void act(`slip:${p.userId}`, () => api(`${base}/slips/${encodeURIComponent(p.userId)}`, { method: "DELETE" }), "Slip cleared.");
@@ -115,10 +152,49 @@ export function EventDetailPage() {
                 Show check-in QR
               </Link>
             )}
+            {!cancelOpen && (
+              <button type="button" className="btn btn-small btn-danger-outline" onClick={() => setCancelOpen(true)}>
+                Cancel event…
+              </button>
+            )}
           </>
+        )}
+        {admin && cancelled && ev.cancelledBy && (
+          <button type="button" className="btn btn-small" disabled={busy === "cancel"} onClick={reinstate}>
+            Reinstate event
+          </button>
         )}
       </PageHeader>
       {flash.node}
+
+      {admin && !cancelled && cancelOpen && (
+        <section className="card cancel-panel" aria-labelledby="cancel-title">
+          <h2 id="cancel-title">Cancel this event?</h2>
+          <ul className="small">
+            <li>Responses and check-ins close, and permission slip reminders stop.</li>
+            <li>
+              {ev.published ? "The Slack post is marked cancelled and its buttons are removed." : "It won't be posted in Slack."}
+              {ev.published && !ended && ` Everyone who said they'd attend (${ev.counts.attending}) gets a DM.`}
+              {ev.published && ended && " Nobody is DMed because the event has already ended."}
+            </li>
+            <li>It no longer counts toward anyone's hours, check-ins or attendance rate. Check-ins are kept, so reinstating brings them back.</li>
+            <li>Calendar sync won't bring it back. Use Reinstate event to undo.</li>
+          </ul>
+          <div className="field">
+            <label htmlFor="cancel-reason">Reason (optional)</label>
+            <input id="cancel-reason" type="text" value={cancelReason} maxLength={200} placeholder="e.g. Snow day" onChange={(e) => setCancelReason(e.target.value)} />
+            <p className="hint">Shown on the Slack post and in the DMs.</p>
+          </div>
+          <div className="btn-row">
+            <button type="button" className="btn btn-small btn-danger" disabled={busy === "cancel"} onClick={() => void cancelEvent()}>
+              {busy === "cancel" ? "Cancelling…" : "Cancel event"}
+            </button>
+            <button type="button" className="btn btn-small" disabled={busy === "cancel"} onClick={() => setCancelOpen(false)}>
+              Keep event
+            </button>
+          </div>
+        </section>
+      )}
 
       <section className="card event-header" aria-label="Event details">
         <dl className="facts">
@@ -144,7 +220,14 @@ export function EventDetailPage() {
             <dt>Status</dt>
             <dd>
               <EventStatusBadges e={ev} />
-              {ev.published && ev.publishedAt && <span className="muted small"> posted {fmtDateTime(ev.publishedAt)}</span>}
+              {cancelled ? (
+                <span className="muted small">
+                  {" "}
+                  {ev.cancelledBy ? <>by {ev.cancelledBy}{ev.cancelledAt !== null && <> · {fmtDateTime(ev.cancelledAt)}</>}</> : "on Google Calendar"}
+                </span>
+              ) : (
+                ev.published && ev.publishedAt && <span className="muted small"> posted {fmtDateTime(ev.publishedAt)}</span>
+              )}
             </dd>
           </div>
           {(ev.lockAt !== null || ev.responsesOverride) && (

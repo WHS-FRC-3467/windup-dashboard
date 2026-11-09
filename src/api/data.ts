@@ -258,6 +258,8 @@ export async function getEventDetail(env: Env, cfg: AppConfig, ev: EventRow, now
       ? { state: ev.responses_override, by: ev.responses_override_by ?? null, at: ev.responses_override_at ?? null }
       : null,
     reopened: isReopened(cfg, ev),
+    cancelledBy: ev.cancelled_by ?? null,
+    cancelledAt: ev.cancelled_at ?? null,
     window: t?.checkin ? checkinWindow(cfg, ev) : null,
     people,
   };
@@ -284,6 +286,7 @@ export interface PeopleStatsResult {
 
 /**
  * Hours = sum of scheduled length (end − start) of checked-in, non-cancelled events whose type counts_for_hours.
+ * Check-ins = check-ins at non-cancelled events.
  * Attendance rate = eligible events attended ÷ eligible events, where an event is eligible for a person if it is
  * published, not cancelled, already started, its type counts_for_hours, the person is an expected responder of the
  * type now OR responded/checked in, and it started at/after the person's first activity (events they responded to
@@ -368,8 +371,10 @@ export async function computePeopleStats(env: Env, cfg: AppConfig, opts: StatsOp
         s.responses++;
         if (r.status === "attending") s.attending++;
       }
-      if (c) s.checkins++;
-      const counts = !!t?.counts_for_hours && ev.status !== "cancelled";
+      const cancelled = ev.status === "cancelled";
+      // Cancelled events keep their check-in rows (reinstating restores them) but count for nothing.
+      if (c && !cancelled) s.checkins++;
+      const counts = !!t?.counts_for_hours && !cancelled;
       const hrs = c && counts ? creditedHours(cfg, ev) : 0;
       s.hours += hrs;
       const eligible =

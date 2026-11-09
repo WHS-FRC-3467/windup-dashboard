@@ -136,7 +136,8 @@ export function HelpPage() {
         <p>
           The status badges on events mean: <span className="badge">Not posted</span> the bot hasn't put it in Slack yet;{" "}
           <span className="badge badge-good">Posted</span> it's in Slack; <span className="badge badge-warn">Responses closed</span> the buttons no longer
-          accept answers; <span className="badge badge-bad">Cancelled</span> it was removed or cancelled in Google Calendar.
+          accept answers; <span className="badge badge-bad">Cancelled</span> it was removed or cancelled in Google Calendar, or an admin cancelled it on its
+          event page.
         </p>
       </Section>
 
@@ -297,6 +298,12 @@ export function HelpPage() {
         </ul>
         <p>
           The event page has an <Ui>Open in Google Calendar ↗</Ui> link to jump straight to the calendar entry.
+        </p>
+        <p>
+          <strong>Cancelling without touching the calendar:</strong> admins can press <Ui>Cancel event…</Ui> on the event page and add an optional reason.
+          It works like a calendar cancellation: responses and check-ins close, the Slack post is marked ❌ CANCELLED, and everyone who said they'd attend
+          gets a DM (unless the event has already ended). The event stops counting toward hours, check-ins and attendance rate, and its transport plan is
+          cancelled too. The calendar sync won't bring it back. <Ui>Reinstate event</Ui> undoes it without DMing anyone, and any check-ins come back.
         </p>
       </Section>
 

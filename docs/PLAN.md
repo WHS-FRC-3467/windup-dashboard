@@ -13,7 +13,7 @@ _Status: APPROVED (2026-11-04). Repo: WHS-FRC-3467/windham-watcher_
 | Weekly meetings | One Slack post per meeting, published on a configurable day and time for the coming week. |
 | Other types (e.g. competitions) | Each is published a configurable lead time before the event (e.g. 21 days) to its own channel. |
 | Post contents | Event details, **I will attend** / **I will not make it** buttons, and a live list of names under each answer. |
-| Calendar changes | A sync edits the post when the time or location changes. If the event is cancelled, the post is marked CANCELLED, its buttons are disabled, and everyone who said they'd attend gets a DM. |
+| Calendar changes | A sync edits the post when the time or location changes. If the event is cancelled, the post is marked CANCELLED, its buttons are disabled, and everyone who said they'd attend gets a DM. Admins can also cancel (with an optional reason) and reinstate an event from its dashboard page; the calendar never reverts that. |
 | Permission slips | When a student clicks Attend on a competition that needs a slip, the bot DMs them an upload button. That opens a Slack form for photos, which are saved to a Google Drive folder per event. Admins can also tick "received" by hand on the dashboard. |
 | Check-in | Admin shows a **rotating QR** (changes about every 30 s). The student scans it and signs in with Slack once; the phone is remembered after that. Scans count only while an admin is displaying the code and the time is inside the event's window. Late scans are flagged. |
 | Hours | A check-in earns the event's scheduled length in hours. |

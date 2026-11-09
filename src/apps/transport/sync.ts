@@ -84,6 +84,17 @@ export async function cancelTEvent(env: Env, cfg: AppConfig, ev: TEventRow, now:
   await dmMany(env, users, `❌ ${eventLine(cfg, ev)} has been cancelled, so your transport sign-up is cancelled too.`);
 }
 
+/**
+ * An admin cancelled the linked attendance event: cancel its transport plan now rather than on the
+ * next sync (which would do the same, see linked?.status above). Reinstating the attendance event
+ * reinstates the plan on the next sync. DMs go through dm(), so none are sent while messages are off.
+ */
+export async function cancelLinkedTEvents(env: Env, cfg: AppConfig, eventId: string, now = Date.now()): Promise<number> {
+  const rows = (await env.DB.prepare("SELECT * FROM transport_events WHERE event_id = ?1 AND status != 'cancelled'").bind(eventId).all<TEventRow>()).results;
+  for (const r of rows) await cancelTEvent(env, cfg, r, now);
+  return rows.length;
+}
+
 /** Create buses from templates (unknown template ids are skipped). */
 export async function createTemplateBuses(env: Env, cfg: AppConfig, ev: TEventRow, templateIds: string[], now: number): Promise<void> {
   for (const tplId of templateIds) {

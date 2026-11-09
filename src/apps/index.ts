@@ -73,3 +73,15 @@ export async function notifyRsvpChange(env: Env, cfg: AppConfig, change: RsvpCha
     }
   }
 }
+
+/** Tell every enabled app that an admin cancelled an attendance event. Never throws. */
+export async function notifyEventCancelled(env: Env, cfg: AppConfig, eventId: string): Promise<void> {
+  for (const app of enabledApps(cfg)) {
+    if (!app.onEventCancelled) continue;
+    try {
+      await app.onEventCancelled(env, cfg, eventId);
+    } catch (e) {
+      console.error(`${app.id}.onEventCancelled failed`, e);
+    }
+  }
+}
