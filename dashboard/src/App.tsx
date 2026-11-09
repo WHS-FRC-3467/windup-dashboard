@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import type { MeResponse } from "../../src/api/types";
-import { api, ApiError, AUTH_EVENT, signInUrl, signOut, type AuthProblem } from "./api";
+import { api, ApiError, AUTH_EVENT, signInUrl, signOut, slackSignInUrl, type AuthProblem } from "./api";
 import { ErrorBox, Loading, MeContext } from "./components";
 import { setTimezone } from "./format";
 import { SettingsPage } from "./pages/Settings";
 import { HelpPage } from "./pages/Help";
 import { HomePage } from "./pages/Home";
 import { APPS } from "./apps/index";
-import type { DashboardApp } from "./apps/types";
+import type { Audience, DashboardApp } from "./apps/types";
+import { audienceAllows, homeFor, visibleApps } from "./apps/visible";
 import { appForPath, legacyTarget } from "./apps/paths";
 
 type State = { kind: "loading" } | { kind: "ready"; me: MeResponse } | { kind: "unauthenticated" } | { kind: "forbidden" } | { kind: "error"; message: string };
@@ -60,10 +61,13 @@ export function App() {
 function SignedIn({ me }: { me: MeResponse }) {
   const location = useLocation();
   const admin = me.role === "admin";
+  const staff = me.kind === "staff";
+  const apps = visibleApps(me, APPS);
+  const routeOk = (r: { adminOnly?: boolean; audience?: Audience }) => audienceAllows(me, r.audience) && (admin || !r.adminOnly);
   // Full-screen pages (e.g. the check-in QR display) have no navigation chrome.
-  const full = APPS.flatMap((a) => a.fullScreen ?? []).find((f) => f.match.test(location.pathname));
+  const full = apps.flatMap((a) => a.fullScreen ?? []).find((f) => f.match.test(location.pathname));
   if (full) {
-    return admin || !full.route.adminOnly ? (
+    return routeOk(full.route) ? (
       <Routes>
         <Route path={full.route.path} element={full.route.element} />
       </Routes>
@@ -71,7 +75,7 @@ function SignedIn({ me }: { me: MeResponse }) {
       <Navigate to="/" replace />
     );
   }
-  const current = appForPath(APPS, location.pathname);
+  const current = appForPath(apps, location.pathname);
   return (
     <>
       <a className="skip-link" href="#main">
@@ -83,21 +87,21 @@ function SignedIn({ me }: { me: MeResponse }) {
             <img className="brand-mark" src="/logo.png" alt="" width={40} height={40} />
             <span>Windup Dashboard</span>
           </NavLink>
-          <AppSwitcher current={current} />
+          <AppSwitcher current={current} apps={apps} me={me} />
           <nav aria-label={current ? current.name : "Main"} className="mainnav">
             {(current?.nav ?? [])
-              .filter((n) => admin || !n.adminOnly)
+              .filter(routeOk)
               .map((n) => (
                 <NavLink key={n.to} to={n.to}>
                   {n.label}
                 </NavLink>
               ))}
             {admin && <NavLink to="/settings">Settings</NavLink>}
-            <NavLink to="/help">Help</NavLink>
+            {staff && <NavLink to="/help">Help</NavLink>}
           </nav>
           <div className="userbox">
             <span className="user-email">
-              {me.email}
+              {me.email ?? me.name}
               <span className="role-tag">{me.role}</span>
             </span>
             <button type="button" className="btn btn-small btn-ghost" onClick={signOut}>
@@ -109,12 +113,16 @@ function SignedIn({ me }: { me: MeResponse }) {
       <main id="main" className="container">
         <Routes>
           <Route path="/" element={<HomePage />} />
-          {APPS.flatMap((a) => a.routes).map((r) => (
-            <Route key={r.path} path={r.path} element={admin || !r.adminOnly ? r.element : <ErrorBox message="Only admins can open this page." />} />
+          {apps.flatMap((a) => a.routes).map((r) => (
+            <Route
+              key={r.path}
+              path={r.path}
+              element={routeOk(r) ? r.element : <ErrorBox message={audienceAllows(me, r.audience) ? "Only admins can open this page." : "This page isn't available to you."} />}
+            />
           ))}
-          {APPS.flatMap((a) => (a.legacyPrefixes ?? []).map((p) => <Route key={p} path={`${p}/*`} element={<LegacyRedirect base={a.base} />} />))}
+          {apps.flatMap((a) => (a.legacyPrefixes ?? []).map((p) => <Route key={p} path={`${p}/*`} element={<LegacyRedirect base={a.base} />} />))}
           <Route path="/settings" element={admin ? <SettingsPage /> : <ErrorBox message="Only admins can change settings." />} />
-          <Route path="/help" element={<HelpPage />} />
+          <Route path="/help" element={staff ? <HelpPage /> : <ErrorBox message="This page isn't available to you." />} />
           <Route path="*" element={<NotFound />} />
         </Routes>
       </main>
@@ -129,7 +137,7 @@ function LegacyRedirect({ base }: { base: string }) {
 }
 
 /** Dropdown in the top bar to jump between the hub home and each app. */
-function AppSwitcher({ current }: { current: DashboardApp | undefined }) {
+function AppSwitcher({ current, apps, me }: { current: DashboardApp | undefined; apps: DashboardApp[]; me: MeResponse }) {
   const ref = useRef<HTMLDetailsElement>(null);
   const location = useLocation();
   useEffect(() => {
@@ -160,9 +168,9 @@ function AppSwitcher({ current }: { current: DashboardApp | undefined }) {
             Home
           </NavLink>
         </li>
-        {APPS.map((a) => (
+        {apps.map((a) => (
           <li key={a.id}>
-            <NavLink to={a.home} className={a === current ? "active" : undefined} aria-current={a === current ? "true" : undefined}>
+            <NavLink to={homeFor(me, a)} className={a === current ? "active" : undefined} aria-current={a === current ? "true" : undefined}>
               {a.name}
             </NavLink>
           </li>
@@ -182,8 +190,13 @@ function SignIn() {
       <div className="card signin">
         <img className="brand-mark brand-mark-lg" src="/logo.png" alt="" width={120} height={120} />
         <h1>Windup Dashboard</h1>
-        <p className="muted">Team tools for FRC Team 3467: attendance, check-ins and more.</p>
-        <a className="btn btn-primary btn-google" href={signInUrl()}>
+        <p className="muted">Team tools for FRC Team 3467: attendance, transportation and more.</p>
+        <p className="signin-who">Students</p>
+        <a className="btn btn-primary btn-slack" href={slackSignInUrl()}>
+          Sign in with Slack
+        </a>
+        <p className="signin-who">Mentors and admins</p>
+        <a className="btn btn-google" href={signInUrl()}>
           <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
             <path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z" />
             <path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z" />
@@ -204,9 +217,13 @@ function NoAccess() {
         <img className="brand-mark brand-mark-lg" src="/logo.png" alt="" width={120} height={120} />
         <h1>No access</h1>
         <p>Your Google account isn't on the Windup Dashboard access list. Ask an admin to add you, or sign in with a different account.</p>
+        <p className="muted">Students: use Sign in with Slack instead.</p>
         <div className="row-gap center">
-          <a className="btn btn-primary" href={signInUrl()}>
-            Use a different account
+          <a className="btn btn-primary" href={slackSignInUrl()}>
+            Sign in with Slack
+          </a>
+          <a className="btn" href={signInUrl()}>
+            Use a different Google account
           </a>
           <button type="button" className="btn" onClick={signOut}>
             Sign out

@@ -12,6 +12,7 @@ import { roleForEmail } from "../config/schema";
 import { audit, consumeOAuthState, createOAuthState, createSession, destroySession, safeRedirect } from "../auth/session";
 import { base64urlDecodeToString, randomId } from "../lib/crypto";
 import { sameOriginOnly } from "./http";
+import { slackAuthorizeUrl } from "../checkin/slackOidc";
 
 export const authRoutes = new Hono<AppEnv>();
 
@@ -145,7 +146,17 @@ authRoutes.get("/google/callback", async (c) => {
   return c.redirect(safeRedirect(state.redirect), 302);
 });
 
+/** Students: Sign in with Slack. Reuses the check-in callback URL, which redirects to `redirect`. */
+authRoutes.get("/slack/login", async (c) => {
+  const redirect = safeRedirect(c.req.query("redirect"));
+  const nonce = randomId(16);
+  const state = await createOAuthState(c.env, "slack", redirect, nonce);
+  return c.redirect(slackAuthorizeUrl(c.env, state, nonce), 302);
+});
+
+/** Signs out of both the mentor (Google) and the student (Slack) session. */
 authRoutes.post("/logout", sameOriginOnly, async (c) => {
   await destroySession(c, "google");
+  await destroySession(c, "slack");
   return c.json({ ok: true });
 });

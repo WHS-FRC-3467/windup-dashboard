@@ -100,3 +100,55 @@ event_types:
       usergroups:
         - S0CETT508CV
         - S0CF47DM62Y
+
+# Windup Dashboard: switch apps on or off. Windup Transport starts off so a deploy never
+# starts messaging students by itself; switch it on in Settings when you're ready.
+hub:
+  apps:
+    transport:
+      enabled: false
+
+# Windup Transport: how students get to and from events.
+transport:
+  # Slack DMs and messages from Transport. Keep this off while testing: the app works on the
+  # dashboard but never messages anyone. Switch on when you're ready for students to be notified.
+  send_messages: false
+  # Google emails of people who may manage transport without being admins.
+  coordinators: []
+  pickup_locations:
+    - id: whs
+      name: Windham High School # placeholder: add the exact lot or a map link (map_url)
+  bus_templates:
+    - id: standard_bus # placeholder values
+      label: Team bus
+      capacity: 30
+      depart:
+        location: whs
+        before_start: 90m # timed events: leaves 90 minutes before the start
+        all_day_at: "06:00" # all-day events (competitions): leaves at 6:00 AM on the first day
+      return:
+        after_end: 0m # timed events: leaves the venue when the event ends
+        all_day_at: "18:00" # all-day events: leaves the venue at 6:00 PM on the last day
+      chaperones:
+        min: 1
+        max: 1
+  parent_view:
+    show_student_driver_phone: false # student drivers' phones stay off the no-login parent page for now
+    expires_after: 3d # parent links stop working 3 days after the event
+  lookahead: 60d # how far ahead to look in the calendar
+  # Which calendar events need transport. First matching rule wins.
+  rules:
+    - id: competition
+      match:
+        title_contains: [ competition, event ]
+      modes: [ team_bus, carpool, drive_self, student_driver, parent_dropoff ]
+      buses: [ standard_bus ]
+      deadline_before: 2d
+      reminders:
+        - before: 3d
+        - before: 1d
+      require_slip: true
+      approval:
+        drive_self: true
+        student_driver: true
+        carpool: true

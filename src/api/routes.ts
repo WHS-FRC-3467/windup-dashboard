@@ -19,7 +19,6 @@ import { DAY_MS, computePeopleStats, getEventDetail, listEventSummaries } from "
 import { queryActivity } from "./activity";
 import { configRoutes } from "./config";
 import { exportRoutes } from "./export";
-import type { MeResponse } from "./types";
 
 export const apiRoutes = new Hono<AppEnv>();
 apiRoutes.onError(jsonErrorHandler);
@@ -38,18 +37,6 @@ apiRoutes.route("/", configRoutes);
 apiRoutes.use("*", requireViewer);
 apiRoutes.route("/export", exportRoutes);
 
-apiRoutes.get("/me", async (c) => {
-  const user = c.get("user")!;
-  const cfg = await getConfig(c.env);
-  const body: MeResponse = {
-    email: user.email,
-    name: user.name,
-    role: user.role,
-    timezone: cfg.timezone,
-    types: cfg.event_types.map((t) => ({ id: t.id, name: t.name ?? t.id })),
-  };
-  return c.json(body);
-});
 
 // ---------------------------------------------------------------------------
 // Events

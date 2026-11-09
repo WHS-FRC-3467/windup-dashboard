@@ -7,7 +7,7 @@
  * Each step is isolated in try/catch; this function never throws.
  */
 import type { Env } from "../env";
-import type { AppConfig } from "../config/schema";
+import { APPS_OFF_BY_DEFAULT, appEnabled, type AppConfig } from "../config/schema";
 import { getConfig } from "../config/load";
 import { refreshRoster } from "../slack/jobs";
 import { purgeExpiredSessions } from "../auth/session";
@@ -54,6 +54,8 @@ export async function runScheduledJobs(env: Env, now: Date, apps: readonly HubAp
     }
 
     for (const app of apps) {
+      // Without a config we can't tell which apps are switched off; only the always-on attendance app runs.
+      if (cfg ? !appEnabled(cfg, app.id) : APPS_OFF_BY_DEFAULT.has(app.id)) continue;
       for (const job of app.jobs ?? []) {
         if (job.needsConfig && !cfg) continue;
         await step(job.name, summary, () => job.run({ env, cfg, now, summary }));

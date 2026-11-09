@@ -12,6 +12,7 @@ import { publishEvent } from "../src/slack/publish";
 import { previewMatches } from "../src/jobs/preview";
 import { notifySlipVerified, promptForSlip } from "../src/slips/index";
 import { apiRoutes } from "../src/api/routes";
+import { hubRoutes } from "../src/api/hub";
 import { authRoutes } from "../src/api/auth";
 import { csvCell, toCsv } from "../src/api/csv";
 import { base64ToUtf8, utf8ToBase64 } from "../src/api/github";
@@ -23,6 +24,7 @@ import type { AppEnv } from "../src/env";
 
 const app = new Hono<AppEnv>();
 app.route("/auth", authRoutes);
+app.route("/api", hubRoutes);
 app.route("/api", apiRoutes);
 
 const HOUR = 3_600_000;

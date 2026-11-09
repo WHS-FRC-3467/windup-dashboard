@@ -3,7 +3,8 @@
  * dashboard (dashboard/src) can import them too.
  */
 
-export type Role = "admin" | "viewer";
+/** admin / viewer: mentors signed in with Google. student: anyone in the team Slack, signed in with Slack. */
+export type Role = "admin" | "viewer" | "student";
 export type Rsvp = "attending" | "not_attending";
 export type SlipStatusValue = "submitted" | "verified" | "rejected";
 
@@ -14,11 +15,20 @@ export interface ApiErrorBody {
 }
 
 export interface MeResponse {
-  email: string;
+  /** staff = Google sign-in on the access list; student = Sign in with Slack. */
+  kind: "staff" | "student";
+  /** Google email (staff only). */
+  email: string | null;
   name: string | null;
   role: Role;
+  /** Slack user id: the student's own, or a staff member's matched by email (may be null). */
+  slackUserId: string | null;
   timezone: string;
   types: { id: string; name: string }[];
+  /** Ids of hub apps switched on in hub.apps. */
+  apps: string[];
+  /** Staff who may manage transport (admins and transport.coordinators). */
+  transportManager: boolean;
 }
 
 export interface EventCounts {
@@ -235,4 +245,42 @@ export interface ResponsesOverrideResult {
   locked: boolean;
   notified: number;
   slackError: string | null;
+}
+
+// ---------------------------------------------------------------------------
+// Student view of Windup Attendance (GET /api/student/overview)
+// ---------------------------------------------------------------------------
+
+export interface StudentEvent {
+  id: string;
+  title: string;
+  typeName: string;
+  emoji: string | null;
+  location: string | null;
+  startAt: number;
+  endAt: number;
+  allDay: boolean;
+  status: "scheduled" | "cancelled";
+  changeNote: string | null;
+  htmlLink: string | null;
+  rsvp: Rsvp | null;
+  /** Answers can't change any more (response lock passed). */
+  locked: boolean;
+  /** When answers close, if they do. */
+  lockAt: number | null;
+  slip: { required: boolean; status: SlipStatusValue | null; deadline: number | null };
+  checkin: CheckinInfo | null;
+}
+
+export interface StudentOverview {
+  name: string;
+  stats: { hours: number; checkins: number; attendanceRate: number | null; eligibleEvents: number; attendedEligible: number };
+  upcoming: StudentEvent[];
+  /** Most recent past events first. */
+  past: StudentEvent[];
+}
+
+export interface StudentRsvpResult {
+  result: "recorded" | "locked" | "cancelled" | "not_found";
+  event: StudentEvent | null;
 }

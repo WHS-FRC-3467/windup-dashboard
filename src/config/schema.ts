@@ -39,6 +39,8 @@ export const MatchRule = z
     message: "A match rule needs at least one of title_contains, description_contains or title_regex",
   });
 
+export type MatchRuleT = z.infer<typeof MatchRule>;
+
 export const WeeklyPublish = z.object({
   mode: z.literal("weekly"),
   day: Weekday,
@@ -104,6 +106,74 @@ export const EventType = z.object({
 });
 export type EventType = z.infer<typeof EventType>;
 
+/** How a student gets to / from an event (Windup Transport). */
+export const TransportMode = z.enum(["team_bus", "carpool", "drive_self", "student_driver", "parent_dropoff", "other"]);
+export type TransportMode = z.infer<typeof TransportMode>;
+
+const Id = z.string().regex(/^[a-z0-9_-]+$/, "lowercase letters, digits, - and _ only");
+
+export const BusTemplate = z.object({
+  id: Id,
+  label: z.string().min(1).default("Team bus"),
+  capacity: z.number().int().min(1).max(200),
+  /**
+   * "To" leg: leaves this pickup location this long before the event starts. All-day events
+   * (competitions) start at midnight, so they use `all_day_at` (local time on the first day) instead.
+   */
+  depart: z.object({ location: Id, before_start: Duration.default("90m"), all_day_at: TimeOfDay.default("06:00") }),
+  /** "From" leg: leaves the venue this long after the event ends; all-day events use `all_day_at` on the last day. */
+  return: z.object({ after_end: Duration.default("0m"), all_day_at: TimeOfDay.default("18:00") }).default({}),
+  /** Mentors sign up to chaperone; at most `max`, flagged when fewer than `min`. */
+  chaperones: z.object({ min: z.number().int().min(0).default(1), max: z.number().int().min(1).default(1) }).default({}),
+});
+export type BusTemplate = z.infer<typeof BusTemplate>;
+
+export const TransportRule = z.object({
+  id: Id,
+  /** Same matching as event types, against every calendar event (first rule wins). */
+  match: MatchRule,
+  /** Modes students may pick. Admins can override per event. */
+  modes: z.array(TransportMode).min(1).default(["team_bus", "carpool", "drive_self", "student_driver", "parent_dropoff"]),
+  /** Bus templates created automatically for each matching event. */
+  buses: z.array(Id).default([]),
+  /** Sign-ups close this long before the event starts. */
+  deadline_before: Duration.default("2d"),
+  /** DM students who haven't answered at these offsets before the deadline. */
+  reminders: z.array(Reminder).default([]),
+  /** Show permission-slip status (from Windup Attendance) and flag riders without a verified slip. */
+  require_slip: z.boolean().default(true),
+  /** Which offers / choices need a mentor's approval. */
+  approval: z
+    .object({ drive_self: z.boolean().default(true), student_driver: z.boolean().default(true), carpool: z.boolean().default(true) })
+    .default({}),
+});
+export type TransportRule = z.infer<typeof TransportRule>;
+
+export const TransportConfig = z.object({
+  /**
+   * Send Slack DMs and messages (sign-up announcements, reminders, ride summaries, change and
+   * cancellation notices). Off by default: with it off, Transport works on the dashboard but
+   * never messages anyone, so it can be tested safely.
+   */
+  send_messages: z.boolean().default(false),
+  /** Emails (Google sign-in) of people who may manage transport without being admins. */
+  coordinators: z.array(z.string().email()).default([]),
+  pickup_locations: z.array(z.object({ id: Id, name: z.string().min(1), map_url: z.string().url().optional() })).default([]),
+  bus_templates: z.array(BusTemplate).default([]),
+  parent_view: z
+    .object({
+      /** Student drivers' phone numbers on the no-login parent page. Off until the team decides. */
+      show_student_driver_phone: z.boolean().default(false),
+      /** Parent links stop working this long after the event ends. */
+      expires_after: Duration.default("3d"),
+    })
+    .default({}),
+  /** How far ahead to look in the calendar for events that need transport. */
+  lookahead: Duration.default("60d"),
+  rules: z.array(TransportRule).default([]),
+});
+export type TransportConfig = z.infer<typeof TransportConfig>;
+
 export const AppConfig = z
   .object({
     timezone: z.string().default("America/New_York"),
@@ -134,6 +204,15 @@ export const AppConfig = z
       .default({}),
     /** First matching type wins. */
     event_types: z.array(EventType).min(1),
+    /** Windup Dashboard hub settings. */
+    hub: z
+      .object({
+        /** Per-app switches, e.g. { transport: { enabled: true } }. Unlisted apps are on, except APPS_OFF_BY_DEFAULT. */
+        apps: z.record(z.string(), z.object({ enabled: z.boolean().default(true) })).default({}),
+      })
+      .default({}),
+    /** Windup Transport settings. */
+    transport: TransportConfig.default({}),
   })
   .superRefine((cfg, ctx) => {
     const ids = new Set<string>();
@@ -150,6 +229,35 @@ export const AppConfig = z
           ctx.addIssue({ code: "custom", path: ["event_types", i, "match", "title_regex"], message: "Invalid regular expression" });
         }
       }
+    });
+    const tr = cfg.transport;
+    const uniq = (list: { id: string }[], path: (string | number)[], what: string) => {
+      const s = new Set<string>();
+      list.forEach((x, i) => {
+        if (s.has(x.id)) ctx.addIssue({ code: "custom", path: [...path, i, "id"], message: `Duplicate ${what} id "${x.id}"` });
+        s.add(x.id);
+      });
+    };
+    uniq(tr.pickup_locations, ["transport", "pickup_locations"], "pickup location");
+    uniq(tr.bus_templates, ["transport", "bus_templates"], "bus template");
+    uniq(tr.rules, ["transport", "rules"], "transport rule");
+    const staff = new Set([...cfg.access.admins, ...cfg.access.viewers].map((e) => e.toLowerCase()));
+    tr.coordinators.forEach((e, i) => {
+      if (!staff.has(e.toLowerCase()))
+        ctx.addIssue({ code: "custom", path: ["transport", "coordinators", i], message: `${e} must also be in access.admins or access.viewers to sign in` });
+    });
+    const locs = new Set(tr.pickup_locations.map((l) => l.id));
+    const tpls = new Set(tr.bus_templates.map((b) => b.id));
+    tr.bus_templates.forEach((b, i) => {
+      if (!locs.has(b.depart.location))
+        ctx.addIssue({ code: "custom", path: ["transport", "bus_templates", i, "depart", "location"], message: `Unknown pickup location "${b.depart.location}"` });
+      if (b.chaperones.min > b.chaperones.max)
+        ctx.addIssue({ code: "custom", path: ["transport", "bus_templates", i, "chaperones"], message: "min can't be more than max" });
+    });
+    tr.rules.forEach((r, i) => {
+      r.buses.forEach((b, j) => {
+        if (!tpls.has(b)) ctx.addIssue({ code: "custom", path: ["transport", "rules", i, "buses", j], message: `Unknown bus template "${b}"` });
+      });
     });
     try {
       new Intl.DateTimeFormat("en-US", { timeZone: cfg.timezone });
@@ -178,6 +286,22 @@ export function parseConfigYaml(text: string): ParseResult {
 
 export function eventTypeById(cfg: AppConfig, id: string): EventType | undefined {
   return cfg.event_types.find((t) => t.id === id);
+}
+
+/** Apps that stay off until switched on in hub.apps (so a deploy never starts DMing students by itself). */
+export const APPS_OFF_BY_DEFAULT: ReadonlySet<string> = new Set(["transport"]);
+
+/** Whether a hub app is switched on. */
+export function appEnabled(cfg: AppConfig, appId: string): boolean {
+  return cfg.hub.apps[appId]?.enabled ?? !APPS_OFF_BY_DEFAULT.has(appId);
+}
+
+/** Admins, plus anyone listed in transport.coordinators, may manage transport. */
+export function canManageTransport(cfg: AppConfig, email: string | null | undefined): boolean {
+  if (!email) return false;
+  if (roleForEmail(cfg, email) === "admin") return true;
+  const e = email.trim().toLowerCase();
+  return cfg.transport.coordinators.some((x) => x.toLowerCase() === e);
 }
 
 export type Role = "admin" | "viewer";

@@ -143,10 +143,10 @@ and driver phone numbers, "no login" is done with a **secret link**, not a fully
    registry; all tests still pass unchanged.
 2. ✅ **Shell, names + URLs:** rename to Windup Dashboard / Windup Attendance, hub home, app
    switcher, `/attendance/*` paths with redirects.
-3. **Student sign-in:** Slack sign-in for the dashboard, `student` role, "My stuff" pages for
+3. ✅ **Student sign-in:** Slack sign-in for the dashboard, `student` role, "My stuff" pages for
    attendance (my RSVPs, hours, slips). Useful on its own even before transport.
-4. **Transport app** (see TRANSPORT_PLAN.md).
-5. **Hub settings:** Settings page grouped by app, `hub.apps.<id>.enabled` toggles.
+4. ✅ **Transport app** (see TRANSPORT_PLAN.md).
+5. ✅ **Hub settings:** Settings page grouped by app, `hub.apps.<id>.enabled` toggles.
 
 Phases 1–3 are worth doing even if transport were dropped; they're what makes later apps cheap.
 

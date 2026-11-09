@@ -46,6 +46,11 @@ export function signInUrl(): string {
   return `/auth/google/login?redirect=${encodeURIComponent(location.pathname + location.search)}`;
 }
 
+/** Students sign in with Slack (same workspace check as QR check-in). */
+export function slackSignInUrl(): string {
+  return `/auth/slack/login?redirect=${encodeURIComponent(location.pathname + location.search)}`;
+}
+
 export async function signOut(): Promise<void> {
   try {
     await fetch("/auth/logout", { method: "POST", credentials: "same-origin" });

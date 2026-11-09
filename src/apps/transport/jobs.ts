@@ -1,0 +1,255 @@
+/**
+ * Windup Transport cron jobs (run every 5-minute tick when the app is on; each dedupes itself
+ * with job_runs) and the RSVP hook.
+ */
+import { DateTime } from "luxon";
+import type { Env } from "../../env";
+import type { AppConfig } from "../../config/schema";
+import { parseDuration } from "../../config/schema";
+import { getConfig } from "../../config/load";
+import { jobRan, recordJob } from "../../jobs/jobRuns";
+import { esc } from "../../slack/blocks";
+import { formatShort } from "../../lib/time";
+import type { AppJob, RsvpChange } from "../types";
+import { MODE_LABELS, type Leg } from "./types";
+import {
+  chaperoneLimits,
+  deadlineOf,
+  eventContext,
+  isClosed,
+  LEGS,
+  managerEmails,
+  noAnswerFor,
+  ruleOf,
+  requireSlipOf,
+  signupsOf,
+  slackIdForEmail,
+  type TEventRow,
+} from "./db";
+import { loadEventData, person, type EventData } from "./board";
+import { removeSignups } from "./ops";
+import { syncTransport } from "./sync";
+import { ACTION_CHAPERONE, dm, eventLine, legName, signupPrompt } from "./notify";
+
+const SYNC_EVERY_MS = 15 * 60_000;
+
+async function upcoming(env: Env, now: number, extra = ""): Promise<TEventRow[]> {
+  return (
+    await env.DB.prepare(`SELECT * FROM transport_events WHERE enabled = 1 AND status = 'scheduled' AND start_at > ?1 ${extra} ORDER BY start_at`)
+      .bind(now)
+      .all<TEventRow>()
+  ).results;
+}
+
+/** Roster students who haven't declined and have no answer for at least one leg. */
+async function unanswered(env: Env, cfg: AppConfig, ev: TEventRow): Promise<string[]> {
+  const [ctx, signups] = await Promise.all([eventContext(env, cfg, ev), signupsOf(env, ev.id)]);
+  return [...new Set(LEGS.flatMap((l) => noAnswerFor(ctx, signups, l)))];
+}
+
+/** DM roster students once when an event's sign-ups are open. */
+export async function runAnnounce(env: Env, cfg: AppConfig, now: number): Promise<number> {
+  let sent = 0;
+  for (const ev of await upcoming(env, now, "AND announced_at IS NULL")) {
+    if (isClosed(cfg, ev, now)) continue;
+    const r = await env.DB.prepare("UPDATE transport_events SET announced_at = ?2 WHERE id = ?1 AND announced_at IS NULL").bind(ev.id, now).run();
+    if (!r.meta.changes) continue;
+    const msg = signupPrompt(env, cfg, ev, `Transport sign-ups are open (until ${formatShort(cfg.timezone, deadlineOf(cfg, ev))}).`);
+    for (const u of await unanswered(env, cfg, ev)) if (await dm(env, u, msg.text, msg.blocks)) sent++;
+  }
+  return sent;
+}
+
+/** Reminders at rule.reminders offsets before the deadline, to roster students without an answer. Each fires once. */
+export async function runReminders(env: Env, cfg: AppConfig, now: number): Promise<number> {
+  let sent = 0;
+  for (const ev of await upcoming(env, now)) {
+    const rule = ruleOf(cfg, ev);
+    if (!rule || !rule.reminders.length || isClosed(cfg, ev, now)) continue;
+    const deadline = deadlineOf(cfg, ev);
+    // All reminders that are due; only the latest one is sent (no burst when an event is tracked late).
+    const due = rule.reminders.filter((r) => now >= deadline - parseDuration(r.before));
+    let fresh = false;
+    for (const r of due) {
+      const key = `transport_reminder:${ev.id}:${r.before}`;
+      if (await jobRan(env, "transport-reminders", key)) continue;
+      await recordJob(env, "transport-reminders", key, now);
+      fresh = true;
+    }
+    if (!fresh) continue;
+    const msg = signupPrompt(env, cfg, ev, `⏰ Reminder: transport sign-ups close ${formatShort(cfg.timezone, deadline)}.`);
+    for (const u of await unanswered(env, cfg, ev)) if (await dm(env, u, msg.text, msg.blocks)) sent++;
+  }
+  return sent;
+}
+
+function rideLines(cfg: AppConfig, d: EventData, userId: string): string[] {
+  const lines: string[] = [];
+  for (const leg of LEGS) {
+    const s = d.signups.find((x) => x.user_id === userId && x.leg === leg);
+    if (!s) {
+      lines.push(`• ${cap(legName(leg))}: _no answer yet_`);
+      continue;
+    }
+    const v = s.vehicle_id ? d.vehicles.find((x) => x.id === s.vehicle_id) : undefined;
+    if (!v) {
+      lines.push(`• ${cap(legName(leg))}: ${MODE_LABELS[s.mode]}${s.note ? ` (${esc(s.note)})` : ""}`);
+      continue;
+    }
+    lines.push(`• ${cap(legName(leg))}: ${rideText(cfg, d, v.id, leg, userId)}`);
+  }
+  return lines;
+}
+
+const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
+
+function rideText(cfg: AppConfig, d: EventData, vehicleId: number, leg: Leg, userId: string): string {
+  const v = d.vehicles.find((x) => x.id === vehicleId)!;
+  const at = leg === "to" ? v.depart_at : v.return_at;
+  const parts = [`*${esc(v.label)}*`];
+  if (at) parts.push(`leaves ${formatShort(cfg.timezone, at)}`);
+  if (leg === "to" && v.depart_location) parts.push(`from ${esc(v.depart_location)}`);
+  if (v.kind === "bus") {
+    const ch = d.chaperones.filter((c) => c.vehicle_id === v.id);
+    for (const c of ch) {
+      const p = d.profiles.get(c.person.toLowerCase());
+      const phone = c.phone ?? p?.phone;
+      parts.push(`chaperone ${esc(c.name ?? p?.name ?? c.person)}${phone ? ` ${esc(phone)}` : ""}`);
+    }
+  } else if (v.driver_user_id !== userId) {
+    const name = v.driver_name ?? (v.driver_user_id ? d.user(v.driver_user_id).name : "driver");
+    parts.push(`driver ${esc(name)}${v.driver_phone ? ` ${esc(v.driver_phone)}` : ""}`);
+  }
+  const others = d.signups
+    .filter((s) => s.vehicle_id === v.id && s.leg === leg && s.user_id !== userId && s.user_id !== v.driver_user_id)
+    .map((s) => esc(person(d, s.user_id).name));
+  if (others.length) parts.push(`with ${others.join(", ")}`);
+  return parts.join(", ");
+}
+
+/** ~18:00 local the evening before: each rider/driver gets their ride summary; chaperones get theirs. */
+export async function runTomorrow(env: Env, cfg: AppConfig, now: number): Promise<number> {
+  const local = DateTime.fromMillis(now, { zone: cfg.timezone });
+  if (local.hour < 18) return 0;
+  const tomorrow = local.plus({ days: 1 }).toISODate();
+  let sent = 0;
+  for (const ev of await upcoming(env, now, `AND start_at < ${Math.floor(now + 2 * 86_400_000)}`)) {
+    if (DateTime.fromMillis(ev.start_at, { zone: cfg.timezone }).toISODate() !== tomorrow) continue;
+    const key = `transport_tomorrow:${ev.id}`;
+    if (await jobRan(env, "transport-tomorrow", key)) continue;
+    await recordJob(env, "transport-tomorrow", key, now);
+    const d = await loadEventData(env, cfg, ev);
+    const users = new Set(d.signups.map((s) => s.user_id));
+    for (const v of d.vehicles) if (v.status !== "cancelled" && v.offered_by) users.add(v.offered_by);
+    const slipWarn = requireSlipOf(cfg, ev);
+    for (const u of users) {
+      const slip = d.ctx.slipFor(u);
+      const warn = slipWarn && slip !== "verified" && slip !== "not_required" ? "\n⚠️ Your permission slip hasn't been verified yet. Bring a signed paper copy or upload it today." : "";
+      if (await dm(env, u, `🚌 Your ride for ${eventLine(cfg, ev)} tomorrow:\n${rideLines(cfg, d, u).join("\n")}${warn}`)) sent++;
+    }
+    // Chaperones: the bus manifest.
+    for (const c of d.chaperones) {
+      const v = d.vehicles.find((x) => x.id === c.vehicle_id);
+      if (!v || v.status !== "open") continue;
+      const sid = await slackIdForEmail(env, c.person);
+      if (!sid) continue;
+      const legs = LEGS.map((leg) => {
+        const riders = d.signups.filter((s) => s.vehicle_id === v.id && s.leg === leg).map((s) => {
+          const p = person(d, s.user_id);
+          return `${esc(p.name)}${p.slip === "verified" || p.slip === "not_required" ? "" : " (slip not verified)"}`;
+        });
+        const at = leg === "to" ? v.depart_at : v.return_at;
+        return `• ${cap(legName(leg))}${at ? ` (leaves ${formatShort(cfg.timezone, at)})` : ""}: ${riders.length ? riders.join(", ") : "no riders"}`;
+      });
+      if (await dm(env, sid, `🧭 You're chaperoning *${esc(v.label)}* for ${eventLine(cfg, ev)} tomorrow.\n${legs.join("\n")}`)) sent++;
+    }
+  }
+  return sent;
+}
+
+/** ~3 days before: DM admins + coordinators about buses below chaperones.min, with a Chaperone button. */
+export async function runChaperoneCheck(env: Env, cfg: AppConfig, now: number): Promise<number> {
+  let sent = 0;
+  for (const ev of await upcoming(env, now, `AND start_at <= ${Math.floor(now + 3 * 86_400_000)}`)) {
+    const key = `transport_chaperones:${ev.id}`;
+    if (await jobRan(env, "transport-chaperone-check", key)) continue;
+    await recordJob(env, "transport-chaperone-check", key, now);
+    const d = await loadEventData(env, cfg, ev);
+    const short = d.vehicles.filter(
+      (v) => v.kind === "bus" && v.status === "open" && d.chaperones.filter((c) => c.vehicle_id === v.id).length < chaperoneLimits(cfg, v).min,
+    );
+    if (!short.length) continue;
+    const text = `🧭 ${eventLine(cfg, ev)} needs chaperones: ${short.map((v) => `*${esc(v.label)}*`).join(", ")}.`;
+    const blocks = [
+      { type: "section", text: { type: "mrkdwn", text } },
+      {
+        type: "actions",
+        elements: short.slice(0, 20).map((v) => ({
+          type: "button",
+          action_id: ACTION_CHAPERONE,
+          value: String(v.id),
+          text: { type: "plain_text", text: `Chaperone ${v.label}`.slice(0, 75), emoji: true },
+        })),
+      },
+    ];
+    for (const e of managerEmails(cfg)) {
+      const sid = await slackIdForEmail(env, e);
+      if (sid && (await dm(env, sid, text, blocks))) sent++;
+    }
+  }
+  return sent;
+}
+
+export const transportJobs: AppJob[] = [
+  {
+    name: "transport-sync",
+    needsConfig: true,
+    async run({ env, cfg, now }) {
+      const key = String(Math.floor(now.getTime() / SYNC_EVERY_MS));
+      if (await jobRan(env, "transport-sync", key)) return;
+      await recordJob(env, "transport-sync", key, now.getTime());
+      await syncTransport(env, cfg!, now.getTime());
+    },
+  },
+  // Message jobs are skipped entirely while transport.send_messages is off, so nothing is marked as
+  // sent and announcements / reminders still go out once messages are switched on.
+  { name: "transport-announce", needsConfig: true, run: async ({ env, cfg, now }) => void (cfg!.transport.send_messages && (await runAnnounce(env, cfg!, now.getTime()))) },
+  { name: "transport-reminders", needsConfig: true, run: async ({ env, cfg, now }) => void (cfg!.transport.send_messages && (await runReminders(env, cfg!, now.getTime()))) },
+  { name: "transport-tomorrow", needsConfig: true, run: async ({ env, cfg, now }) => void (cfg!.transport.send_messages && (await runTomorrow(env, cfg!, now.getTime()))) },
+  { name: "transport-chaperone-check", needsConfig: true, run: async ({ env, cfg, now }) => void (cfg!.transport.send_messages && (await runChaperoneCheck(env, cfg!, now.getTime()))) },
+];
+
+/** RSVP changed in Windup Attendance. */
+export async function onRsvpChange(env: Env, change: RsvpChange): Promise<void> {
+  const cfg = await getConfig(env);
+  const events = (await env.DB.prepare("SELECT * FROM transport_events WHERE event_id = ?1 AND enabled = 1 AND status = 'scheduled'").bind(change.eventId).all<TEventRow>())
+    .results;
+  for (const ev of events) {
+    if (change.status === "not_attending") {
+      const removed = await removeSignups(env, ev, change.userId, { id: "system", staff: true });
+      const vids = [...new Set(removed.map((r) => r.vehicle_id).filter((x): x is number => x !== null))];
+      const name = (await loadEventData(env, cfg, ev)).user(change.userId).name;
+      for (const vid of vids) {
+        const v = await env.DB.prepare("SELECT * FROM transport_vehicles WHERE id = ?1").bind(vid).first<{ kind: string; label: string; offered_by: string | null; driver_user_id: string | null }>();
+        if (!v || v.kind !== "car") continue;
+        const driver = v.driver_user_id ?? v.offered_by;
+        if (driver && driver !== change.userId) await dm(env, driver, `🚗 ${esc(name)} won't be at ${eventLine(cfg, ev)}, so they've been taken off *${esc(v.label)}*. A seat is free again.`);
+      }
+      const cars = (
+        await env.DB.prepare("SELECT label FROM transport_vehicles WHERE tevent_id = ?1 AND offered_by = ?2 AND status != 'cancelled'").bind(ev.id, change.userId).all<{ label: string }>()
+      ).results;
+      if (cars.length)
+        await dm(
+          env,
+          change.userId,
+          `You offered *${esc(cars.map((c) => c.label).join(", "))}* for ${eventLine(cfg, ev)}. If it's no longer going, cancel it on the dashboard's My transport page so riders can find another ride.`,
+        );
+    } else if (change.status === "attending" && !isClosed(cfg, ev)) {
+      const has = await env.DB.prepare("SELECT 1 AS x FROM transport_signups WHERE tevent_id = ?1 AND user_id = ?2 LIMIT 1").bind(ev.id, change.userId).first();
+      if (has) continue;
+      const msg = signupPrompt(env, cfg, ev);
+      await dm(env, change.userId, msg.text, msg.blocks);
+    }
+  }
+}
+

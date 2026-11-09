@@ -3,7 +3,8 @@ import type { Env } from "../env";
 import { eventTypeById } from "../config/schema";
 import { getConfig } from "../config/load";
 import { getEvent, recordRsvp } from "../db/rsvp";
-import type { RsvpStatus } from "../db/types";
+import type { EventRow, RsvpStatus } from "../db/types";
+import type { AppConfig } from "../config/schema";
 import { formatWhen } from "../lib/time";
 import { promptForSlip } from "../slips/index";
 import { SlackClient } from "./api";
@@ -53,21 +54,42 @@ export async function handleRsvpClick(env: Env, payload: any, eventId: string, u
     console.error("RSVP feedback failed", e);
   }
 
-  if (result.kind !== "recorded") return;
+  if (result.kind !== "recorded" || !result.changed || !ev) return;
+  await afterRsvpChange(env, cfg, ev, userId, status, result.previous);
+}
 
-  if (result.changed) {
+/**
+ * Side effects of a changed RSVP, shared by Slack clicks and the student dashboard:
+ * refresh the Slack post, ask for a permission slip, and tell other hub apps (e.g. transport).
+ * Never throws.
+ */
+export async function afterRsvpChange(
+  env: Env,
+  cfg: AppConfig,
+  ev: EventRow,
+  userId: string,
+  status: RsvpStatus,
+  previous: RsvpStatus | null,
+): Promise<void> {
+  try {
+    await refreshEventMessage(env, ev.id);
+  } catch (e) {
+    console.error(`refreshEventMessage(${ev.id}) failed`, e);
+  }
+
+  if (status === "attending" && eventTypeById(cfg, ev.type_id)?.permission_slip?.required) {
     try {
-      await refreshEventMessage(env, eventId);
+      await promptForSlip(env, ev.id, userId);
     } catch (e) {
-      console.error(`refreshEventMessage(${eventId}) failed`, e);
+      console.error(`promptForSlip(${ev.id}, ${userId}) failed`, e);
     }
   }
 
-  if (status === "attending" && result.changed && ev && eventTypeById(cfg, ev.type_id)?.permission_slip?.required) {
-    try {
-      await promptForSlip(env, eventId, userId);
-    } catch (e) {
-      console.error(`promptForSlip(${eventId}, ${userId}) failed`, e);
-    }
+  try {
+    // Imported lazily: src/apps/index imports this module through the attendance manifest.
+    const { notifyRsvpChange } = await import("../apps/index");
+    await notifyRsvpChange(env, cfg, { eventId: ev.id, userId, status, previous });
+  } catch (e) {
+    console.error("notifyRsvpChange failed", e);
   }
 }
