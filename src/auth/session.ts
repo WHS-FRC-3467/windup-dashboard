@@ -81,6 +81,17 @@ function requireRole(min: "viewer" | "admin"): MiddlewareHandler<AppEnv> {
 export const requireViewer = requireRole("viewer");
 export const requireAdmin = requireRole("admin");
 
+/**
+ * Student API: a valid Slack session (Sign in with Slack, cookie att_student). Every student
+ * endpoint must read only the signed-in student's own data via c.get("slackUser").userId.
+ */
+export const requireStudent: MiddlewareHandler<AppEnv> = async (c, next) => {
+  const s = await getSession(c, "slack");
+  if (!s) return c.json({ error: "unauthenticated" }, 401);
+  c.set("slackUser", { userId: s.subject, name: s.name });
+  await next();
+};
+
 export async function audit(env: Env, actor: string, action: string, detail?: unknown): Promise<void> {
   await env.DB.prepare("INSERT INTO audit_log (actor, action, detail, at) VALUES (?1, ?2, ?3, ?4)")
     .bind(actor, action, detail === undefined ? null : JSON.stringify(detail), Date.now())

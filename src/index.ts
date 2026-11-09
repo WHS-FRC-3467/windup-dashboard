@@ -16,9 +16,13 @@ import type { AppEnv, Env } from "./env";
 import { slackRoutes } from "./slack/routes";
 import { authRoutes } from "./api/auth";
 import { apiRoutes } from "./api/routes";
+import { hubRoutes } from "./api/hub";
+import { studentRoutes } from "./api/student";
 import { checkinRoutes, qrApiRoutes } from "./checkin/routes";
 import { runScheduledJobs } from "./jobs/index";
 import { APPS } from "./apps/index";
+import { getConfig } from "./config/load";
+import { appEnabled } from "./config/schema";
 
 const app = new Hono<AppEnv>();
 
@@ -27,7 +31,19 @@ app.route("/slack", slackRoutes);
 app.route("/auth", authRoutes);
 app.route("/api/qr", qrApiRoutes);
 // Each hub app's own API (src/apps/<id>), before the shared /api router.
-for (const a of APPS) if (a.api) app.route(`/api/${a.id}`, a.api);
+for (const a of APPS) {
+  if (!a.api) continue;
+  // A switched-off app's API answers 404, like an app that doesn't exist.
+  app.use(`/api/${a.id}/*`, async (c, next) => (appEnabled(await getConfig(c.env), a.id) ? next() : c.json({ error: "not_found", message: "Not found" }, 404)));
+  app.route(`/api/${a.id}`, a.api);
+}
+for (const a of APPS) {
+  if (!a.pages) continue;
+  app.use(`${a.pages.mount}/*`, async (c, next) => (appEnabled(await getConfig(c.env), a.id) ? next() : c.text("Not found", 404)));
+  app.route(a.pages.mount, a.pages.routes);
+}
+app.route("/api", hubRoutes);
+app.route("/api/student", studentRoutes);
 app.route("/api", apiRoutes);
 app.route("/checkin", checkinRoutes);
 

@@ -1,6 +1,7 @@
 import { Hono, type Context } from "hono";
 import type { AppEnv } from "../env";
 import { slackActionHandler, slackViewHandler } from "../apps/index";
+import { getConfig } from "../config/load";
 import { verifySlackSignature } from "./verify";
 
 export { handleRsvpClick } from "./rsvpClick";
@@ -45,14 +46,14 @@ slackRoutes.post("/interactions", async (c) => {
       const userId: string | undefined = payload.user?.id;
       if (!action || !userId) return c.body(null, 200);
 
-      const handler = slackActionHandler(String(action.action_id));
+      const handler = slackActionHandler(String(action.action_id), await getConfig(c.env));
       // Handlers start immediately (e.g. views.open must use trigger_id within 3 s) and finish after the ack.
       if (handler) defer(c, Promise.resolve().then(() => handler({ c, env: c.env, payload, action, userId })), String(action.action_id));
       return c.body(null, 200);
     }
 
     if (payload?.type === "view_submission") {
-      const handler = slackViewHandler(String(payload.view?.callback_id));
+      const handler = slackViewHandler(String(payload.view?.callback_id), await getConfig(c.env));
       if (handler) {
         const body = await handler({ env: c.env, ctx: c.executionCtx as unknown as ExecutionContext, payload });
         return body ? c.json(body) : c.body(null, 200);
