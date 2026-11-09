@@ -1,14 +1,16 @@
 /** Windup Attendance: events, RSVPs, check-ins, slips and hours. */
 import type { DashboardApp } from "../types";
-import { EventsPage } from "./pages/Events";
-import { EventDetailPage } from "./pages/EventDetail";
-import { QrDisplayPage } from "./pages/QrDisplay";
-import { ActivityPage } from "./pages/Activity";
-import { PeoplePage } from "./pages/People";
-import { PersonPage } from "./pages/Person";
+import { lazyPage } from "../../lazy";
 import { AttendanceHomeCard } from "./HomeCard";
 import { AttendanceStudentHomeCard } from "./StudentHomeCard";
-import { MyEventsPage } from "./pages/MyEvents";
+
+const EventsPage = lazyPage(() => import("./pages/Events"), "EventsPage");
+const EventDetailPage = lazyPage(() => import("./pages/EventDetail"), "EventDetailPage");
+const QrDisplayPage = lazyPage(() => import("./pages/QrDisplay"), "QrDisplayPage");
+const ActivityPage = lazyPage(() => import("./pages/Activity"), "ActivityPage");
+const PeoplePage = lazyPage(() => import("./pages/People"), "PeoplePage");
+const PersonPage = lazyPage(() => import("./pages/Person"), "PersonPage");
+const MyEventsPage = lazyPage(() => import("./pages/MyEvents"), "MyEventsPage");
 
 export const attendanceApp: DashboardApp = {
   id: "attendance",

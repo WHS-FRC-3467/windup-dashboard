@@ -1,9 +1,12 @@
 /** Windup Transport: team bus, carpools and rides to and from events. */
 import type { DashboardApp } from "../types";
-import { TransportEventsPage } from "./pages/Events";
-import { TransportBoardPage } from "./pages/Board";
-import { MyTransportPage } from "./pages/My";
+import { lazyPage } from "../../lazy";
 import { TransportHomeCard, TransportStudentHomeCard } from "./HomeCard";
+
+const TransportEventsPage = lazyPage(() => import("./pages/Events"), "TransportEventsPage");
+const TransportBoardPage = lazyPage(() => import("./pages/Board"), "TransportBoardPage");
+const TransportRollCallPage = lazyPage(() => import("./pages/RollCall"), "TransportRollCallPage");
+const MyTransportPage = lazyPage(() => import("./pages/My"), "MyTransportPage");
 
 export const transportApp: DashboardApp = {
   id: "transport",
@@ -19,6 +22,7 @@ export const transportApp: DashboardApp = {
   routes: [
     { path: "/transport/events", element: <TransportEventsPage />, audience: "staff" },
     { path: "/transport/events/:id", element: <TransportBoardPage />, audience: "staff" },
+    { path: "/transport/events/:id/rollcall/:vid", element: <TransportRollCallPage />, audience: "staff" },
     { path: "/transport/my", element: <MyTransportPage />, audience: "student" },
   ],
   HomeCard: TransportHomeCard,

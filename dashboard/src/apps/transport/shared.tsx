@@ -3,6 +3,7 @@ import type { Leg, SlipState, TransportMode, VehicleDto } from "../../../../src/
 import { MODE_LABELS } from "../../../../src/apps/transport/types";
 import { Badge, type Tone } from "../../components";
 import { fmtDate, fmtTime, timezone } from "../../format";
+import { showSlip, telHref } from "./logic";
 
 export { MODE_LABELS };
 export const ALL_MODES = Object.keys(MODE_LABELS) as TransportMode[];
@@ -15,22 +16,47 @@ const SLIP: Record<SlipState, { tone: Tone; label: string }> = {
   verified: { tone: "good", label: "Slip verified" },
   rejected: { tone: "bad", label: "Slip rejected" },
   not_required: { tone: "neutral", label: "No slip needed" },
+  hidden: { tone: "neutral", label: "" },
 };
 
-export function SlipBadge({ slip }: { slip: SlipState }) {
-  const s = SLIP[slip] ?? SLIP.missing;
+/** Slip status badge. Nothing for "hidden" (students never see other riders' slips). */
+export function SlipBadge({ slip }: { slip: SlipState | null | undefined }) {
+  if (!showSlip(slip)) return null;
+  const s = SLIP[slip as SlipState] ?? SLIP.missing;
   return <Badge tone={s.tone}>{s.label}</Badge>;
 }
 
 /** Tap-to-call link. The number only ever goes in a tel: URL. */
 export function PhoneLink({ phone }: { phone: string | null | undefined }) {
   if (!phone) return null;
-  const digits = phone.replace(/[^\d+]/g, "");
-  if (!digits) return <span>{phone}</span>;
+  const href = telHref(phone);
+  if (!href) return <span>{phone}</span>;
   return (
-    <a className="tr-phone" href={`tel:${digits}`}>
+    <a className="tr-phone" href={href}>
       {phone}
     </a>
+  );
+}
+
+/** "Map ↗" link next to a place, opened in a new tab. */
+export function MapLink({ url, label = "Map" }: { url: string | null | undefined; label?: string }) {
+  if (!url || !/^https?:\/\//i.test(url)) return null;
+  return (
+    <a className="tr-map" href={url} target="_blank" rel="noreferrer">
+      {label}
+      <span aria-hidden="true"> ↗</span>
+      <span className="sr-only"> (opens in a new tab)</span>
+    </a>
+  );
+}
+
+/** A place name with its map link. */
+export function Place({ name, mapUrl, empty = "Not set" }: { name: string | null | undefined; mapUrl?: string | null; empty?: string }) {
+  if (!name) return <span className="muted">{empty}</span>;
+  return (
+    <>
+      {name} <MapLink url={mapUrl} />
+    </>
   );
 }
 
@@ -41,8 +67,8 @@ export function fmtDeparture(ms: number | null): string {
   return ms ? `${fmtDate(ms)} · ${fmtTime(ms)}` : "Time not set";
 }
 
-/** The vehicles that run on a leg. */
-export const onLeg = (v: VehicleDto, leg: Leg) => v.leg === leg || v.leg === "both";
+/** The buses and cars that run on a leg (daily shuttles are listed separately). */
+export const onLeg = (v: VehicleDto, leg: Leg) => v.kind !== "shuttle" && (v.leg === leg || v.leg === "both");
 
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 

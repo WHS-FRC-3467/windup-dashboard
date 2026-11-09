@@ -1644,3 +1644,202 @@ input[type="datetime-local"] {
 .tr-set-row {
   margin-bottom: 10px;
 }
+
+/* Windup Transport: waitlist, roll call, pickup spots, daily shuttles, mileage */
+.tr-map {
+  font-size: 0.85rem;
+  white-space: nowrap;
+}
+.tr-warn-text {
+  color: var(--warn);
+  font-weight: 700;
+}
+.tr-good-text {
+  color: var(--good);
+  font-weight: 700;
+}
+.tr-waitlist {
+  padding-left: 0;
+}
+.tr-waitlisted {
+  color: var(--warn);
+}
+.tr-rollcall-link {
+  margin: 10px 0 0;
+}
+.tr-miles {
+  margin: 8px 0;
+}
+.tr-miles input {
+  max-width: 140px;
+}
+.tr-shuttles h2 {
+  margin: 20px 0 4px;
+}
+.tr-shuttle {
+  border-top-color: var(--info);
+}
+.tr-add-rider {
+  margin-top: 8px;
+  width: 100%;
+}
+.tr-pickup-group + .tr-pickup-group {
+  margin-top: 10px;
+}
+.tr-pickup-h {
+  margin: 6px 0 2px;
+  font-size: 0.9rem;
+  color: var(--fg);
+}
+.tr-choice-full {
+  opacity: 0.85;
+}
+.tr-choice-full strong {
+  color: var(--muted);
+}
+.tr-pickup-pref .field {
+  margin: 0;
+}
+.tr-pickup-pref select {
+  min-height: 44px;
+}
+.tr-myshuttles h3 {
+  margin: 16px 0 4px;
+}
+.tr-shuttle-days {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+}
+.tr-shuttle-day {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--border);
+  border-radius: 8px;
+}
+.tr-shuttle-day + .tr-shuttle-day {
+  margin-top: 8px;
+}
+.tr-shuttle-on {
+  border-left-color: var(--accent);
+}
+.tr-shuttle-info {
+  min-width: 0;
+  flex: 1 1 180px;
+}
+.tr-shuttle-toggle button {
+  min-height: 44px;
+  min-width: 84px;
+}
+.tr-shuttle-toggle button:disabled {
+  cursor: default;
+}
+.tr-shuttle-toggle button:disabled:not([aria-pressed="true"]) {
+  color: var(--muted);
+}
+.tr-track .page-header,
+.tr-track h2 {
+  margin-top: 0;
+}
+.tr-mileage-row {
+  align-items: flex-end;
+}
+.tr-mileage-row .field {
+  margin: 0;
+  flex: 1 1 140px;
+}
+.tr-mileage-row input {
+  width: 100%;
+}
+
+/* Roll call (phone-first) */
+.tr-rollcall {
+  max-width: 640px;
+  margin: 0 auto;
+}
+.tr-rc-title {
+  margin-bottom: 2px;
+}
+.tr-rc-sub {
+  font-size: 0.8em;
+}
+.tr-rc-legs {
+  margin: 8px 0;
+}
+.tr-rc-legs button {
+  min-height: 44px;
+}
+.tr-rc-count {
+  margin: 12px 0;
+  padding: 14px 16px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 1.25rem;
+  font-weight: 700;
+  text-align: center;
+}
+.tr-rc-missing {
+  background: var(--warn-soft);
+  border-color: var(--warn);
+  color: var(--warn);
+}
+.tr-rc-all {
+  background: var(--good-soft);
+  border-color: var(--good);
+  color: var(--good);
+}
+.tr-rc-h {
+  font-size: 1.05rem;
+  margin: 18px 0 6px;
+}
+.tr-rc-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.tr-rc-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+.tr-rc-row + .tr-rc-row {
+  margin-top: 6px;
+}
+.tr-rc-off {
+  border-left: 4px solid var(--warn);
+}
+.tr-rc-on {
+  border-left: 4px solid var(--good);
+}
+.tr-rc-row .person {
+  min-width: 0;
+}
+.tr-rc-name {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.tr-rc-toggle {
+  flex: none;
+  min-height: 48px;
+  min-width: 112px;
+  font-size: 1rem;
+}
+.tr-rc-toggle-on {
+  background: var(--good-soft);
+  border-color: var(--good);
+  color: var(--good);
+}
+.tr-rc-foot {
+  margin-top: 16px;
+}

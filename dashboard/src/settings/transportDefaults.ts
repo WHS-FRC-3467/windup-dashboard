@@ -24,6 +24,25 @@ export function newBusTemplate(existing: readonly unknown[], firstLocationId: st
   };
 }
 
+/** Defaults for a rule's daily hotel ↔ venue shuttles (mirror TransportRule.daily_shuttle in the schema). */
+export const DAILY_SHUTTLE_DEFAULTS = { enabled: false, label: "Daily shuttle", capacity: 30, from: "Team hotel", depart_at: "07:30", return_at: "18:30" } as const;
+
+/** A rule's daily_shuttle block with defaults filled in (for showing placeholders and state). */
+export function dailyShuttleOf(rule: any): { enabled: boolean; label: string; capacity: number; from: string; depart_at: string; return_at: string } {
+  const d = rule?.daily_shuttle && typeof rule.daily_shuttle === "object" ? rule.daily_shuttle : {};
+  return {
+    enabled: d.enabled === true,
+    label: typeof d.label === "string" && d.label ? d.label : DAILY_SHUTTLE_DEFAULTS.label,
+    capacity: typeof d.capacity === "number" ? d.capacity : DAILY_SHUTTLE_DEFAULTS.capacity,
+    from: typeof d.from === "string" && d.from ? d.from : DAILY_SHUTTLE_DEFAULTS.from,
+    depart_at: typeof d.depart_at === "string" && d.depart_at ? d.depart_at : DAILY_SHUTTLE_DEFAULTS.depart_at,
+    return_at: typeof d.return_at === "string" && d.return_at ? d.return_at : DAILY_SHUTTLE_DEFAULTS.return_at,
+  };
+}
+
+/** Whether a "HH:MM" 24-hour time is valid (empty is allowed: the default applies). */
+export const validTimeOfDay = (s: unknown) => s === undefined || s === null || s === "" || (typeof s === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(s));
+
 export function newTransportRule(existing: readonly unknown[]) {
   return {
     id: uniqueId("rule", existing),
@@ -34,6 +53,7 @@ export function newTransportRule(existing: readonly unknown[]) {
     reminders: [{ before: "3d" }, { before: "1d" }],
     require_slip: true,
     approval: { drive_self: true, student_driver: true, carpool: true },
+    daily_shuttle: { ...DAILY_SHUTTLE_DEFAULTS },
   };
 }
 

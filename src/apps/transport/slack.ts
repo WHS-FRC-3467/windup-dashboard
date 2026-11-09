@@ -15,7 +15,8 @@ import type { SlackActionHandler, SlackViewHandler } from "../types";
 import { MODE_LABELS, type Leg, type VehicleLeg } from "./types";
 import { approvalOf, getTEvent, getVehicle, isClosed, LEGS, modesOf, slackUserRow, type TEventRow } from "./db";
 import { loadEventData, vehicleOptions } from "./board";
-import { addChaperone, offerCar, setSignup } from "./ops";
+import { addChaperone, notifyPromoted, offerCar, setSignup, type Promoted } from "./ops";
+import { ensureAttending } from "./attend";
 import {
   ACTION_CHAPERONE,
   ACTION_MODE_PREFIX,
@@ -63,7 +64,7 @@ async function pickModal(env: Env, cfg: AppConfig, ev: TEventRow, mode: (typeof 
   const blocks: Block[] = [{ type: "section", text: { type: "mrkdwn", text: `${MODE_LABELS[mode]} for ${eventLine(cfg, ev)}. Pick a ride for each way you need one.` } }];
   let any = false;
   for (const leg of LEGS) {
-    const opts = vehicleOptions(d, leg, kind);
+    const opts = vehicleOptions(cfg, d, leg, { kind });
     if (!opts.length) {
       blocks.push({ type: "context", elements: [{ type: "mrkdwn", text: `_${legName(leg)}: no ${kind === "bus" ? "bus" : "car"} has free seats._` }] });
       continue;
@@ -276,15 +277,17 @@ const pickSubmit: SlackViewHandler = async ({ env, ctx, payload }) => {
   if (err) return err;
   if (!chosen.length) return errors(firstBlock, "Pick a ride for at least one way.");
   const lines: string[] = [];
+  const promoted: Promoted[] = [];
   for (const { leg, id } of chosen) {
     try {
       const r = await setSignup(env, cfg, ev!, userId, leg, { mode: m.m!, vehicleId: Number(id) }, { id: userId, staff: false });
+      promoted.push(...r.promoted);
       lines.push(`• ${legName(leg)}: ${r.vehicle ? vehicleLine(cfg, r.vehicle, leg) : MODE_LABELS[m.m!]}`);
     } catch (e) {
       return errors(`pick_${leg}`, e instanceof ApiError ? e.message : "Couldn't save that. Try again.");
     }
   }
-  await background(ctx, dm(env, userId, `✅ You're signed up for ${eventLine(cfg, ev!)}:\n${lines.join("\n")}`));
+  await background(ctx, afterRide(env, cfg, ev!, userId, promoted, `✅ You're signed up for ${eventLine(cfg, ev!)}:\n${lines.join("\n")}`));
   return null;
 };
 
@@ -295,17 +298,32 @@ const simpleSubmit: SlackViewHandler = async ({ env, ctx, payload }) => {
   const { m, userId, cfg, ev, err } = await loadForSubmit(env, payload, "legs");
   if (err) return err;
   if (!legs.length) return errors("legs", "Pick at least one way.");
+  const promoted: Promoted[] = [];
   for (const leg of legs) {
     try {
-      await setSignup(env, cfg, ev!, userId, leg, { mode: m.m!, note }, { id: userId, staff: false });
+      promoted.push(...(await setSignup(env, cfg, ev!, userId, leg, { mode: m.m!, note }, { id: userId, staff: false })).promoted);
     } catch (e) {
       return errors("legs", e instanceof ApiError ? e.message : "Couldn't save that. Try again.");
     }
   }
   const approval = m.m === "drive_self" && approvalOf(cfg, ev!).drive_self ? " A mentor needs to approve this; you'll get a DM when they do." : "";
-  await background(ctx, dm(env, userId, `✅ Saved *${MODE_LABELS[m.m!]}* (${legs.map(legName).join(" and ")}) for ${eventLine(cfg, ev!)}.${approval}`));
+  await background(
+    ctx,
+    afterRide(env, cfg, ev!, userId, promoted, `✅ Saved *${MODE_LABELS[m.m!]}* (${legs.map(legName).join(" and ")}) for ${eventLine(cfg, ev!)}.${approval}`),
+  );
   return null;
 };
+
+/**
+ * After a student picked a ride in Slack: mark them attending when unanswered (a ride implies
+ * attending), tell promoted waiters, then confirm by DM. Runs after the modal is acknowledged.
+ */
+async function afterRide(env: Env, cfg: AppConfig, ev: TEventRow, userId: string, promoted: Promoted[], confirm: string): Promise<void> {
+  const attend = await ensureAttending(env, cfg, ev, userId, "reminder_dm");
+  if (attend) await attend();
+  await notifyPromoted(env, cfg, ev, promoted);
+  await dm(env, userId, confirm);
+}
 
 /** "HH:mm" on the local date of `dayMs` -> ms. */
 function localTime(cfg: AppConfig, dayMs: number, hhmm: string | undefined): number | null {
@@ -347,9 +365,12 @@ const offerSubmit: SlackViewHandler = async ({ env, ctx, payload }) => {
       { id: userId, staff: false },
     );
     const car = (await getVehicle(env, r.vehicleId))!;
+    const attend = await ensureAttending(env, cfg, ev!, userId, "reminder_dm");
     await background(
       ctx,
       (async () => {
+        if (attend) await attend();
+        await notifyPromoted(env, cfg, ev!, r.promoted);
         await dm(
           env,
           userId,

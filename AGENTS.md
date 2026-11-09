@@ -13,7 +13,9 @@ Mentors sign in with Google (access list); **students sign in with Slack** and s
 data. Apps are switched on/off with `hub.apps.<id>.enabled` (Transport is off until switched on).
 **Transport never sends a Slack message while `transport.send_messages` is false** (the default):
 `dm()` in `src/apps/transport/notify.ts` is its only send path and checks it, and the message jobs
-are skipped. Keep any new Transport message going through `dm()`.
+are skipped. Keep any new Transport message going through `dm()`. "A ride implies attending"
+(`src/apps/transport/attend.ts`) also does nothing while messages are off, because recording an RSVP
+updates the Slack post and may DM a slip prompt.
 The Slack app's display name is still "Windham Watcher" until it's renamed in Slack.
 
 **Production:** https://windham-watcher.team3467.workers.dev (Cloudflare Worker + D1), repo
