@@ -35,6 +35,14 @@ slips:
 qr:
   rotation_seconds: 240
 
+# Cancelling an event on the dashboard can also mark it on Google Calendar: the title becomes
+# "❌ CANCELLED: ..." and the reason goes at the top of the description (reinstating undoes it).
+# Needs domain-wide delegation of the calendar.events scope (docs/SETUP.md). act_as must be an
+# account in the team Workspace that can edit the team calendar.
+calendar_edits:
+  enabled: false
+  act_as: admin@team3467.org
+
 # First matching type wins, so put the most specific types first.
 event_types:
   - id: competition

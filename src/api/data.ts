@@ -10,6 +10,7 @@ import { displayName } from "../db/types";
 import { isLocked, isReopened, lockTime } from "../db/rsvp";
 import { getExpectedResponders, slipRequiredFor } from "../slack/roster";
 import { creditedHours } from "../lib/hours";
+import { calendarEditsOn } from "../google/calendarEdit";
 import { checkinWindow } from "../checkin/record";
 import type {
   CheckinInfo,
@@ -260,6 +261,7 @@ export async function getEventDetail(env: Env, cfg: AppConfig, ev: EventRow, now
     reopened: isReopened(cfg, ev),
     cancelledBy: ev.cancelled_by ?? null,
     cancelledAt: ev.cancelled_at ?? null,
+    calendarEdits: calendarEditsOn(cfg),
     window: t?.checkin ? checkinWindow(cfg, ev) : null,
     people,
   };

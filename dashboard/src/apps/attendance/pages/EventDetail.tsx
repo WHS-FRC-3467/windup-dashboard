@@ -1,10 +1,15 @@
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import type { CancelEventResult, EventDetail, EventPerson, ResponsesOverrideResult } from "../../../../../src/api/types";
+import type { CalendarEditOutcome, CancelEventResult, EventDetail, EventPerson, ReinstateEventResult, ResponsesOverrideResult } from "../../../../../src/api/types";
 import { api, driveUrl, errorMessage } from "../../../api";
 import { Avatar, Badge, ErrorBox, Loading, PageHeader, useApi, useFlash, useIsAdmin } from "../../../components";
 import { fmtDateTime, fmtTime, fmtWhen, relative } from "../../../format";
 import { EventStatusBadges } from "./Events";
+
+/** Sentence about the Google Calendar edit for the flash message ("" when calendar edits are off). */
+function calendarNote(c: CalendarEditOutcome, done: string): string {
+  return c.state === "updated" ? ` ${done}` : c.state === "failed" ? ` Google Calendar couldn't be updated: ${c.error}` : "";
+}
 
 export function EventDetailPage() {
   const { id = "" } = useParams();
@@ -101,9 +106,10 @@ export function EventDetailPage() {
               : r.notified === r.attending
                 ? `Sent a DM to ${r.notified} ${r.notified === 1 ? "person" : "people"} who said they'd attend.`
                 : `Sent ${r.notified} of ${r.attending} DMs to people who said they'd attend; the rest failed.`;
-        if (r.slackError) return { warning: `Event cancelled, but the Slack post couldn't be updated: ${r.slackError}. ${who}` };
-        if (r.notified < r.attending) return { warning: `Event cancelled. ${who}` };
-        return { message: `Event cancelled. ${who}` };
+        const cal = calendarNote(r.calendar, "Marked cancelled on Google Calendar.");
+        if (r.slackError) return { warning: `Event cancelled, but the Slack post couldn't be updated: ${r.slackError}. ${who}${cal}` };
+        if (r.notified < r.attending || r.calendar.state === "failed") return { warning: `Event cancelled. ${who}${cal}` };
+        return { message: `Event cancelled. ${who}${cal}` };
       },
       "Event cancelled.",
     ).then(() => {
@@ -111,13 +117,16 @@ export function EventDetailPage() {
       setCancelReason("");
     });
   const reinstate = () => {
-    if (!confirm("Reinstate this event? Responses and check-ins open again on the normal schedule and the Slack post gets its buttons back. Nobody is DMed.")) return;
+    const cal = ev.calendarEdits ? " The “❌ CANCELLED” mark is removed from Google Calendar." : "";
+    if (!confirm(`Reinstate this event? Responses and check-ins open again on the normal schedule and the Slack post gets its buttons back.${cal} Nobody is DMed.`)) return;
     void act(
       "cancel",
       async () => {
-        const r = await api<{ slackError: string | null }>(`${base}/reinstate`, { method: "POST", body: {} });
-        if (r.slackError) return { warning: `Event reinstated, but the Slack post couldn't be updated: ${r.slackError}` };
-        return { message: "Event reinstated." };
+        const r = await api<ReinstateEventResult>(`${base}/reinstate`, { method: "POST", body: {} });
+        const cal = calendarNote(r.calendar, "Google Calendar was restored.");
+        if (r.slackError) return { warning: `Event reinstated, but the Slack post couldn't be updated: ${r.slackError}.${cal}` };
+        if (r.calendar.state === "failed") return { warning: `Event reinstated.${cal}` };
+        return { message: `Event reinstated.${cal}` };
       },
       "Event reinstated.",
     );
@@ -178,6 +187,7 @@ export function EventDetailPage() {
               {ev.published && ended && " Nobody is DMed because the event has already ended."}
             </li>
             <li>It no longer counts toward anyone's hours, check-ins or attendance rate. Check-ins are kept, so reinstating brings them back.</li>
+            {ev.calendarEdits && <li>On Google Calendar it's renamed “❌ CANCELLED: {ev.title}” with the reason in the description. Guests aren't emailed.</li>}
             <li>Calendar sync won't bring it back. Use Reinstate event to undo.</li>
           </ul>
           <div className="field">

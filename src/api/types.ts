@@ -105,6 +105,8 @@ export interface EventDetail extends EventSummary {
   /** Email of the admin who cancelled it on the dashboard (null if not cancelled, or cancelled on the calendar). */
   cancelledBy: string | null;
   cancelledAt: number | null;
+  /** Cancelling also marks the Google Calendar event (config calendar_edits). */
+  calendarEdits: boolean;
   window: { opensAt: number; closesAt: number; lateAfter: number } | null;
   people: EventPerson[];
 }
@@ -298,4 +300,14 @@ export interface CancelEventResult {
   /** DMs were skipped because the event already ended. */
   dmsSkipped: boolean;
   slackError: string | null;
+  calendar: CalendarEditOutcome;
+}
+
+/** Result of editing the Google Calendar event (config calendar_edits); "off" when switched off. */
+export type CalendarEditOutcome = { state: "off" } | { state: "updated" } | { state: "failed"; error: string };
+
+export interface ReinstateEventResult {
+  ok: true;
+  slackError: string | null;
+  calendar: CalendarEditOutcome;
 }

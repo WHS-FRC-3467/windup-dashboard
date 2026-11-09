@@ -87,7 +87,9 @@ and `npm run build`; these are exactly what the deploy workflow runs.
 - **Cancelling** → calendar cancellations go through `cancelPublished` in `src/jobs/sync.ts`; admin
   cancels from the dashboard (`POST /api/events/:id/cancel`, `/reinstate`) go through
   `src/slack/cancel.ts`, which sets `cancelled_by` (sync then skips the row), reuses
-  `announceCancellation`, and calls every app's `onEventCancelled`. Anything that counts attendance must
+  `announceCancellation`, optionally renames the Google Calendar event (`calendar_edits`,
+  `src/google/calendarEdit.ts`, domain-wide delegation as `act_as`; the only calendar write the bot
+  makes), and calls every app's `onEventCancelled`. Anything that counts attendance must
   skip `status = 'cancelled'` events (check-in rows are kept so reinstating restores them).
 - **Config flow** → Settings page saves to D1 (applies immediately) **and commits
   `config/config.yaml` to GitHub**, which triggers a deploy. Editing the YAML in the repo works

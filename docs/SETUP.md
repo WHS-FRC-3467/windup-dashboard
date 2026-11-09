@@ -49,7 +49,15 @@ Create (or reuse) a project at <https://console.cloud.google.com> under the team
 1. IAM & Admin → Service accounts → *Create*. Name it `windham-watcher`. No roles needed.
 2. Keys → *Add key* → JSON. Keep this file safe; it becomes the `GOOGLE_SERVICE_ACCOUNT_JSON` secret.
 3. **Calendar:** in Google Calendar, open the team calendar's *Settings and sharing* → *Share with specific people* → add the service account email with **See all event details**. Copy the **Calendar ID** from *Integrate calendar* into `config/config.yaml → calendars`.
-4. **Permission slips:** the "E-SIGNED FORMS" folder is in a Shared Drive. Open that Shared Drive → *Manage members* → add the service account email as **Content manager**. The bot creates one sub-folder per event automatically (e.g. `2027-03-06 District Competition`).
+4. **Optional, marking dashboard cancels on the calendar** (`calendar_edits` in the config): the
+   service account can't be given edit access directly (Workspace blocks outside accounts from
+   changing calendars), so it acts as a team account instead. In admin.google.com → Security →
+   API controls → **Domain-wide delegation** → *Add new*: Client ID = the service account's
+   **Unique ID** (IAM & Admin → Service accounts, or `client_id` in the JSON key), OAuth scopes =
+   `https://www.googleapis.com/auth/calendar.events` only. Then set `calendar_edits.act_as` to an
+   account that can edit the team calendar and switch it on in Settings → Google Calendar edits.
+   Changes can take up to an hour to apply.
+5. **Permission slips:** the "E-SIGNED FORMS" folder is in a Shared Drive. Open that Shared Drive → *Manage members* → add the service account email as **Content manager**. The bot creates one sub-folder per event automatically (e.g. `2027-03-06 District Competition`).
 
 **Dashboard sign-in (OAuth client):**
 1. APIs & Services → OAuth consent screen → User type **Internal** (only `@team3467.org` accounts) or **External** if some viewers use other Google accounts. App name "Windham Watcher".
@@ -143,5 +151,7 @@ Slack needs a public URL for buttons; use `npx cloudflared tunnel --url http://l
 | Slip upload fails with 403/404 | Add the service account to the Shared Drive as **Content manager**. |
 | Anything else failing silently | Run `npx wrangler tail windham-watcher --format pretty` and retry; errors are logged with the reason. |
 | Calendar errors 404 | Share the calendar with the service account email. |
+| "Google Calendar couldn't be updated: … unauthorized_client" on cancel | Domain-wide delegation is missing, not yet applied (wait up to an hour), or its scope isn't exactly `https://www.googleapis.com/auth/calendar.events`. |
+| "… events.get failed 404" / "403" on cancel | The `calendar_edits.act_as` account can't edit the team calendar, or the event belongs to another organizer's calendar. |
 | Settings save says "not committed" | `GITHUB_TOKEN` expired or lacks Contents write; the change is still active. Re-save after fixing. |
 | "Not on the access list" | Add the email to `access.admins` or `access.viewers`. |
