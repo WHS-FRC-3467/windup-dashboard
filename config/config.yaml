@@ -40,7 +40,7 @@ qr:
 # Needs domain-wide delegation of the calendar.events scope (docs/SETUP.md). act_as must be an
 # account in the team Workspace that can edit the team calendar.
 calendar_edits:
-  enabled: false
+  enabled: true
   act_as: admin@team3467.org
 
 # First matching type wins, so put the most specific types first.
