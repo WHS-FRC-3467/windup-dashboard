@@ -79,7 +79,10 @@ event_types:
       title_excludes: [ parent, "no 3467", "no meeting" ]
     # All-day "NO 3467 Meeting (Elections)" entries cancel that day's meetings.
     blackout:
-      title_contains: [ "no 3467 meeting", "no meeting" ]
+      title_contains:
+        - no 3467 meeting
+        - no meeting
+        - cancelled
     channel: C0G6GLQE6
     publish:
       mode: weekly
