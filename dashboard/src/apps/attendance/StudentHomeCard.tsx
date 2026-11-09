@@ -1,0 +1,35 @@
+import { Link } from "react-router-dom";
+import type { StudentOverview } from "../../../../src/api/types";
+import { Loading, useApi } from "../../components";
+import { fmtWhen } from "../../format";
+
+/** Student home tile: my next events and whether I've answered. */
+export function AttendanceStudentHomeCard() {
+  const { data, error, loading } = useApi<StudentOverview>("/api/student/overview");
+  if (loading) return <Loading />;
+  if (error) return <p className="muted small">Couldn't load your events: {error}</p>;
+  const next = (data?.upcoming ?? []).filter((e) => e.status === "scheduled").slice(0, 3);
+  return (
+    <>
+      <p className="small">
+        <strong>{(data?.stats.hours ?? 0).toFixed(1)}</strong> hours so far
+      </p>
+      {next.length === 0 ? (
+        <p className="muted small">No upcoming events posted yet.</p>
+      ) : (
+        <ul className="home-list">
+          {next.map((e) => (
+            <li key={e.id}>
+              <Link to="/attendance/my">{e.title}</Link>
+              <span className="muted small block">{fmtWhen(e.startAt, e.endAt, e.allDay)}</span>
+              <span className="small block">
+                {e.rsvp === "attending" ? "✅ You're going" : e.rsvp === "not_attending" ? "❌ You can't make it" : "⏳ You haven't answered"}
+                {e.rsvp === "attending" && e.slip.required && e.slip.status !== "verified" ? " · slip not approved yet" : ""}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}

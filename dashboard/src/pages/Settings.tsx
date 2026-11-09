@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { parseConfigYaml } from "../../../src/config/schema";
+import { APPS_OFF_BY_DEFAULT, parseConfigYaml } from "../../../src/config/schema";
 import type { ConfigResponse, ConfigSaveResponse, PreviewItemDto, SlackMeta } from "../../../src/api/types";
 import { api, ApiError, errorMessage } from "../api";
 import { Badge, ErrorBox, Loading, PageHeader, useApi, useMe } from "../components";
@@ -7,6 +7,10 @@ import { fmtDateTime } from "../format";
 import { appendItem, editYaml, moveItem, readRaw, removeItem, setPath, type Path } from "../settings/yamlDoc";
 import { ListInput, MultiIdPicker, NumberInput, TextInput, type PickOption } from "../settings/fields";
 import { EventTypeEditor } from "../settings/EventTypeEditor";
+import { HubAppsEditor } from "../settings/HubAppsEditor";
+import { TransportSettingsEditor } from "../settings/TransportSettingsEditor";
+import { rawAppEnabled } from "../settings/transportDefaults";
+import { APPS } from "../apps/index";
 
 type Tab = "form" | "yaml";
 type SaveState = { kind: "idle" } | { kind: "saving" } | { kind: "done"; res: ConfigSaveResponse } | { kind: "error"; message: string; conflict?: boolean };
@@ -35,6 +39,7 @@ export function SettingsPage() {
 
   const validation = useMemo(() => (yaml === null ? null : parseConfigYaml(yaml)), [yaml]);
   const raw = useMemo(() => (yaml === null ? null : readRaw(yaml)), [yaml]);
+  const savedRaw = useMemo(() => (cfg.data ? readRaw(cfg.data.yaml).raw : null), [cfg.data]);
 
   const channels: PickOption[] = useMemo(() => (meta.data?.channels ?? []).map((c) => ({ id: c.id, label: `#${c.name}${c.isPrivate ? " 🔒" : ""}` })), [meta.data]);
   const usergroups: PickOption[] = useMemo(() => (meta.data?.usergroups ?? []).map((g) => ({ id: g.id, label: `@${g.handle}${g.name && g.name !== g.handle ? ` (${g.name})` : ""}` })), [meta.data]);
@@ -135,7 +140,7 @@ export function SettingsPage() {
               <ListInput label="Admins (can change settings, check-ins, slips)" lines value={r.access?.admins} onChange={(v) => set(["access", "admins"], v)} hint="Google account emails, one per line." />
               <ListInput label="Viewers (read-only)" lines value={r.access?.viewers} onChange={(v) => set(["access", "viewers"], v)} />
             </div>
-            {!(r.access?.admins ?? []).map((a: string) => a.toLowerCase()).includes(me.email.toLowerCase()) && (
+            {!(r.access?.admins ?? []).map((a: string) => a.toLowerCase()).includes((me.email ?? "").toLowerCase()) && (
               <p className="alert alert-warn">You ({me.email}) aren't in the admin list; saving will be refused so you don't lock yourself out.</p>
             )}
           </section>
@@ -170,6 +175,8 @@ export function SettingsPage() {
               hint="Per-event folders are created inside this folder."
             />
           </section>
+
+          <HubAppsEditor apps={APPS} raw={r} savedRaw={savedRaw} set={set} />
 
           <h2>Event types</h2>
           <p className="muted small">The first type whose rules match a calendar event wins, so put the most specific types first.</p>
@@ -207,6 +214,8 @@ export function SettingsPage() {
           >
             + Add event type
           </button>
+
+          <TransportSettingsEditor t={r.transport} appOff={!rawAppEnabled(r, "transport", APPS_OFF_BY_DEFAULT)} set={set} edit={edit} />
         </div>
       )}
 

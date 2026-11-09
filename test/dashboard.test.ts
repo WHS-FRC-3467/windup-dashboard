@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { appendItem, editYaml, moveItem, readRaw, removeItem, setPath } from "../dashboard/src/settings/yamlDoc";
+import { newBusTemplate, newPickupLocation, newTransportRule, rawAppEnabled, toggleIn, uniqueId } from "../dashboard/src/settings/transportDefaults";
 import { parseConfigYaml } from "../src/config/schema";
 import { TEST_CONFIG_YAML } from "./helpers/config";
 
@@ -56,5 +57,59 @@ describe("settings YAML editing", () => {
   it("reports YAML syntax errors instead of editing", () => {
     expect(readRaw("a: [").error).toBeTruthy();
     expect(() => editYaml("a: [", (doc) => setPath(doc, ["a"], 1))).toThrow();
+  });
+});
+
+describe("transport settings helpers", () => {
+  it("picks ids that aren't taken", () => {
+    expect(uniqueId("bus", [])).toBe("bus");
+    expect(uniqueId("bus", [{ id: "bus" }, { id: "bus2" }])).toBe("bus3");
+    expect(uniqueId("rule", ["rule"])).toBe("rule2");
+  });
+
+  it("toggles list items and keeps the given order", () => {
+    const order = ["team_bus", "carpool", "drive_self"];
+    expect(toggleIn(["drive_self"], "team_bus", true, order)).toEqual(["team_bus", "drive_self"]);
+    expect(toggleIn(["team_bus", "drive_self"], "team_bus", false, order)).toEqual(["drive_self"]);
+    expect(toggleIn(undefined, "x", true)).toEqual(["x"]);
+  });
+
+  it("reads hub app switches like appEnabled()", () => {
+    const off = new Set(["transport"]);
+    expect(rawAppEnabled({}, "transport", off)).toBe(false);
+    expect(rawAppEnabled({}, "attendance", off)).toBe(true);
+    expect(rawAppEnabled({ hub: { apps: { transport: {} } } }, "transport", off)).toBe(true);
+    expect(rawAppEnabled({ hub: { apps: { transport: { enabled: false } } } }, "transport", off)).toBe(false);
+  });
+
+  it("adds transport templates and rules that validate, keeping comments", () => {
+    const out = editYaml(REPO_YAML, (doc) => {
+      setPath(doc, ["hub", "apps", "transport", "enabled"], true);
+      const raw = doc.toJS();
+      appendItem(doc, ["transport", "pickup_locations"], newPickupLocation(raw.transport.pickup_locations));
+      appendItem(doc, ["transport", "bus_templates"], newBusTemplate(raw.transport.bus_templates, "pickup"));
+      appendItem(doc, ["transport", "rules"], newTransportRule(raw.transport.rules));
+      setPath(doc, ["transport", "rules", 1, "buses"], ["bus"]);
+      setPath(doc, ["transport", "coordinators"], ["admin@team3467.org"]); // coordinators must be on the access list
+    });
+    expect(out).toContain("# Windup Transport");
+    const r = parseConfigYaml(out);
+    expect(r.ok ? [] : r.errors).toEqual([]);
+    if (r.ok) {
+      expect(r.config.hub.apps.transport.enabled).toBe(true);
+      expect(r.config.transport.bus_templates.map((b) => b.id)).toContain("bus");
+      expect(r.config.transport.rules[1]).toMatchObject({ id: "rule", buses: ["bus"] });
+      expect(r.config.transport.coordinators).toEqual(["admin@team3467.org"]);
+    }
+  });
+
+  it("adds a transport block to a config that has none", () => {
+    const out = editYaml(TEST_CONFIG_YAML, (doc) => {
+      appendItem(doc, ["transport", "pickup_locations"], newPickupLocation([]));
+      appendItem(doc, ["transport", "bus_templates"], newBusTemplate([], "pickup"));
+    });
+    const r = parseConfigYaml(out);
+    expect(r.ok ? [] : r.errors).toEqual([]);
+    if (r.ok) expect(r.config.transport.bus_templates[0].depart.location).toBe("pickup");
   });
 });

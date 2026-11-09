@@ -245,6 +245,42 @@ code,
   background: var(--accent-soft);
   color: var(--accent);
 }
+/* Student: My events (Windup Attendance) */
+.stat {
+  display: flex;
+  flex-direction: column;
+}
+.my-events {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 14px;
+}
+.my-event h3 {
+  margin: 0 0 2px;
+}
+.my-event > p {
+  margin: 0 0 8px;
+}
+.my-event .badges {
+  margin-bottom: 10px;
+}
+.my-event-actions {
+  align-items: center;
+  flex-wrap: wrap;
+}
+.my-past {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.my-past li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+}
 /* Hub home tiles */
 .app-tiles {
   display: grid;
@@ -1208,4 +1244,403 @@ legend {
   .help-section {
     scroll-margin-top: 180px;
   }
+}
+
+/* Sign-in: students (Slack) and mentors (Google) */
+.signin-who {
+  margin: 18px 0 6px;
+  font-weight: 700;
+  color: var(--muted);
+  font-size: 0.85rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.signin .btn {
+  min-width: 220px;
+  justify-content: center;
+}
+
+/* Windup Transport */
+input[type="tel"],
+input[type="email"],
+input[type="datetime-local"] {
+  font: inherit;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 6px 10px;
+  min-height: 36px;
+  max-width: 100%;
+}
+input[type="tel"]:hover,
+input[type="email"]:hover,
+input[type="datetime-local"]:hover {
+  border-color: var(--accent-deep);
+}
+input[type="tel"]:focus,
+input[type="email"]:focus,
+input[type="datetime-local"]:focus {
+  border-color: var(--accent);
+}
+input[type="datetime-local"] {
+  color-scheme: dark;
+}
+.tr-dim {
+  opacity: 0.7;
+}
+.tr-flag-text {
+  color: var(--bad);
+  font-weight: 700;
+  margin: 4px 0;
+}
+.tr-phone {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.tr-full {
+  color: var(--bad);
+  font-weight: 700;
+}
+
+/* Event list */
+.tr-event-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+.tr-event-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 12px 20px;
+  color: var(--fg);
+  text-decoration: none;
+  margin: 0;
+}
+.tr-event-row:hover {
+  color: var(--fg);
+  border-color: var(--accent-deep);
+}
+.tr-event-row:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.tr-event-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 260px;
+}
+.tr-event-title {
+  font-weight: 700;
+  color: var(--accent);
+}
+.tr-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  align-items: flex-start;
+}
+.tr-count {
+  display: flex;
+  flex-direction: column;
+  min-width: 58px;
+}
+.tr-count-value {
+  font-size: 1.3rem;
+  font-weight: 900;
+  font-style: italic;
+  color: var(--heading);
+  font-variant-numeric: tabular-nums;
+}
+.tr-count-label {
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+.tr-count-warn .tr-count-value {
+  color: var(--warn);
+}
+.tr-count-bad .tr-count-value {
+  color: var(--bad);
+}
+
+/* Board */
+.tr-toolbar {
+  margin-top: 16px;
+  justify-content: space-between;
+}
+.tr-board {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 14px;
+  align-items: start;
+  margin-bottom: 14px;
+}
+.tr-board-empty {
+  grid-column: 1 / -1;
+}
+.tr-vehicle {
+  margin: 0;
+  border-top: 4px solid var(--accent);
+  min-width: 0;
+}
+.tr-vehicle-flag {
+  border-top-color: var(--bad);
+}
+.tr-vehicle-pending {
+  border-top-color: var(--warn);
+}
+.tr-vehicle-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 6px;
+}
+.tr-vehicle-head h3 {
+  margin: 0;
+}
+.tr-vfacts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+  gap: 6px 14px;
+  margin: 10px 0;
+}
+.tr-vfacts dt {
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--muted);
+}
+.tr-vfacts dd {
+  margin: 1px 0 0;
+  overflow-wrap: anywhere;
+}
+.tr-notes,
+.tr-driver {
+  margin: 6px 0;
+}
+.tr-chaperones {
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+.tr-riders-h {
+  margin: 12px 0 4px;
+  font-size: 0.95rem;
+  color: var(--fg);
+}
+.tr-plain,
+.tr-people {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  width: 100%;
+}
+.tr-people li + li {
+  border-top: 1px solid var(--border);
+}
+.tr-person-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 6px 0;
+}
+.tr-person {
+  min-width: 0;
+  align-items: flex-start;
+}
+.tr-person .badge {
+  margin-left: 2px;
+}
+.tr-person-name {
+  font-weight: 500;
+}
+.tr-move {
+  min-height: 30px;
+  padding: 2px 8px;
+  font-size: 0.85rem;
+  max-width: 180px;
+}
+.tr-vehicle-actions {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+.tr-inline-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+}
+.tr-buckets {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 14px;
+  align-items: start;
+  margin-bottom: 14px;
+}
+.tr-bucket {
+  margin: 0;
+  min-width: 0;
+}
+.tr-bucket h3 {
+  margin-top: 0;
+}
+.tr-noanswer {
+  border-left: 4px solid var(--warn);
+}
+.tr-settings-row {
+  align-items: center;
+  margin-bottom: 10px;
+}
+.tr-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  margin-bottom: 8px;
+}
+.tr-checks .field {
+  margin-bottom: 4px;
+}
+.tr-link-row {
+  margin: 8px 0;
+}
+.tr-form {
+  margin-top: 8px;
+}
+
+/* Student "My rides" */
+.tr-my {
+  max-width: 720px;
+}
+.tr-my-event h2 {
+  margin-bottom: 2px;
+}
+.tr-my-when {
+  margin: 0 0 6px;
+}
+.tr-legs {
+  display: grid;
+  gap: 10px;
+  margin-top: 10px;
+}
+@media (min-width: 640px) {
+  .tr-legs {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+.tr-leg {
+  background: var(--surface-2);
+  border-radius: 8px;
+  padding: 10px 12px;
+  min-width: 0;
+}
+.tr-leg-empty {
+  border: 1px dashed var(--accent-deep);
+}
+.tr-leg-title {
+  margin: 0 0 6px;
+  font-size: 0.95rem;
+}
+.tr-leg-none {
+  margin: 0 0 8px;
+  color: var(--muted);
+}
+.tr-ride-mode {
+  margin: 0 0 4px;
+}
+.tr-ride .note {
+  margin: 4px 0;
+}
+.tr-change {
+  margin-top: 10px;
+}
+.tr-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+.tr-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+  min-height: 40px;
+}
+.tr-choice:hover {
+  background: var(--surface);
+}
+.tr-choice input {
+  margin-top: 4px;
+  flex: none;
+}
+.tr-choice-vehicle.tr-dim {
+  cursor: not-allowed;
+}
+.tr-offer-h {
+  margin: 0 0 4px;
+  color: var(--heading);
+}
+.tr-change .field input,
+.tr-change .field select {
+  width: 100%;
+}
+.tr-mycars h3 {
+  margin: 16px 0 8px;
+}
+.tr-mycars .tr-leg + .tr-leg {
+  margin-top: 8px;
+}
+
+/* Settings: hub app switches and transport */
+.hub-apps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.hub-app + .hub-app {
+  border-top: 1px solid var(--border);
+}
+.hub-app {
+  padding: 10px 0;
+}
+.hub-app-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.hub-app-name {
+  font-weight: 700;
+}
+.hub-app .alert,
+.hub-app .hint {
+  margin: 6px 0 0;
+}
+.switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+.switch input {
+  width: 20px;
+  height: 20px;
+}
+.tr-set-row {
+  margin-bottom: 10px;
 }

@@ -6,7 +6,7 @@
  *   2. If the title contains any `title_excludes` entry (case-insensitive), the type is skipped.
  *   3. The type matches if ANY of title_contains / description_contains / title_regex hits.
  */
-import type { AppConfig, EventType } from "../config/schema";
+import type { AppConfig, EventType, MatchRuleT } from "../config/schema";
 
 export interface MatchableEvent {
   calendarId: string;
@@ -30,7 +30,11 @@ function compile(src: string): RegExp | null {
 
 /** True if `type`'s match rule matches the event. */
 export function typeMatches(type: EventType, ev: MatchableEvent): boolean {
-  const m = type.match;
+  return ruleMatches(type.match, ev);
+}
+
+/** True if a match rule (event type or transport rule) matches the event. */
+export function ruleMatches(m: MatchRuleT, ev: MatchableEvent): boolean {
   if (m.calendar && m.calendar !== ev.calendarId) return false;
   const title = (ev.title ?? "").toLowerCase();
   const desc = (ev.description ?? "").toLowerCase();

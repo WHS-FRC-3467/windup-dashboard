@@ -2,10 +2,14 @@
  * Registry of Windup Dashboard apps. Add a new app by creating src/apps/<id>/index.ts
  * (exporting a HubApp, see ./types.ts) and listing it here.
  */
-import type { HubApp, SlackActionHandler, SlackViewHandler } from "./types";
+import type { Env } from "../env";
+import type { AppConfig } from "../config/schema";
+import { appEnabled } from "../config/schema";
+import type { HubApp, RsvpChange, SlackActionHandler, SlackViewHandler } from "./types";
 import { attendanceApp } from "./attendance/index";
+import { transportApp } from "./transport/index";
 
-export const APPS: readonly HubApp[] = [attendanceApp];
+export const APPS: readonly HubApp[] = [attendanceApp, transportApp];
 
 /** Step names used by the shared cron steps in src/jobs/index.ts; apps can't reuse them. */
 export const CORE_JOB_NAMES = ["config", "sync", "roster-bootstrap", "roster", "purge-sessions", "unexpected"] as const;
@@ -34,13 +38,38 @@ export function checkRegistry(apps: readonly HubApp[]): void {
 
 checkRegistry(APPS);
 
-const actionIndex = new Map<string, SlackActionHandler>(APPS.flatMap((a) => Object.entries(a.slack?.actions ?? {})));
-const viewIndex = new Map<string, SlackViewHandler>(APPS.flatMap((a) => Object.entries(a.slack?.views ?? {})));
+const actionIndex = new Map<string, { app: HubApp; handler: SlackActionHandler }>(
+  APPS.flatMap((app) => Object.entries(app.slack?.actions ?? {}).map(([k, handler]) => [k, { app, handler }] as const)),
+);
+const viewIndex = new Map<string, { app: HubApp; handler: SlackViewHandler }>(
+  APPS.flatMap((app) => Object.entries(app.slack?.views ?? {}).map(([k, handler]) => [k, { app, handler }] as const)),
+);
 
-export function slackActionHandler(actionId: string): SlackActionHandler | undefined {
-  return actionIndex.get(actionId);
+/** Handler for a Slack action_id, or undefined. Pass cfg to ignore apps that are switched off. */
+export function slackActionHandler(actionId: string, cfg?: AppConfig): SlackActionHandler | undefined {
+  const hit = actionIndex.get(actionId);
+  return hit && (!cfg || appEnabled(cfg, hit.app.id)) ? hit.handler : undefined;
 }
 
-export function slackViewHandler(callbackId: string): SlackViewHandler | undefined {
-  return viewIndex.get(callbackId);
+/** Handler for a modal callback_id, or undefined. Pass cfg to ignore apps that are switched off. */
+export function slackViewHandler(callbackId: string, cfg?: AppConfig): SlackViewHandler | undefined {
+  const hit = viewIndex.get(callbackId);
+  return hit && (!cfg || appEnabled(cfg, hit.app.id)) ? hit.handler : undefined;
+}
+
+/** Apps switched on in this config. */
+export function enabledApps(cfg: AppConfig, apps: readonly HubApp[] = APPS): HubApp[] {
+  return apps.filter((a) => appEnabled(cfg, a.id));
+}
+
+/** Tell every enabled app about an RSVP change. Never throws. */
+export async function notifyRsvpChange(env: Env, cfg: AppConfig, change: RsvpChange): Promise<void> {
+  for (const app of enabledApps(cfg)) {
+    if (!app.onRsvpChange) continue;
+    try {
+      await app.onRsvpChange(env, change);
+    } catch (e) {
+      console.error(`${app.id}.onRsvpChange failed`, e);
+    }
+  }
 }

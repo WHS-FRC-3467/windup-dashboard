@@ -50,6 +50,15 @@ export interface AppJob {
   run(ctx: JobContext): Promise<void>;
 }
 
+/** A student's RSVP to a Windup Attendance event changed (from Slack or the dashboard). */
+export interface RsvpChange {
+  /** Windup Attendance event id (events.id). */
+  eventId: string;
+  userId: string;
+  status: "attending" | "not_attending";
+  previous: "attending" | "not_attending" | null;
+}
+
 export interface HubApp {
   /** Lowercase id, also the URL segment for its API (/api/<id>) and its Slack id prefix ("<id>:"). */
   id: string;
@@ -57,6 +66,8 @@ export interface HubApp {
   name: string;
   /** Mounted at /api/<id> when present. */
   api?: Hono<AppEnv>;
+  /** Pages served outside /api (e.g. the no-login parent page at /p/*). Also listed in wrangler.toml run_worker_first. */
+  pages?: { mount: string; routes: Hono<AppEnv> };
   slack?: {
     /** action_id -> handler. New apps prefix ids with "<id>:"; attendance keeps its original ids. */
     actions?: Record<string, SlackActionHandler>;
@@ -65,4 +76,6 @@ export interface HubApp {
   };
   /** Run every cron tick, in order, after the shared calendar sync and roster bootstrap. */
   jobs?: AppJob[];
+  /** Called after an RSVP changes. Errors are logged, never thrown to the caller. */
+  onRsvpChange?(env: Env, change: RsvpChange): Promise<void>;
 }

@@ -1,4 +1,4 @@
-# AGENTS.md: guide for coding agents working on Windham Watcher
+# AGENTS.md: guide for coding agents working on Windup Dashboard (Windham Watcher)
 
 Windham Watcher is FRC Team 3467's (Windham Windup) attendance bot. It reads the team Google
 Calendar, posts events to Slack with **I will attend / I will not make it** buttons, logs every
@@ -6,11 +6,15 @@ answer and change of answer, runs rotating-QR check-in, collects permission-slip
 Shared Drive, and serves an admin/viewer dashboard. Product decisions and their rationale live in
 [docs/PLAN.md](docs/PLAN.md); setup of the external accounts is in [docs/SETUP.md](docs/SETUP.md).
 
-It is becoming **Windup Dashboard**, a hub of apps: today's product is the first app,
-**Windup Attendance**, and **Windup Transport** is planned. See [docs/HUB_PLAN.md](docs/HUB_PLAN.md)
-and [docs/TRANSPORT_PLAN.md](docs/TRANSPORT_PLAN.md). Phases 1–2 are done (app registry; Windup names,
-hub home page at `/`, app switcher, attendance pages under `/attendance/*` with redirects from the
-old paths). The Slack app's display name is still "Windham Watcher" until it's renamed in Slack.
+It is now **Windup Dashboard**, a hub of apps: **Windup Attendance** (the original product, pages
+under `/attendance/*`) and **Windup Transport** (`/transport/*`, parent pages at `/p/<token>`).
+See [docs/HUB_PLAN.md](docs/HUB_PLAN.md) and [docs/TRANSPORT_PLAN.md](docs/TRANSPORT_PLAN.md).
+Mentors sign in with Google (access list); **students sign in with Slack** and see only their own
+data. Apps are switched on/off with `hub.apps.<id>.enabled` (Transport is off until switched on).
+**Transport never sends a Slack message while `transport.send_messages` is false** (the default):
+`dm()` in `src/apps/transport/notify.ts` is its only send path and checks it, and the message jobs
+are skipped. Keep any new Transport message going through `dm()`.
+The Slack app's display name is still "Windham Watcher" until it's renamed in Slack.
 
 **Production:** https://windham-watcher.team3467.workers.dev (Cloudflare Worker + D1), repo
 `WHS-FRC-3467/windham-watcher`. **Every push to `main` deploys to production** via
@@ -48,8 +52,8 @@ and `npm run build`; these are exactly what the deploy workflow runs.
 | `src/jobs/` | Cron: calendar sync, blackout dates, weekly/lead-time publishing, lock re-render |
 | `src/checkin/` | Rotating QR tokens, student check-in pages (server-rendered HTML), Sign in with Slack |
 | `src/slips/` | Permission slip prompt/modal/upload/reminders/verified DM |
-| `src/api/` | Dashboard JSON API, Google sign-in, CSV export, GitHub commit of config |
-| `src/auth/session.ts` | Sessions (cookies `att_dash` for dashboard, `att_student` for check-in), role checks, audit log |
+| `src/api/` | Dashboard JSON API, Google + Slack sign-in (`auth.ts`), `/api/me` for both (`hub.ts`), student API `/api/student/*` (`student.ts`), CSV export, GitHub commit of config |
+| `src/auth/session.ts` | Sessions (cookies `att_dash` for mentors via Google, `att_student` for students via Slack: dashboard and check-in), `requireViewer` / `requireAdmin` / `requireStudent`, audit log |
 | `dashboard/` | React + Vite SPA (dark/gold team theme in `dashboard/src/styles.css`). `App.tsx` is the shell; each app's pages, nav and routes are in `dashboard/src/apps/<id>/` (registry `dashboard/src/apps/index.ts`); hub-wide pages (Home, Settings, Help) stay in `dashboard/src/pages/`. Every app's pages live under its `base` path (e.g. `/attendance/...`); `legacyPrefixes` redirect old URLs |
 | `migrations/` | D1 schema, applied in order by the deploy workflow |
 | `config/config.yaml` | Bot settings (event types, channels, schedules, access lists) |
@@ -69,8 +73,15 @@ and `npm run build`; these are exactly what the deploy workflow runs.
 - **Adding an app** → `src/apps/<id>/index.ts` exporting a `HubApp`, listed in `src/apps/index.ts`;
   `dashboard/src/apps/<id>/index.tsx` exporting a `DashboardApp`, listed in
   `dashboard/src/apps/index.ts`. Apps own their folders, so subagents can work on one app each.
-- **Dashboard** → same Worker serves `/api/*`, `/auth/*`, `/checkin*`, `/slack/*`; everything else
-  is the SPA from `dashboard/dist` (`wrangler.toml` `[assets]`, `run_worker_first`).
+- **Dashboard** → same Worker serves `/api/*`, `/auth/*`, `/checkin*`, `/slack/*`, `/p/*`; everything else
+  is the SPA from `dashboard/dist` (`wrangler.toml` `[assets]`, `run_worker_first`: add new server paths there).
+- **Who sees what** → `/api/me` returns `kind: "staff"` (Google, on the access list) or `"student"`
+  (Slack). Dashboard routes and tabs carry `audience: "staff" | "student" | "all"` (default staff);
+  `dashboard/src/apps/visible.ts` filters apps by `me.apps` (enabled) and audience.
+- **App switches** → `appEnabled(cfg, id)` (`src/config/schema.ts`). When an app is off, its
+  `/api/<id>` and pages 404, its jobs and Slack handlers are skipped (`src/apps/index.ts`).
+- **RSVP side effects** → `afterRsvpChange()` in `src/slack/rsvpClick.ts` (refresh post, slip
+  prompt, then every app's `onRsvpChange`). Use it for any new place that records an RSVP.
 - **Config flow** → Settings page saves to D1 (applies immediately) **and commits
   `config/config.yaml` to GitHub**, which triggers a deploy. Editing the YAML in the repo works
   too; on deploy the bundled file replaces the active config if its hash changed.
@@ -109,7 +120,8 @@ and `npm run build`; these are exactly what the deploy workflow runs.
 - **QR tokens** sign the rotation length, event id and time slot; scans stay valid ≥ 60 s
   (`src/checkin/qr.ts`). Scans count only while an admin displays the code and within the window.
 - **Security**: every Slack request is signature-checked; dashboard routes use `requireViewer` /
-  `requireAdmin` (role re-read from config on each request); mutating `/api` calls reject
+  `requireAdmin` (role re-read from config on each request); student routes use `requireStudent`
+  and must only read the signed-in student's own rows; mutating `/api` calls reject
   cross-site `Origin`; admin actions call `audit()`. Keep it that way for new endpoints.
 - **Secrets** live only in Cloudflare (`wrangler secret put`) and GitHub Actions secrets. Never
   commit `.dev.vars`, keys or tokens. `npx wrangler secret list` shows which are set.
@@ -124,12 +136,15 @@ and `npm run build`; these are exactly what the deploy workflow runs.
 - Mock other modules with `vi.mock(...)`. When you add an export that a route imports, add it to
   the existing `vi.mock` factories in `test/api.test.ts` and `test/reopen.test.ts`, or those suites fail.
 - Mock Slack/Google HTTP by stubbing global `fetch` (see `fakeWorld()` in `test/slips.test.ts`).
-- Dashboard sessions in tests: insert a `sessions` row (kind `google`) and send `cookie: att_dash=<id>`.
+- Sessions in tests: insert a `sessions` row (kind `google` + email → `cookie: att_dash=<id>`;
+  kind `slack` + Slack user id → `cookie: att_student=<id>`). See `test/student.test.ts`.
 
 ## Local preview
 
 `npm run db:migrate:local && npm run db:seed:local && npm run dev`, open http://127.0.0.1:8787,
-set `document.cookie = "att_dash=demo-admin-session; path=/"`, reload. Slack/Google calls fail
+set `document.cookie = "att_dash=demo-admin-session; path=/"`, reload. To see the student view,
+clear that cookie and insert a `sessions` row with kind `slack` for a seeded user (e.g. `U01`)
+with `npx wrangler d1 execute windham-watcher --local --command "…"`, then set `att_student=<id>`. Slack/Google calls fail
 locally with fake secrets; that's expected (pickers fall back to typing ids).
 
 ## Troubleshooting production
