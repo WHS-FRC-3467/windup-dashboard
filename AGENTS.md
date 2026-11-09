@@ -124,8 +124,15 @@ and `npm run build`; these are exactly what the deploy workflow runs.
 - **Permission slips are for the roster only**: anyone can RSVP and is tracked, but only members
   of the type's audience user groups are asked for slips, reminded, or counted as missing
   (`slipRequiredFor` in `src/slack/roster.ts`; if the roster is empty, everyone is asked).
-- **Activity feed** merges `response_log` (RSVPs) and `slip_log` (uploads and mentor actions).
-  Record new slip actions with `logSlip()`. Pagination uses a string cursor `<at>_<r|s>_<id>`.
+- **Activity feed** merges `response_log` (RSVPs), `slip_log` (uploads and mentor actions) and,
+  only with `?dms=1` ("Show bot DMs"), `dm_log`. Record new slip actions with `logSlip()`.
+  Pagination uses a string cursor `<at>_<r|s|d>_<id>`.
+- **Every DM goes through `SlackClient.postDm`**, which logs it (sent or failed) to `dm_log`. Pass a
+  `DmMeta` (`{ kind, eventId }`, kinds and labels in `src/slack/dmLog.ts`); add a kind there for a
+  new kind of DM. Don't DM with `chat.postMessage` directly, or it won't show in the Activity feed.
+- **Settings page** is grouped General → one group per app, with a section nav
+  (`dashboard/src/settings/SettingsNav.tsx`). A new settings section needs an `id="s-…"` and an
+  entry in the page's `navTree` (Transport's come from `transportNavNodes`).
 - **QR tokens** sign the rotation length, event id and time slot; scans stay valid ≥ 60 s
   (`src/checkin/qr.ts`). Scans count only while an admin displays the code and within the window.
 - **Security**: every Slack request is signature-checked; dashboard routes use `requireViewer` /

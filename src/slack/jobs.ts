@@ -61,7 +61,7 @@ export async function runRsvpReminders(env: Env, now: Date): Promise<void> {
     });
     for (const userId of targets) {
       try {
-        await client.postDm(userId, msg.text, msg.blocks);
+        await client.postDm(userId, msg.text, msg.blocks, { kind: "rsvp_reminder", eventId: ev.id });
       } catch (e) {
         console.error(`RSVP reminder DM to ${userId} for ${ev.id} failed`, e);
       }
@@ -132,7 +132,7 @@ export async function notifyResponsesReopened(env: Env, eventId: string): Promis
   let sent = 0;
   for (const userId of targets) {
     try {
-      await client.postDm(userId, msg.text, msg.blocks);
+      await client.postDm(userId, msg.text, msg.blocks, { kind: "responses_reopened", eventId: ev.id });
       sent++;
     } catch (e) {
       console.error(`Reopen DM to ${userId} for ${ev.id} failed`, e);

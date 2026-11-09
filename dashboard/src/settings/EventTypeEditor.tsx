@@ -9,6 +9,8 @@ const reminderList = (v: unknown): string[] =>
 const toReminders = (list: string[]) => list.map((before) => ({ before }));
 
 export interface EventTypeEditorProps {
+  /** id for the Settings page's section nav. */
+  anchorId?: string;
   index: number;
   count: number;
   t: any;
@@ -20,7 +22,7 @@ export interface EventTypeEditorProps {
   remove: () => void;
 }
 
-export function EventTypeEditor({ index, count, t, calendars, channels, usergroups, set, move, remove }: EventTypeEditorProps) {
+export function EventTypeEditor({ anchorId, index, count, t, calendars, channels, usergroups, set, move, remove }: EventTypeEditorProps) {
   const p = (...rest: Path): Path => ["event_types", index, ...rest];
   const mode: "weekly" | "lead_time" | undefined = t?.publish?.mode;
   const slip = t?.permission_slip;
@@ -29,7 +31,7 @@ export function EventTypeEditor({ index, count, t, calendars, channels, usergrou
   const title = t?.name || t?.id || `Type ${index + 1}`;
 
   return (
-    <details className="card type-card" open={count <= 3}>
+    <details className="card type-card" id={anchorId} open={count <= 3}>
       <summary>
         <span className="type-title">
           <span className="muted small">#{index + 1}</span> {title}

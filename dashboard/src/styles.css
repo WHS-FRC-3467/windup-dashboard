@@ -949,8 +949,152 @@ label.checkbox input[type="checkbox"] {
 .feed-rejected_late {
   background: var(--warn-soft);
 }
+/* Bot DMs (shown with "Show bot DMs"): the message as sent. */
+.feed-dm .feed-text {
+  min-width: 0;
+  flex: 1;
+}
+.dm-text {
+  margin: 6px 0 4px;
+  padding: 6px 10px;
+  border-left: 3px solid var(--border);
+  background: var(--surface-2);
+  border-radius: 0 6px 6px 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 0.9rem;
+  max-height: 12em;
+  overflow-y: auto;
+}
+.toolbar .inline-check {
+  align-self: center;
+  min-height: 36px;
+}
 
 /* Settings */
+/* Form tab: section nav (sticky sidebar when wide, "Jump to" menu when narrow) beside the groups. */
+.settings-layout {
+  display: block;
+}
+.settings-form {
+  min-width: 0;
+}
+.settings-form [id^="s-"],
+#s-save,
+#s-history {
+  scroll-margin-top: 84px;
+}
+.settings-form [id^="s-"]:focus {
+  outline: none;
+}
+.settings-group {
+  font-size: 1.45rem;
+  margin: 2rem 0 0.8rem;
+  padding-bottom: 6px;
+  border-bottom: 2px solid var(--accent);
+}
+.settings-form > .settings-group:first-child {
+  margin-top: 0.25rem;
+}
+.settings-subgroup {
+  margin: 1.4rem 0 0.4rem;
+  font-size: 1.15rem;
+}
+.settings-form .card > h3:first-child,
+.settings-form .card > .page-header h3 {
+  margin-top: 0;
+}
+.settings-nav {
+  font-size: 0.9rem;
+}
+.settings-nav-title {
+  margin: 0 0 6px;
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+.settings-nav-list,
+.settings-nav-sub {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.settings-nav-sub {
+  margin-left: 10px;
+  padding-left: 8px;
+  border-left: 1px solid var(--border);
+}
+.settings-nav-link {
+  display: block;
+  padding: 4px 8px;
+  border-radius: 6px;
+  color: var(--fg);
+  text-decoration: none;
+  line-height: 1.3;
+}
+.settings-nav-link:hover {
+  background: var(--surface-2);
+  text-decoration: none;
+}
+.settings-nav-link.depth-0 {
+  font-weight: 700;
+  margin-top: 6px;
+}
+.settings-nav-link.depth-2 {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.settings-nav-link.active {
+  background: var(--surface-2);
+  color: var(--heading);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.settings-nav-note {
+  color: var(--muted);
+  font-weight: 400;
+}
+.settings-nav-mobile {
+  position: sticky;
+  top: var(--topbar-h, 0px);
+  z-index: 3;
+  margin: 0 0 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.settings-nav-mobile summary {
+  cursor: pointer;
+  padding: 10px 14px;
+  font-weight: 600;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+}
+.settings-nav-mobile details[open] {
+  max-height: calc(100vh - var(--topbar-h, 0px) - var(--savebar-h, 0px) - 16px);
+  overflow-y: auto;
+  padding-bottom: 8px;
+}
+.settings-nav-mobile .settings-nav-list {
+  padding: 0 8px;
+}
+@media (min-width: 1000px) {
+  .settings-layout {
+    display: grid;
+    grid-template-columns: 220px minmax(0, 1fr);
+    gap: 24px;
+    align-items: start;
+  }
+  .settings-nav {
+    position: sticky;
+    top: calc(var(--topbar-h, 60px) + 16px);
+    /* Stay clear of the sticky save bar at the bottom. */
+    max-height: calc(100vh - var(--topbar-h, 60px) - var(--savebar-h, 120px) - 32px);
+    overflow-y: auto;
+    padding: 4px 4px 12px 0;
+  }
+}
 .tabs {
   display: flex;
   gap: 4px;

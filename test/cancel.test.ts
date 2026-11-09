@@ -120,6 +120,11 @@ describe("cancel an event from the dashboard", () => {
     expect(slack.dms.map((d) => d.user).sort()).toEqual(["U1", "U2"]);
     expect(slack.dms[0].text).toContain("has been cancelled");
     expect(slack.dms[0].text).toContain("Reason: Snow day");
+    const logged = (await env.DB.prepare("SELECT user_id, kind, event_id, ok FROM dm_log ORDER BY user_id").all()).results;
+    expect(logged).toEqual([
+      { user_id: "U1", kind: "event_cancelled", event_id: id, ok: 1 },
+      { user_id: "U2", kind: "event_cancelled", event_id: id, ok: 1 },
+    ]);
 
     const audit = await env.DB.prepare("SELECT * FROM audit_log WHERE action = 'event_cancel'").first();
     expect(JSON.parse(audit.detail)).toMatchObject({ eventId: id, reason: "Snow day", notified: 2 });

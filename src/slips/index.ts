@@ -78,7 +78,7 @@ export async function promptForSlip(env: Env, eventId: string, userId: string): 
   const slip = await loadSlip(env, eventId, userId);
   if (slip && (slip.status === "submitted" || slip.status === "verified")) return;
   const msg = slipPromptMessage(cfg, ev, slip);
-  await SlackClient.fromEnv(env).postDm(userId, msg.text, msg.blocks);
+  await SlackClient.fromEnv(env).postDm(userId, msg.text, msg.blocks, { kind: "slip_prompt", eventId });
 }
 
 /**
@@ -102,7 +102,7 @@ export async function notifySlipVerified(env: Env, eventId: string, userId: stri
   const text = uploaded
     ? `✅ Your permission slip for *${title}* (${when}) has been verified by a mentor. You're all set!`
     : `✅ A mentor received your paper permission slip for *${title}* (${when}). You're all set!`;
-  await SlackClient.fromEnv(env).postDm(userId, text.replace(/\*/g, ""), [{ type: "section", text: { type: "mrkdwn", text } }]);
+  await SlackClient.fromEnv(env).postDm(userId, text.replace(/\*/g, ""), [{ type: "section", text: { type: "mrkdwn", text } }], { kind: "slip_verified", eventId });
   return true;
 }
 
@@ -238,13 +238,18 @@ export async function processSlipUpload(env: Env, eventId: string, userId: strin
 
     const n = ids.length;
     await logSlip(env, { eventId, userId, action: "submitted", files: n, at: now });
-    await slack.postDm(userId, `✅ Got your permission slip for ${title} (${n} ${n === 1 ? "photo" : "photos"}). A mentor will verify it.`);
+    await slack.postDm(userId, `✅ Got your permission slip for ${title} (${n} ${n === 1 ? "photo" : "photos"}). A mentor will verify it.`, undefined, {
+      kind: "slip_received",
+      eventId,
+    });
   } catch (e) {
     console.error("Permission slip upload failed", { eventId, userId }, e);
     try {
       await slack.postDm(
         userId,
         `⚠️ Upload failed for your ${title} permission slip. Please try again with the button above, or hand in a paper copy to a mentor.`,
+        undefined,
+        { kind: "slip_upload_failed", eventId },
       );
     } catch (e2) {
       console.error("Could not DM slip failure", e2);
@@ -292,7 +297,7 @@ export async function runSlipReminders(env: Env, now: Date): Promise<void> {
         const slip = u.slip_status ? ({ status: u.slip_status, note: u.slip_note } as SlipRow) : null;
         const msg = slipPromptMessage(cfg, ev, slip, "Reminder: ");
         try {
-          await slack.postDm(u.user_id, msg.text, msg.blocks);
+          await slack.postDm(u.user_id, msg.text, msg.blocks, { kind: "slip_reminder", eventId: ev.id });
         } catch (e) {
           console.error("Slip reminder DM failed", ev.id, u.user_id, e);
         }

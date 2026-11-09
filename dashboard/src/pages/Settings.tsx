@@ -8,7 +8,8 @@ import { appendItem, editYaml, moveItem, readRaw, removeItem, setPath, type Path
 import { Checkbox, ListInput, MultiIdPicker, NumberInput, TextInput, type PickOption } from "../settings/fields";
 import { EventTypeEditor } from "../settings/EventTypeEditor";
 import { HubAppsEditor } from "../settings/HubAppsEditor";
-import { TransportSettingsEditor } from "../settings/TransportSettingsEditor";
+import { SettingsNav, type NavNode } from "../settings/SettingsNav";
+import { TransportSettingsEditor, transportNavNodes } from "../settings/TransportSettingsEditor";
 import { rawAppEnabled } from "../settings/transportDefaults";
 import { APPS } from "../apps/index";
 
@@ -81,6 +82,33 @@ export function SettingsPage() {
   const r = raw.raw ?? {};
   const types: any[] = Array.isArray(r.event_types) ? r.event_types : [];
   const calendars: string[] = Array.isArray(r.calendars) ? r.calendars : [];
+  const transportOff = !rawAppEnabled(r, "transport", APPS_OFF_BY_DEFAULT);
+  const navTree: NavNode[] = [
+    {
+      id: "s-general",
+      label: "General",
+      children: [
+        { id: "s-basics", label: "Calendar and time zone" },
+        { id: "s-access", label: "Dashboard access" },
+        { id: "s-roster", label: "Roster" },
+        { id: "s-apps", label: "Hub apps" },
+      ],
+    },
+    {
+      id: "s-attendance",
+      label: "Windup Attendance",
+      children: [
+        { id: "s-checkin", label: "Check-in" },
+        { id: "s-slips", label: "Permission slips" },
+        { id: "s-calendar-edits", label: "Google Calendar edits" },
+        { id: "s-event-types", label: "Event types", children: types.map((t, i) => ({ id: `s-type-${i}`, label: String(t?.name || t?.id || `Type ${i + 1}`) })) },
+        { id: "s-attendance-preview", label: "Preview matching events" },
+      ],
+    },
+    { id: "s-transport", label: "Windup Transport", note: transportOff ? "off" : undefined, children: transportNavNodes(r.transport) },
+    { id: "s-save", label: "Save" },
+    { id: "s-history", label: "History" },
+  ];
 
   return (
     <>
@@ -115,27 +143,22 @@ export function SettingsPage() {
           The YAML has a syntax error, so the form can't show it. Fix it in the YAML tab: {raw.error}
         </div>
       ) : (
-        <div className="settings-form">
-          <section className="card">
-            <h2>General</h2>
+        <div className="settings-layout">
+          <SettingsNav tree={navTree} />
+          <div className="settings-form">
+          <h2 className="settings-group" id="s-general">
+            General
+          </h2>
+          <section className="card" id="s-basics">
+            <h3>Calendar and time zone</h3>
             <div className="grid-2">
               <TextInput label="Timezone" value={r.timezone} onChange={(v) => set(["timezone"], v)} placeholder="America/New_York" hint="IANA name, e.g. America/New_York" />
-              <ListInput label="Google Calendar ids" lines value={calendars} onChange={(v) => set(["calendars"], v)} hint="One per line." />
-              <NumberInput
-                label="Check-in QR code changes every (seconds)"
-                value={r.qr?.rotation_seconds}
-                onChange={(v) => set(["qr", "rotation_seconds"], v)}
-                placeholder="30"
-                min={10}
-                max={600}
-                step={5}
-                hint="10–600, default 30. Shorter makes a photo of the code useless sooner; longer is more forgiving for slow phones. A scanned code stays valid for at least 60 seconds."
-              />
+              <ListInput label="Google Calendar ids" lines value={calendars} onChange={(v) => set(["calendars"], v)} hint="One per line. Every app reads events from these calendars." />
             </div>
           </section>
 
-          <section className="card">
-            <h2>Dashboard access</h2>
+          <section className="card" id="s-access">
+            <h3>Dashboard access</h3>
             <div className="grid-2">
               <ListInput label="Admins (can change settings, check-ins, slips)" lines value={r.access?.admins} onChange={(v) => set(["access", "admins"], v)} hint="Google account emails, one per line." />
               <ListInput label="Viewers (read-only)" lines value={r.access?.viewers} onChange={(v) => set(["access", "viewers"], v)} />
@@ -145,8 +168,9 @@ export function SettingsPage() {
             )}
           </section>
 
-          <section className="card">
-            <h2>Roster</h2>
+          <section className="card" id="s-roster">
+            <h3>Roster</h3>
+            <p className="muted small">Who the bot treats as team members: expected to answer events, asked for permission slips, and offered transport.</p>
             <div className="grid-2">
               <MultiIdPicker
                 label="Default user groups expected to respond"
@@ -165,8 +189,27 @@ export function SettingsPage() {
             </div>
           </section>
 
-          <section className="card">
-            <h2>Permission slips</h2>
+          <HubAppsEditor apps={APPS} raw={r} savedRaw={savedRaw} set={set} />
+
+          <h2 className="settings-group" id="s-attendance">
+            Windup Attendance
+          </h2>
+          <section className="card" id="s-checkin">
+            <h3>Check-in</h3>
+            <NumberInput
+              label="Check-in QR code changes every (seconds)"
+              value={r.qr?.rotation_seconds}
+              onChange={(v) => set(["qr", "rotation_seconds"], v)}
+              placeholder="30"
+              min={10}
+              max={600}
+              step={5}
+              hint="10–600, default 30. Shorter makes a photo of the code useless sooner; longer is more forgiving for slow phones. A scanned code stays valid for at least 60 seconds."
+            />
+          </section>
+
+          <section className="card" id="s-slips">
+            <h3>Permission slips</h3>
             <TextInput
               label="Drive folder id"
               mono
@@ -176,8 +219,8 @@ export function SettingsPage() {
             />
           </section>
 
-          <section className="card">
-            <h2>Google Calendar edits</h2>
+          <section className="card" id="s-calendar-edits">
+            <h3>Google Calendar edits</h3>
             <Checkbox
               label="Mark events cancelled on Google Calendar"
               checked={!!r.calendar_edits?.enabled}
@@ -193,13 +236,14 @@ export function SettingsPage() {
             />
           </section>
 
-          <HubAppsEditor apps={APPS} raw={r} savedRaw={savedRaw} set={set} />
-
-          <h2>Event types</h2>
+          <h3 className="settings-subgroup" id="s-event-types">
+            Event types
+          </h3>
           <p className="muted small">The first type whose rules match a calendar event wins, so put the most specific types first.</p>
           {types.map((t, i) => (
             <EventTypeEditor
               key={i}
+              anchorId={`s-type-${i}`}
               index={i}
               count={types.length}
               t={t}
@@ -232,11 +276,14 @@ export function SettingsPage() {
             + Add event type
           </button>
 
+          <Preview yaml={yaml} valid={validation.ok} id="s-attendance-preview" />
+
           <TransportSettingsEditor yaml={yaml ?? undefined} t={r.transport} appOff={!rawAppEnabled(r, "transport", APPS_OFF_BY_DEFAULT)} set={set} edit={edit} />
+          </div>
         </div>
       )}
 
-      <section className="card save-bar" aria-label="Validation and save">
+      <section className="card save-bar" id="s-save" aria-label="Validation and save">
         {validation.ok ? (
           <p className="ok-text">✔ Settings are valid.</p>
         ) : (
@@ -303,9 +350,9 @@ export function SettingsPage() {
         )}
       </section>
 
-      <Preview yaml={yaml} valid={validation.ok} />
+      {tab === "yaml" && <Preview yaml={yaml} valid={validation.ok} />}
 
-      <section className="card">
+      <section className="card" id="s-history">
         <h2>History</h2>
         <div className="table-wrap">
           <table className="table">
@@ -344,7 +391,7 @@ export function SettingsPage() {
   );
 }
 
-function Preview({ yaml, valid }: { yaml: string; valid: boolean }) {
+function Preview({ yaml, valid, id }: { yaml: string; valid: boolean; id?: string }) {
   const [state, setState] = useState<{ loading: boolean; items: PreviewItemDto[] | null; error: string | null }>({ loading: false, items: null, error: null });
   const run = async () => {
     setState({ loading: true, items: null, error: null });
@@ -360,14 +407,14 @@ function Preview({ yaml, valid }: { yaml: string; valid: boolean }) {
     return r.ok ? new Map(r.config.event_types.map((t) => [t.id, t.name ?? t.id])) : new Map<string, string>();
   }, [yaml]);
   return (
-    <section className="card">
+    <section className="card" id={id}>
       <div className="page-header">
-        <h2>Preview matching events</h2>
+        <h3>Preview matching events</h3>
         <button type="button" className="btn btn-small" disabled={!valid || state.loading} onClick={run}>
           {state.loading ? "Checking calendar…" : "Run preview"}
         </button>
       </div>
-      <p className="muted small">Shows the next 60 days of calendar events and which type each matches with the settings above (saved or not).</p>
+      <p className="muted small">Shows the next 60 days of calendar events and which event type each matches with the settings on this page (saved or not).</p>
       {state.error && <ErrorBox message={state.error} />}
       {state.items &&
         (state.items.length === 0 ? (

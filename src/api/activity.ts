@@ -1,12 +1,14 @@
 /**
- * Activity feed: RSVP changes (response_log) and permission slip events (slip_log),
- * merged and ordered newest first, with names and event titles.
+ * Activity feed: RSVP changes (response_log), permission slip events (slip_log) and, only when
+ * asked (dms: true), every Slack DM the bot sent (dm_log), merged and ordered newest first, with
+ * names and event titles.
  *
- * Pagination uses an opaque cursor "<at>_<src>_<id>" (src: r = response_log, s = slip_log)
- * matching the sort order (at DESC, src DESC, id DESC).
+ * Pagination uses an opaque cursor "<at>_<src>_<id>" (src: r = response_log, s = slip_log,
+ * d = dm_log) matching the sort order (at DESC, src DESC, id DESC).
  */
 import type { Env } from "../env";
 import type { ActivityItem, ActivityKind, ActivityResponse, Rsvp } from "./types";
+import { DM_KINDS, type DmKind } from "../slack/dmLog";
 
 export interface ActivityQuery {
   user?: string;
@@ -16,12 +18,16 @@ export interface ActivityQuery {
   limit: number;
   /** Cursor from a previous page's `nextBefore`. */
   before?: string;
+  /** Include the bot's DMs (hidden by default). */
+  dms?: boolean;
 }
 
+type Src = "r" | "s" | "d";
+
 interface Row {
-  src: "r" | "s";
+  src: Src;
   id: number;
-  event_id: string;
+  event_id: string | null;
   user_id: string;
   at: number;
   action: string;
@@ -32,6 +38,10 @@ interface Row {
   files: number | null;
   note: string | null;
   by_email: string | null;
+  dm_kind: string | null;
+  dm_text: string | null;
+  dm_ok: number | null;
+  dm_error: string | null;
   display_name: string | null;
   real_name: string | null;
   name: string | null;
@@ -53,9 +63,15 @@ const SLIP_KINDS: Record<string, ActivityKind> = {
   cleared: "slip_cleared",
 };
 
-export function parseCursor(s: string | undefined): { at: number; src: "r" | "s"; id: number } | null {
-  const m = s ? /^(\d{1,15})_([rs])_(\d{1,15})$/.exec(s) : null;
-  return m ? { at: Number(m[1]), src: m[2] as "r" | "s", id: Number(m[3]) } : null;
+export const CURSOR_RE = /^(\d{1,15})_([rsd])_(\d{1,15})$/;
+
+export function parseCursor(s: string | undefined): { at: number; src: Src; id: number } | null {
+  const m = s ? CURSOR_RE.exec(s) : null;
+  return m ? { at: Number(m[1]), src: m[2] as Src, id: Number(m[3]) } : null;
+}
+
+export function dmLabel(kind: string): string {
+  return DM_KINDS[kind as DmKind] ?? kind;
 }
 
 export async function queryActivity(env: Env, q: ActivityQuery): Promise<ActivityResponse> {
@@ -79,11 +95,18 @@ export async function queryActivity(env: Env, q: ActivityQuery): Promise<Activit
   const sql = `SELECT a.*, u.display_name, u.real_name, u.name, u.avatar_url, e.title, e.start_at
     FROM (
       SELECT 'r' AS src, id, event_id, user_id, at, action, previous, source, late, rejected,
-             NULL AS files, NULL AS note, NULL AS by_email
+             NULL AS files, NULL AS note, NULL AS by_email, NULL AS dm_kind, NULL AS dm_text, NULL AS dm_ok, NULL AS dm_error
         FROM response_log
       UNION ALL
-      SELECT 's' AS src, id, event_id, user_id, at, action, NULL, NULL, 0, 0, files, note, by_email
+      SELECT 's' AS src, id, event_id, user_id, at, action, NULL, NULL, 0, 0, files, note, by_email, NULL, NULL, NULL, NULL
         FROM slip_log
+      ${
+        q.dms
+          ? `UNION ALL
+      SELECT 'd' AS src, id, event_id, user_id, at, 'dm', NULL, NULL, 0, 0, NULL, NULL, NULL, kind, text, ok, error
+        FROM dm_log`
+          : ""
+      }
     ) a
     LEFT JOIN slack_users u ON u.user_id = a.user_id
     LEFT JOIN events e ON e.id = a.event_id
@@ -104,7 +127,20 @@ export async function queryActivity(env: Env, q: ActivityQuery): Promise<Activit
       eventId: r.event_id,
       eventTitle: r.title ?? r.event_id,
       eventStart: r.start_at ?? 0,
+      dm: null,
     };
+    if (r.src === "d") {
+      return {
+        ...base,
+        kind: "dm" as const,
+        action: null,
+        previous: null,
+        source: "bot",
+        late: false,
+        slip: null,
+        dm: { kind: r.dm_kind ?? "other", label: dmLabel(r.dm_kind ?? "other"), text: r.dm_text ?? "", ok: !!r.dm_ok, error: r.dm_error },
+      };
+    }
     if (r.src === "s") {
       return {
         ...base,
