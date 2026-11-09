@@ -106,7 +106,7 @@ event_types:
 hub:
   apps:
     transport:
-      enabled: false
+      enabled: true
 
 # Windup Transport: how students get to and from events.
 transport:
