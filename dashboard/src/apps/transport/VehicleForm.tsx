@@ -56,6 +56,7 @@ export function VehicleForm(props: {
           <select id={f("kind")} value={kind} onChange={(e) => setKind(e.target.value as VehicleKind)} disabled={!!v}>
             <option value="bus">Bus</option>
             <option value="car">Car</option>
+            {kind === "shuttle" && <option value="shuttle">Daily shuttle</option>}
           </select>
         </div>
         <div className="field">

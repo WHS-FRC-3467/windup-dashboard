@@ -3,6 +3,7 @@ import type { Env } from "../../env";
 import type { AppConfig, TransportMode } from "../../config/schema";
 import { loadUsers } from "../../api/data";
 import type {
+  BoardingLeg,
   ChaperoneDto,
   Leg,
   MyRide,
@@ -15,6 +16,7 @@ import type {
   VehicleOption,
 } from "./types";
 import {
+  boardingOf,
   chaperoneLimits,
   chaperonesOf,
   deadlineOf,
@@ -22,14 +24,20 @@ import {
   isClosed,
   legCovers,
   LEGS,
+  mapUrlFor,
   modesOf,
   noAnswerFor,
   parentLinkExpiry,
+  pickupByName,
+  pickupPrefs,
+  shuttleRidersOf,
   signupsOf,
   vehiclesOf,
+  type BoardingRow,
   type ChaperoneRow,
   type EventContext,
   type ParentLinkRow,
+  type ShuttleRiderRow,
   type SignupRow,
   type TEventRow,
   type VehicleRow,
@@ -41,19 +49,26 @@ export interface EventData {
   vehicles: VehicleRow[];
   signups: SignupRow[];
   chaperones: ChaperoneRow[];
+  shuttleRiders: ShuttleRiderRow[];
+  boarding: BoardingRow[];
+  /** Students' preferred pickup location ids. */
+  prefs: Map<string, string>;
   ctx: EventContext;
   user: (id: string) => { name: string; avatar: string | null };
   profiles: Map<string, { name: string | null; phone: string | null }>;
 }
 
 export async function loadEventData(env: Env, cfg: AppConfig, ev: TEventRow): Promise<EventData> {
-  const [vehicles, signups, chaperones, ctx] = await Promise.all([
+  const [vehicles, signups, chaperones, shuttleRiders, boarding, prefs, ctx] = await Promise.all([
     vehiclesOf(env, ev.id),
     signupsOf(env, ev.id),
     chaperonesOf(env, ev.id),
+    shuttleRidersOf(env, ev.id),
+    boardingOf(env, ev.id),
+    pickupPrefs(env),
     eventContext(env, cfg, ev),
   ]);
-  const ids = new Set<string>([...ctx.roster, ...signups.map((s) => s.user_id)]);
+  const ids = new Set<string>([...ctx.roster, ...signups.map((s) => s.user_id), ...shuttleRiders.map((r) => r.user_id)]);
   for (const v of vehicles) {
     if (v.offered_by) ids.add(v.offered_by);
     if (v.driver_user_id) ids.add(v.driver_user_id);
@@ -64,42 +79,87 @@ export async function loadEventData(env: Env, cfg: AppConfig, ev: TEventRow): Pr
     const rows = (await env.DB.prepare("SELECT email, name, phone FROM mentor_profiles").all<{ email: string; name: string | null; phone: string | null }>()).results;
     for (const r of rows) profiles.set(r.email.toLowerCase(), r);
   }
-  return { ev, vehicles, signups, chaperones, ctx, user, profiles };
+  return { ev, vehicles, signups, chaperones, shuttleRiders, boarding, prefs, ctx, user, profiles };
 }
 
-export function person(d: EventData, userId: string): PersonRef {
+/**
+ * A person as seen by `viewer`: undefined/null = staff (real slip, pickup preference);
+ * a student's Slack id = student view (other people's slip is "hidden", no pickup preference).
+ */
+export function person(d: EventData, userId: string, viewer?: string | null): PersonRef {
   const u = d.user(userId);
-  return { userId, name: u.name, avatarUrl: u.avatar, slip: d.ctx.slipFor(userId) };
+  if (viewer) return { userId, name: u.name, avatarUrl: u.avatar, slip: viewer === userId ? d.ctx.slipFor(userId) : "hidden" };
+  return { userId, name: u.name, avatarUrl: u.avatar, slip: d.ctx.slipFor(userId), pickup: d.prefs.get(userId) ?? null };
 }
+
+const byName = (a: PersonRef, b: PersonRef) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
+
+/** A signup that holds a seat (not waiting for one). */
+export const isSeated = (s: Pick<SignupRow, "waitlisted_at">) => s.waitlisted_at === null || s.waitlisted_at === undefined;
 
 /** Riders who take a seat (the offering student of a parent car and the student driver don't count). */
 function seatTakers(v: VehicleRow, riders: SignupRow[]): SignupRow[] {
   return riders.filter((s) => s.user_id !== v.offered_by && s.user_id !== v.driver_user_id);
 }
 
-export function seatsLeft(v: VehicleRow, signups: SignupRow[], leg: Leg): number {
-  if (v.status === "cancelled" || !legCovers(v.leg, leg)) return 0;
-  const taken = seatTakers(
-    v,
-    signups.filter((s) => s.vehicle_id === v.id && s.leg === leg),
-  ).length;
-  return Math.max(0, v.capacity - taken);
+/** Seated (not waitlisted) riders of a vehicle on one leg. */
+export function seatedOn(signups: SignupRow[], vehicleId: number, leg: Leg): SignupRow[] {
+  return signups.filter((s) => s.vehicle_id === vehicleId && s.leg === leg && isSeated(s));
 }
 
-export function vehicleDto(cfg: AppConfig, d: EventData, v: VehicleRow): VehicleDto {
+/** Waiting list of a vehicle on one leg, earliest first. */
+export function waitlistOn(signups: SignupRow[], vehicleId: number, leg: Leg): SignupRow[] {
+  return signups
+    .filter((s) => s.vehicle_id === vehicleId && s.leg === leg && !isSeated(s))
+    .sort((a, b) => a.waitlisted_at! - b.waitlisted_at! || a.created_at - b.created_at || a.user_id.localeCompare(b.user_id));
+}
+
+/** Seated riders who take a seat (for capacity checks). */
+export function seatsTaken(v: VehicleRow, signups: SignupRow[], leg: Leg): number {
+  return seatTakers(v, seatedOn(signups, v.id, leg)).length;
+}
+
+/** Free seats on a bus or car for a leg (shuttles: see shuttleSeatsLeft). */
+export function seatsLeft(v: VehicleRow, signups: SignupRow[], leg: Leg): number {
+  if (v.status === "cancelled" || v.kind === "shuttle" || !legCovers(v.leg, leg)) return 0;
+  return Math.max(0, v.capacity - seatsTaken(v, signups, leg));
+}
+
+export function shuttleSeatsLeft(d: Pick<EventData, "shuttleRiders">, v: VehicleRow): number {
+  if (v.status === "cancelled") return 0;
+  return Math.max(0, v.capacity - d.shuttleRiders.filter((r) => r.vehicle_id === v.id).length);
+}
+
+/** Who rides a vehicle on a roll-call leg (to / from: seated riders minus a student driver; day: shuttle riders). */
+export function rollCallRiders(d: EventData, v: VehicleRow, leg: BoardingLeg): string[] {
+  if (v.kind === "shuttle") return leg === "day" ? d.shuttleRiders.filter((r) => r.vehicle_id === v.id).map((r) => r.user_id) : [];
+  if (leg === "day" || !legCovers(v.leg, leg)) return [];
+  return seatedOn(d.signups, v.id, leg)
+    .filter((s) => s.user_id !== v.driver_user_id)
+    .map((s) => s.user_id);
+}
+
+/**
+ * Vehicle DTO. `viewer` undefined = staff view (waitlist, boarding, real slips, pickup prefs);
+ * a student's Slack id = student view (others' slips hidden, no waitlist names, no boarding).
+ */
+export function vehicleDto(cfg: AppConfig, d: EventData, v: VehicleRow, viewer?: string): VehicleDto {
   const lim = chaperoneLimits(cfg, v);
   const riders = (leg: Leg) =>
-    d.signups
-      .filter((s) => s.vehicle_id === v.id && s.leg === leg && s.user_id !== v.driver_user_id)
-      .map((s) => person(d, s.user_id))
-      .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+    v.kind === "shuttle"
+      ? []
+      : seatedOn(d.signups, v.id, leg)
+          .filter((s) => s.user_id !== v.driver_user_id)
+          .map((s) => person(d, s.user_id, viewer))
+          .sort(byName);
   const chaperones: ChaperoneDto[] = d.chaperones
     .filter((c) => c.vehicle_id === v.id)
     .map((c) => {
       const p = d.profiles.get(c.person.toLowerCase());
       return { email: c.person, name: c.name ?? p?.name ?? null, phone: c.phone ?? p?.phone ?? null };
     });
-  return {
+  const shuttleLeft = v.kind === "shuttle" ? shuttleSeatsLeft(d, v) : 0;
+  const dto: VehicleDto = {
     id: v.id,
     kind: v.kind,
     label: v.label,
@@ -115,17 +175,51 @@ export function vehicleDto(cfg: AppConfig, d: EventData, v: VehicleRow): Vehicle
     driverName: v.driver_name ?? (v.driver_user_id ? d.user(v.driver_user_id).name : null),
     driverPhone: v.driver_phone,
     driverUserId: v.driver_user_id,
-    offeredBy: v.offered_by ? person(d, v.offered_by) : null,
+    offeredBy: v.offered_by ? person(d, v.offered_by, viewer) : null,
     chaperones,
     chaperoneMin: lim.min,
     chaperoneMax: lim.max,
     riders: { to: riders("to"), from: riders("from") },
-    seatsLeft: { to: seatsLeft(v, d.signups, "to"), from: seatsLeft(v, d.signups, "from") },
+    seatsLeft: v.kind === "shuttle" ? { to: shuttleLeft, from: shuttleLeft } : { to: seatsLeft(v, d.signups, "to"), from: seatsLeft(v, d.signups, "from") },
+    serviceDate: v.service_date ?? null,
+    departMapUrl: mapUrlFor(cfg, v.depart_location),
+    miles: v.miles ?? null,
   };
+  if (v.kind === "shuttle") {
+    dto.shuttleRiders = d.shuttleRiders
+      .filter((r) => r.vehicle_id === v.id)
+      .map((r) => person(d, r.user_id, viewer))
+      .sort(byName);
+  }
+  if (!viewer) {
+    dto.waitlist = {
+      to: waitlistOn(d.signups, v.id, "to").map((s) => person(d, s.user_id)),
+      from: waitlistOn(d.signups, v.id, "from").map((s) => person(d, s.user_id)),
+    };
+    const boarded: Partial<Record<BoardingLeg, string[]>> = {};
+    for (const b of d.boarding) {
+      if (b.vehicle_id !== v.id) continue;
+      (boarded[b.leg as BoardingLeg] ??= []).push(b.user_id);
+    }
+    dto.boarded = boarded;
+  }
+  return dto;
 }
 
-export function signupDto(s: SignupRow): SignupDto {
-  return { userId: s.user_id, leg: s.leg, mode: s.mode, vehicleId: s.vehicle_id, note: s.note, approved: s.approved_at !== null };
+export function signupDto(s: SignupRow, d?: Pick<EventData, "signups">): SignupDto {
+  const waitlisted = !isSeated(s) && s.vehicle_id !== null;
+  let waitlistPosition: number | null = null;
+  if (waitlisted && d) waitlistPosition = waitlistOn(d.signups, s.vehicle_id!, s.leg).findIndex((x) => x.user_id === s.user_id) + 1 || null;
+  return {
+    userId: s.user_id,
+    leg: s.leg,
+    mode: s.mode,
+    vehicleId: s.vehicle_id,
+    note: s.note,
+    approved: s.approved_at !== null,
+    waitlisted,
+    waitlistPosition,
+  };
 }
 
 export function summaryOf(cfg: AppConfig, d: EventData, now = Date.now()): TransportEventSummary {
@@ -160,12 +254,16 @@ export function summaryOf(cfg: AppConfig, d: EventData, now = Date.now()): Trans
         .length,
       slipsMissing: [...riders].filter((u) => ["missing", "rejected"].includes(d.ctx.slipFor(u))).length,
     },
+    venueMapUrl: mapUrlFor(cfg, ev.location),
+    manual: ev.rule_id === null,
   };
 }
 
 export async function latestParentLink(env: Env, teventId: string): Promise<ParentLinkRow | null> {
   return env.DB.prepare("SELECT * FROM parent_links WHERE tevent_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1").bind(teventId).first<ParentLinkRow>();
 }
+
+export const pickupLocationsOf = (cfg: AppConfig) => cfg.transport.pickup_locations.map((l) => ({ id: l.id, name: l.name, mapUrl: l.map_url ?? null }));
 
 export async function buildBoard(env: Env, cfg: AppConfig, ev: TEventRow, me: { email: string; canEdit: boolean }, now = Date.now()): Promise<TransportBoard> {
   const d = await loadEventData(env, cfg, ev);
@@ -178,16 +276,13 @@ export async function buildBoard(env: Env, cfg: AppConfig, ev: TEventRow, me: { 
       list.push({ ...person(d, s.user_id), note: s.note, approved: s.approved_at !== null });
       byMode.set(s.mode, list);
     }
-    buckets[leg] = [...byMode.entries()].map(([mode, people]) => ({
-      mode,
-      people: people.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" })),
-    }));
+    buckets[leg] = [...byMode.entries()].map(([mode, people]) => ({ mode, people: people.sort(byName) }));
   }
   const noAnswer = {} as TransportBoard["noAnswer"];
   for (const leg of LEGS) {
     noAnswer[leg] = noAnswerFor(d.ctx, d.signups, leg)
       .map((u) => person(d, u))
-      .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+      .sort(byName);
   }
   const link = await latestParentLink(env, ev.id);
   const myEmail = me.email.toLowerCase();
@@ -207,42 +302,76 @@ export async function buildBoard(env: Env, cfg: AppConfig, ev: TEventRow, me: { 
       chaperoning: [...new Set(d.chaperones.filter((c) => c.person.toLowerCase() === myEmail).map((c) => c.vehicle_id))],
       phone: profile?.phone ?? null,
     },
-    pickupLocations: cfg.transport.pickup_locations.map((l) => ({ id: l.id, name: l.name, mapUrl: l.map_url ?? null })),
+    pickupLocations: pickupLocationsOf(cfg),
   };
 }
 
-/** Open vehicles running on `leg` with free seats (plus `currentId`, the student's current vehicle). */
-export function vehicleOptions(d: EventData, leg: Leg, kind?: "bus" | "car", currentId: number | null = null): VehicleOption[] {
-  return d.vehicles
-    .filter((v) => v.status === "open" && legCovers(v.leg, leg) && (!kind || v.kind === kind))
-    .map((v) => ({
-      id: v.id,
-      kind: v.kind,
-      label: v.label,
-      seatsLeft: seatsLeft(v, d.signups, leg),
-      departAt: v.depart_at,
-      returnAt: v.return_at,
-      departLocation: v.depart_location,
-      driverName: v.driver_name ?? (v.driver_user_id ? d.user(v.driver_user_id).name : null),
-    }))
-    .filter((o) => o.seatsLeft > 0 || o.id === currentId);
+export interface OptionFilter {
+  kind?: "bus" | "car";
+  /** The student's current vehicle (always listed). */
+  currentId?: number | null;
+  /** List full vehicles too (marked `full`, for the waiting list). */
+  includeFull?: boolean;
+  /** The student's preferred pickup location id: matching vehicles are `nearMe` and listed first. */
+  myPickup?: string | null;
 }
 
-/** One student's view of one event. Only their own signups; vehicle details only for their own vehicle / cars. */
-export function myEvent(cfg: AppConfig, d: EventData, userId: string, now = Date.now()): MyTransportEvent {
+/** Open buses and cars running on `leg`: nearMe first, then most seats left. */
+export function vehicleOptions(cfg: AppConfig, d: EventData, leg: Leg, f: OptionFilter = {}): VehicleOption[] {
+  return d.vehicles
+    .filter((v) => v.status === "open" && v.kind !== "shuttle" && legCovers(v.leg, leg) && (!f.kind || v.kind === f.kind))
+    .map((v): VehicleOption => {
+      const left = seatsLeft(v, d.signups, leg);
+      const pickupLocationId = pickupByName(cfg, v.depart_location)?.id ?? null;
+      return {
+        id: v.id,
+        kind: v.kind,
+        label: v.label,
+        seatsLeft: left,
+        departAt: v.depart_at,
+        returnAt: v.return_at,
+        departLocation: v.depart_location,
+        driverName: v.driver_name ?? (v.driver_user_id ? d.user(v.driver_user_id).name : null),
+        full: left === 0,
+        nearMe: !!f.myPickup && pickupLocationId === f.myPickup,
+        pickupLocationId,
+        departMapUrl: mapUrlFor(cfg, v.depart_location),
+      };
+    })
+    .filter((o) => o.seatsLeft > 0 || o.id === f.currentId || !!f.includeFull)
+    .sort((a, b) => Number(!!b.nearMe) - Number(!!a.nearMe) || b.seatsLeft - a.seatsLeft);
+}
+
+/** One student's view of one event. Only their own signups; vehicle details only for their own vehicle / cars / shuttles. */
+export function myEvent(cfg: AppConfig, d: EventData, userId: string, now = Date.now(), myPickup: string | null = null): MyTransportEvent {
   const rides = {} as Record<Leg, MyRide>;
   for (const leg of LEGS) {
     const s = d.signups.find((x) => x.user_id === userId && x.leg === leg) ?? null;
     const v = s?.vehicle_id ? d.vehicles.find((x) => x.id === s.vehicle_id) : undefined;
-    rides[leg] = { leg, signup: s ? signupDto(s) : null, vehicle: v ? vehicleDto(cfg, d, v) : null, options: vehicleOptions(d, leg, undefined, s?.vehicle_id ?? null) };
+    rides[leg] = {
+      leg,
+      signup: s ? signupDto(s, d) : null,
+      vehicle: v ? vehicleDto(cfg, d, v, userId) : null,
+      options: vehicleOptions(cfg, d, leg, { currentId: s?.vehicle_id ?? null, includeFull: true, myPickup }),
+    };
   }
+  const shuttles = d.vehicles
+    .filter((v) => v.kind === "shuttle" && v.status === "open")
+    .sort((a, b) => (a.service_date ?? "").localeCompare(b.service_date ?? "") || a.id - b.id)
+    .map((v) => ({
+      date: v.service_date ?? "",
+      vehicle: vehicleDto(cfg, d, v, userId),
+      signedUp: d.shuttleRiders.some((r) => r.vehicle_id === v.id && r.user_id === userId),
+      full: shuttleSeatsLeft(d, v) === 0,
+    }));
   return {
     event: summaryOf(cfg, d, now),
     modes: modesOf(cfg, d.ev),
     closed: isClosed(cfg, d.ev, now),
     rides,
-    myCars: d.vehicles.filter((v) => v.offered_by === userId && v.status !== "cancelled").map((v) => vehicleDto(cfg, d, v)),
+    myCars: d.vehicles.filter((v) => v.offered_by === userId && v.status !== "cancelled").map((v) => vehicleDto(cfg, d, v, userId)),
     slip: d.ctx.slipFor(userId),
     rsvp: d.ctx.linked ? (d.ctx.rsvp.get(userId) ?? null) : null,
+    shuttles,
   };
 }

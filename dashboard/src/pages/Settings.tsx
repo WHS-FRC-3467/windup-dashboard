@@ -215,7 +215,7 @@ export function SettingsPage() {
             + Add event type
           </button>
 
-          <TransportSettingsEditor t={r.transport} appOff={!rawAppEnabled(r, "transport", APPS_OFF_BY_DEFAULT)} set={set} edit={edit} />
+          <TransportSettingsEditor yaml={yaml ?? undefined} t={r.transport} appOff={!rawAppEnabled(r, "transport", APPS_OFF_BY_DEFAULT)} set={set} edit={edit} />
         </div>
       )}
 

@@ -2,6 +2,8 @@
  * Calendar -> transport_events. Lists every configured calendar over [now - 1d, now + transport.lookahead],
  * keeps events matching a transport rule (first rule wins), creates template buses for new ones,
  * moves template bus times when an event moves, and cancels events that vanish or are cancelled.
+ * Events tracked by hand (rule_id NULL, POST /events) are kept even though no rule matches them.
+ * Daily shuttles (rule.daily_shuttle) are kept in step with the event's days on every sync.
  */
 import { DateTime } from "luxon";
 import type { Env } from "../../env";
@@ -12,8 +14,8 @@ import { ruleMatches } from "../../google/matching";
 import { isBlackoutEntry } from "../../jobs/blackout";
 import { esc } from "../../slack/blocks";
 import { formatShort, formatWhen } from "../../lib/time";
-import { DAY, logTransport, type TEventRow, type VehicleRow } from "./db";
-import { insertVehicle } from "./ops";
+import { DAY, logTransport, ruleOf, type TEventRow, type VehicleRow } from "./db";
+import { cancelVehicle, insertVehicle } from "./ops";
 import { dmMany, eventLine } from "./notify";
 
 export interface TransportSyncSummary {
@@ -65,7 +67,8 @@ export function templateTimes(
 async function riderIds(env: Env, teventId: string): Promise<string[]> {
   const r = await env.DB.prepare(
     `SELECT user_id FROM transport_signups WHERE tevent_id = ?1
-     UNION SELECT offered_by AS user_id FROM transport_vehicles WHERE tevent_id = ?1 AND offered_by IS NOT NULL AND status != 'cancelled'`,
+     UNION SELECT offered_by AS user_id FROM transport_vehicles WHERE tevent_id = ?1 AND offered_by IS NOT NULL AND status != 'cancelled'
+     UNION SELECT r.user_id FROM transport_shuttle_riders r JOIN transport_vehicles v ON v.id = r.vehicle_id WHERE v.tevent_id = ?1 AND v.status != 'cancelled'`,
   )
     .bind(teventId)
     .all<{ user_id: string }>();
@@ -81,8 +84,9 @@ export async function cancelTEvent(env: Env, cfg: AppConfig, ev: TEventRow, now:
   await dmMany(env, users, `❌ ${eventLine(cfg, ev)} has been cancelled, so your transport sign-up is cancelled too.`);
 }
 
-async function createTemplateBuses(env: Env, cfg: AppConfig, ev: TEventRow, rule: TransportRule, now: number): Promise<void> {
-  for (const tplId of rule.buses) {
+/** Create buses from templates (unknown template ids are skipped). */
+export async function createTemplateBuses(env: Env, cfg: AppConfig, ev: TEventRow, templateIds: string[], now: number): Promise<void> {
+  for (const tplId of templateIds) {
     const tpl = cfg.transport.bus_templates.find((b) => b.id === tplId);
     const times = templateTimes(cfg, tplId, ev);
     if (!tpl || !times) continue;
@@ -135,6 +139,14 @@ async function handleMove(env: Env, cfg: AppConfig, before: TEventRow, after: TE
     vehicle_id: number | null;
   }>()).results;
   const byUser = new Map<string, string[]>();
+  const shuttleRiders = (
+    await env.DB.prepare(
+      "SELECT DISTINCT r.user_id FROM transport_shuttle_riders r JOIN transport_vehicles v ON v.id = r.vehicle_id WHERE v.tevent_id = ?1 AND v.status = 'open'",
+    )
+      .bind(after.id)
+      .all<{ user_id: string }>()
+  ).results;
+  for (const r of shuttleRiders) byUser.set(r.user_id, []);
   for (const s of signups) {
     const lines = byUser.get(s.user_id) ?? [];
     const t = s.vehicle_id ? newTimes.get(s.vehicle_id) : undefined;
@@ -185,35 +197,9 @@ export async function syncTransport(env: Env, cfg: AppConfig, now: number): Prom
         .first<{ id: string; status: string }>();
 
       if (!existing) {
-        const row: TEventRow = {
-          id: crypto.randomUUID(),
-          calendar_id: cal,
-          gcal_event_id: ce.id,
-          rule_id: rule!.id,
-          event_id: linked?.id ?? null,
-          title: ce.title,
-          location: ce.location,
-          start_at: ce.start,
-          end_at: ce.end,
-          all_day: ce.allDay ? 1 : 0,
-          status: linked?.status === "cancelled" ? "cancelled" : "scheduled",
-          enabled: 1,
-          modes: null,
-          deadline_at: null,
-          locked: 0,
-          announced_at: null,
-          change_note: null,
-          created_at: now,
-          updated_at: now,
-        };
-        await env.DB.prepare(
-          `INSERT INTO transport_events (id, calendar_id, gcal_event_id, rule_id, event_id, title, location, start_at, end_at, all_day, status,
-             enabled, modes, deadline_at, locked, announced_at, created_at, updated_at)
-           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 1, NULL, NULL, 0, NULL, ?12, ?12)`,
-        )
-          .bind(row.id, cal, ce.id, row.rule_id, row.event_id, row.title, row.location, row.start_at, row.end_at, row.all_day, row.status, now)
-          .run();
-        await createTemplateBuses(env, cfg, row, rule!, now);
+        const row = await insertTEvent(env, ce, rule!.id, linked, now);
+        await createTemplateBuses(env, cfg, row, rule!.buses, now);
+        await syncShuttles(env, cfg, row, now);
         await logTransport(env, row.id, null, "event_tracked", "system", { ruleId: rule!.id });
         seen.add(row.id);
         summary.created++;
@@ -225,7 +211,8 @@ export async function syncTransport(env: Env, cfg: AppConfig, now: number): Prom
       const moved = existing.start_at !== ce.start || existing.end_at !== ce.end;
       const after: TEventRow = {
         ...existing,
-        rule_id: rule?.id ?? existing.rule_id,
+        // Tracked by hand: stays manual (no rule) even if a rule matches later.
+        rule_id: existing.rule_id === null ? null : (rule?.id ?? existing.rule_id),
         event_id: linked?.id ?? existing.event_id,
         title: ce.title,
         location: ce.location,
@@ -249,7 +236,10 @@ export async function syncTransport(env: Env, cfg: AppConfig, now: number): Prom
         }
         continue;
       }
-      if (!changed) continue;
+      if (!changed) {
+        if (existing.status !== "cancelled") await syncShuttles(env, cfg, existing, now);
+        continue;
+      }
       await env.DB.prepare(
         `UPDATE transport_events SET rule_id = ?2, event_id = ?3, title = ?4, location = ?5, start_at = ?6, end_at = ?7, all_day = ?8,
            change_note = ?9, status = 'scheduled', updated_at = ?10 WHERE id = ?1`,
@@ -257,6 +247,7 @@ export async function syncTransport(env: Env, cfg: AppConfig, now: number): Prom
         .bind(existing.id, after.rule_id, after.event_id, after.title, after.location, after.start_at, after.end_at, after.all_day, after.change_note, now)
         .run();
       summary.updated++;
+      await syncShuttles(env, cfg, { ...after, status: "scheduled" }, now);
       if (moved && existing.status !== "cancelled") {
         await handleMove(env, cfg, existing, { ...after, status: "scheduled" }, now);
         summary.moved++;
@@ -275,4 +266,146 @@ export async function syncTransport(env: Env, cfg: AppConfig, now: number): Prom
     }
   }
   return summary;
+}
+
+/** Insert a transport_events row for a calendar event (ruleId null = tracked by hand). */
+export async function insertTEvent(
+  env: Env,
+  ce: CalendarEvent,
+  ruleId: string | null,
+  linked: { id: string; status: string } | null,
+  now: number,
+): Promise<TEventRow> {
+  const row: TEventRow = {
+    id: crypto.randomUUID(),
+    calendar_id: ce.calendarId,
+    gcal_event_id: ce.id,
+    rule_id: ruleId,
+    event_id: linked?.id ?? null,
+    title: ce.title,
+    location: ce.location,
+    start_at: ce.start,
+    end_at: ce.end,
+    all_day: ce.allDay ? 1 : 0,
+    status: linked?.status === "cancelled" ? "cancelled" : "scheduled",
+    enabled: 1,
+    modes: null,
+    deadline_at: null,
+    locked: 0,
+    announced_at: null,
+    change_note: null,
+    created_at: now,
+    updated_at: now,
+  };
+  await env.DB.prepare(
+    `INSERT INTO transport_events (id, calendar_id, gcal_event_id, rule_id, event_id, title, location, start_at, end_at, all_day, status,
+       enabled, modes, deadline_at, locked, announced_at, created_at, updated_at)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 1, NULL, NULL, 0, NULL, ?12, ?12)`,
+  )
+    .bind(row.id, row.calendar_id, row.gcal_event_id, row.rule_id, row.event_id, row.title, row.location, row.start_at, row.end_at, row.all_day, row.status, now)
+    .run();
+  return row;
+}
+
+// ---------------------------------------------------------------------------
+// Daily shuttles
+// ---------------------------------------------------------------------------
+
+/**
+ * The local dates (YYYY-MM-DD, cfg.timezone) an event covers, when it spans two or more:
+ * all-day events from the start date up to the day before the exclusive end; timed events every
+ * local date they touch. Single-day events: [].
+ */
+export function shuttleDays(cfg: AppConfig, ev: Pick<TEventRow, "start_at" | "end_at">): string[] {
+  const first = DateTime.fromMillis(ev.start_at, { zone: cfg.timezone }).startOf("day");
+  const last = DateTime.fromMillis(Math.max(ev.start_at, ev.end_at - 1), { zone: cfg.timezone }).startOf("day");
+  const days: string[] = [];
+  for (let d = first; d <= last && days.length < 62; d = d.plus({ days: 1 })) days.push(d.toISODate()!);
+  return days.length >= 2 ? days : [];
+}
+
+function atLocal(cfg: AppConfig, date: string, hhmm: string): number {
+  const [h, m] = hhmm.split(":").map(Number);
+  return DateTime.fromISO(date, { zone: cfg.timezone }).set({ hour: h, minute: m, second: 0, millisecond: 0 }).toMillis();
+}
+
+export function shuttleLabel(cfg: AppConfig, label: string, date: string): string {
+  return `${label} · ${DateTime.fromISO(date, { zone: cfg.timezone }).toFormat("ccc LLL d")}`;
+}
+
+/**
+ * Keep an event's daily shuttles in step with its days and rule.daily_shuttle: add missing days,
+ * shift times / label / capacity, and cancel days no longer covered (their riders are told).
+ */
+export async function syncShuttles(env: Env, cfg: AppConfig, ev: TEventRow, now: number): Promise<{ added: number; cancelled: number }> {
+  const ds = ruleOf(cfg, ev)?.daily_shuttle;
+  const want = ds?.enabled && ev.status === "scheduled" ? shuttleDays(cfg, ev) : [];
+  const existing = (
+    await env.DB.prepare("SELECT * FROM transport_vehicles WHERE tevent_id = ?1 AND kind = 'shuttle' AND status != 'cancelled' ORDER BY id").bind(ev.id).all<VehicleRow>()
+  ).results;
+  let added = 0;
+  let cancelled = 0;
+  const have = new Set<string>();
+  for (const v of existing) {
+    const date = v.service_date ?? "";
+    if (!ds || !want.includes(date) || have.has(date)) {
+      const riders = await cancelVehicle(env, v, { id: "system", staff: true }, now);
+      cancelled++;
+      if (ev.enabled) await dmMany(env, riders, `❌ *${esc(v.label)}* for ${eventLine(cfg, ev)} is cancelled: the event no longer runs that day.`);
+      continue;
+    }
+    have.add(date);
+    const next = {
+      label: shuttleLabel(cfg, ds.label, date),
+      capacity: ds.capacity,
+      depart_at: atLocal(cfg, date, ds.depart_at),
+      return_at: atLocal(cfg, date, ds.return_at),
+      depart_location: ds.from,
+    };
+    if (
+      next.label !== v.label ||
+      next.capacity !== v.capacity ||
+      next.depart_at !== v.depart_at ||
+      next.return_at !== v.return_at ||
+      next.depart_location !== v.depart_location
+    ) {
+      await env.DB.prepare("UPDATE transport_vehicles SET label = ?2, capacity = ?3, depart_at = ?4, return_at = ?5, depart_location = ?6, updated_at = ?7 WHERE id = ?1")
+        .bind(v.id, next.label, next.capacity, next.depart_at, next.return_at, next.depart_location, now)
+        .run();
+    }
+  }
+  if (ds) {
+    for (const date of want) {
+      if (have.has(date)) continue;
+      await insertVehicle(
+        env,
+        ev,
+        {
+          kind: "shuttle",
+          label: shuttleLabel(cfg, ds.label, date),
+          leg: "both",
+          capacity: ds.capacity,
+          depart_at: atLocal(cfg, date, ds.depart_at),
+          return_at: atLocal(cfg, date, ds.return_at),
+          depart_location: ds.from,
+          notes: null,
+          template_id: null,
+          driver_kind: null,
+          driver_user_id: null,
+          driver_name: null,
+          driver_phone: null,
+          offered_by: null,
+          status: "open",
+          approved_by: "system",
+          approved_at: now,
+          created_by: "system",
+          service_date: date,
+        },
+        now,
+      );
+      added++;
+    }
+  }
+  if (added || cancelled) await logTransport(env, ev.id, null, "shuttles_synced", "system", { added, cancelled });
+  return { added, cancelled };
 }

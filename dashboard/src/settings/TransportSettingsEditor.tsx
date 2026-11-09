@@ -1,13 +1,13 @@
 import { useState } from "react";
 import type { Document } from "yaml";
-import type { RulePreviewItem, TransportMode } from "../../../src/apps/transport/types";
+import type { PreviewResult, RulePreviewItem, TransportMode } from "../../../src/apps/transport/types";
 import { MODE_LABELS } from "../../../src/apps/transport/types";
-import { api, errorMessage } from "../api";
+import { api, ApiError, errorMessage } from "../api";
 import { Badge, ErrorBox } from "../components";
 import { fmtDate, fmtDateTime } from "../format";
 import { Checkbox, ListInput, NumberInput, Select, TextInput } from "./fields";
 import { appendItem, moveItem, removeItem, type Path } from "./yamlDoc";
-import { newBusTemplate, newPickupLocation, newTransportRule, toggleIn } from "./transportDefaults";
+import { DAILY_SHUTTLE_DEFAULTS, dailyShuttleOf, newBusTemplate, newPickupLocation, newTransportRule, toggleIn, validTimeOfDay } from "./transportDefaults";
 
 const DUR_HINT = 'e.g. "90m", "2d"';
 const ALL_MODES = Object.keys(MODE_LABELS) as TransportMode[];
@@ -24,10 +24,12 @@ export interface TransportSettingsProps {
   appOff: boolean;
   set: (path: Path, value: unknown) => void;
   edit: (fn: (doc: Document) => void) => void;
+  /** The editor's current (maybe unsaved) YAML; lets "Preview matching events" test unsaved rules. */
+  yaml?: string;
 }
 
 /** Editor for the `transport:` block (Windup Transport). */
-export function TransportSettingsEditor({ t, appOff, set, edit }: TransportSettingsProps) {
+export function TransportSettingsEditor({ t, appOff, set, edit, yaml }: TransportSettingsProps) {
   const p = (...rest: Path): Path => ["transport", ...rest];
   const locations = arr(t?.pickup_locations);
   const templates = arr(t?.bus_templates);
@@ -215,7 +217,7 @@ export function TransportSettingsEditor({ t, appOff, set, edit }: TransportSetti
         </button>
       </section>
 
-      <TransportPreview />
+      <TransportPreview yaml={yaml} />
     </>
   );
 }
@@ -317,6 +319,8 @@ function RuleEditor(props: { r: any; index: number; count: number; templates: an
         />
       </fieldset>
 
+      <DailyShuttleFields r={r} set={(rest, v) => set(p("daily_shuttle", ...rest), v)} />
+
       <fieldset>
         <legend>Needs a mentor's approval</legend>
         <Checkbox label="Students driving themselves" checked={approval.drive_self !== false} onChange={(v) => set(p("approval", "drive_self"), v)} />
@@ -327,15 +331,70 @@ function RuleEditor(props: { r: any; index: number; count: number; templates: an
   );
 }
 
-function TransportPreview() {
-  const [state, setState] = useState<{ loading: boolean; items: RulePreviewItem[] | null; error: string | null }>({ loading: false, items: null, error: null });
+function DailyShuttleFields({ r, set }: { r: any; set: (rest: Path, value: unknown) => void }) {
+  const d = dailyShuttleOf(r);
+  const raw = r?.daily_shuttle ?? {};
+  const badTime = (v: unknown) => (validTimeOfDay(v) ? undefined : <span className="error-text">Use 24-hour "HH:MM", e.g. 07:30.</span>);
+  return (
+    <fieldset>
+      <legend>Daily shuttles</legend>
+      <Checkbox
+        label="Daily shuttles for multi-day events"
+        checked={d.enabled}
+        onChange={(v) => set(["enabled"], v)}
+        hint="For overnight competitions: one shuttle per day from the hotel to the venue and back. Students sign up day by day on My rides; chaperones take roll call."
+      />
+      {d.enabled && (
+        <div className="grid-3">
+          <TextInput label="Label" value={raw.label} onChange={(v) => set(["label"], v)} placeholder={DAILY_SHUTTLE_DEFAULTS.label} />
+          <NumberInput label="Seats" value={raw.capacity} onChange={(v) => set(["capacity"], v)} min={1} max={200} step={1} placeholder={String(DAILY_SHUTTLE_DEFAULTS.capacity)} />
+          <TextInput label="Leaves from" value={raw.from} onChange={(v) => set(["from"], v)} placeholder={DAILY_SHUTTLE_DEFAULTS.from} hint="e.g. Team hotel" />
+          <TextInput
+            label="Leaves for the venue at"
+            mono
+            value={raw.depart_at}
+            onChange={(v) => set(["depart_at"], v)}
+            placeholder={DAILY_SHUTTLE_DEFAULTS.depart_at}
+            hint={badTime(raw.depart_at) ?? "24-hour time, each day."}
+          />
+          <TextInput
+            label="Leaves the venue at"
+            mono
+            value={raw.return_at}
+            onChange={(v) => set(["return_at"], v)}
+            placeholder={DAILY_SHUTTLE_DEFAULTS.return_at}
+            hint={badTime(raw.return_at) ?? "24-hour time, each day."}
+          />
+        </div>
+      )}
+    </fieldset>
+  );
+}
+
+type PreviewState = { loading: boolean; items: RulePreviewItem[] | null; errors: string[]; error: string | null; unsaved: boolean };
+
+function TransportPreview({ yaml }: { yaml?: string }) {
+  const [state, setState] = useState<PreviewState>({ loading: false, items: null, errors: [], error: null, unsaved: false });
   const run = async () => {
-    setState({ loading: true, items: null, error: null });
+    setState({ loading: true, items: null, errors: [], error: null, unsaved: false });
+    if (yaml) {
+      try {
+        const r = await api<PreviewResult>("/api/transport/preview", { method: "POST", body: { yaml } });
+        setState({ loading: false, items: r.items ?? [], errors: r.errors ?? [], error: null, unsaved: true });
+        return;
+      } catch (e) {
+        // A config error comes back as 400 with errors[]; show those. Anything else: fall back to the saved settings.
+        if (e instanceof ApiError && Array.isArray(e.body.errors) && e.body.errors.length) {
+          setState({ loading: false, items: null, errors: (e.body.errors as unknown[]).map(String), error: null, unsaved: true });
+          return;
+        }
+      }
+    }
     try {
-      const r = await api<{ items: RulePreviewItem[] }>("/api/transport/preview");
-      setState({ loading: false, items: r.items, error: null });
+      const r = await api<PreviewResult>("/api/transport/preview");
+      setState({ loading: false, items: r.items, errors: r.errors ?? [], error: null, unsaved: false });
     } catch (e) {
-      setState({ loading: false, items: null, error: errorMessage(e) });
+      setState({ loading: false, items: null, errors: [], error: errorMessage(e), unsaved: false });
     }
   };
   return (
@@ -346,8 +405,24 @@ function TransportPreview() {
           {state.loading ? "Checking calendar…" : "Run preview"}
         </button>
       </div>
-      <p className="muted small">Which upcoming calendar events each transport rule catches, using the saved settings. Save first to preview changes.</p>
+      <p className="muted small">
+        Which upcoming calendar events each transport rule catches,{" "}
+        {yaml ? "using the settings on this page, including changes you haven't saved yet." : "using the saved settings. Save first to preview changes."}
+      </p>
       {state.error && <ErrorBox message={state.error} />}
+      {state.errors.length > 0 && (
+        <div className="alert alert-error" role="alert">
+          <span>
+            The settings have problems, so the preview can't run:
+            <ul className="tr-plain">
+              {state.errors.map((m, i) => (
+                <li key={i}>{m}</li>
+              ))}
+            </ul>
+          </span>
+        </div>
+      )}
+      {state.items && !state.unsaved && yaml && <p className="hint">Showing the saved settings (the server couldn't preview unsaved changes).</p>}
       {state.items &&
         (state.items.length === 0 ? (
           <div className="empty">No upcoming calendar events.</div>

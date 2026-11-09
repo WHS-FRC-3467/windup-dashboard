@@ -4,11 +4,13 @@
  *
  * Capacity is enforced inside one conditional INSERT ... SELECT ... WHERE (count) < capacity
  * statement: D1 runs statements one at a time, so two students can't both take the last seat.
+ * Waitlisted signups (waitlisted_at set) never count toward capacity; when a seat may have
+ * freed, promoteWaitlist() moves the earliest waiter in with the same single-statement check.
  */
 import type { Env } from "../../env";
 import type { AppConfig, TransportMode } from "../../config/schema";
 import { ApiError } from "../../api/http";
-import type { Leg, MySignupInput, OfferInput, VehicleInput } from "./types";
+import type { BoardingLeg, Leg, MySignupInput, OfferInput, OfferPatch, VehicleInput } from "./types";
 import {
   approvalOf,
   chaperoneLimits,
@@ -25,8 +27,9 @@ import {
   type TEventRow,
   type VehicleRow,
 } from "./db";
-import { seatsLeft } from "./board";
+import { isSeated, seatsLeft, seatsTaken } from "./board";
 import { displayName } from "../../db/types";
+import { dm, eventLine, legName, vehicleLine } from "./notify";
 
 /** Who is making a change. `id` is an email (staff), a Slack id (student) or "system". */
 export interface Actor {
@@ -52,13 +55,91 @@ export async function getSignup(env: Env, teventId: string, userId: string, leg:
   return env.DB.prepare("SELECT * FROM transport_signups WHERE tevent_id = ?1 AND user_id = ?2 AND leg = ?3").bind(teventId, userId, leg).first<SignupRow>();
 }
 
+// ---------------------------------------------------------------------------
+// Waiting list
+// ---------------------------------------------------------------------------
+
+/** A waitlisted student who got a seat. */
+export interface Promoted {
+  userId: string;
+  vehicleId: number;
+  leg: Leg;
+}
+
+/** Seats taken on vehicle ?1, leg ?2 (seated, not the offering student or student driver). SQL fragment for capacity checks. */
+const SEATS_TAKEN_SQL = `(SELECT COUNT(*) FROM transport_signups s
+   WHERE s.vehicle_id = v.id AND s.leg = ?2 AND s.waitlisted_at IS NULL
+     AND s.user_id != COALESCE(v.offered_by, '') AND s.user_id != COALESCE(v.driver_user_id, ''))`;
+
+/**
+ * Move waitlisted students into free seats on one vehicle and leg, earliest first. Each move is one
+ * statement that only succeeds if the student is still the earliest waiter and a seat is free.
+ */
+export async function promoteWaitlist(env: Env, vehicleId: number, leg: Leg, now = Date.now()): Promise<Promoted[]> {
+  const out: Promoted[] = [];
+  for (let guard = 0; guard < 500; guard++) {
+    const next = await env.DB.prepare(
+      `SELECT * FROM transport_signups WHERE vehicle_id = ?1 AND leg = ?2 AND waitlisted_at IS NOT NULL
+       ORDER BY waitlisted_at, created_at, user_id LIMIT 1`,
+    )
+      .bind(vehicleId, leg)
+      .first<SignupRow>();
+    if (!next) break;
+    const r = await env.DB.prepare(
+      `UPDATE transport_signups SET waitlisted_at = NULL, updated_at = ?4
+       WHERE tevent_id = ?3 AND user_id = ?5 AND leg = ?2 AND vehicle_id = ?1 AND waitlisted_at IS NOT NULL
+         AND EXISTS (SELECT 1 FROM transport_vehicles v WHERE v.id = ?1 AND v.status = 'open' AND ${SEATS_TAKEN_SQL} < v.capacity)`,
+    )
+      .bind(vehicleId, leg, next.tevent_id, now, next.user_id)
+      .run();
+    if (!r.meta.changes) {
+      // Someone else promoted (or moved) this student meanwhile: look again; otherwise the vehicle is full.
+      const still = await getSignup(env, next.tevent_id, next.user_id, leg);
+      if (still && still.vehicle_id === vehicleId && !isSeated(still)) break;
+      continue;
+    }
+    out.push({ userId: next.user_id, vehicleId, leg });
+    await logTransport(env, next.tevent_id, next.user_id, "waitlist_promoted", "system", { vehicleId, leg });
+  }
+  return out;
+}
+
+async function promoteAll(env: Env, v: Pick<VehicleRow, "id" | "leg">, now: number): Promise<Promoted[]> {
+  const out: Promoted[] = [];
+  for (const leg of legsOf(v.leg)) out.push(...(await promoteWaitlist(env, v.id, leg, now)));
+  return out;
+}
+
+/** Tell promoted students they have a seat (dm() is silent while transport.send_messages is off). */
+export async function notifyPromoted(env: Env, cfg: AppConfig, ev: TEventRow, promoted: Promoted[]): Promise<void> {
+  for (const p of promoted) {
+    const v = await getVehicle(env, p.vehicleId);
+    if (!v) continue;
+    await dm(env, p.userId, `🎉 A seat opened up: you're off the waiting list for ${legName(p.leg)} to ${eventLine(cfg, ev)}. Your ride: ${vehicleLine(cfg, v, p.leg)}.`);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Signups
+// ---------------------------------------------------------------------------
+
 export interface SignupResult {
   previous: SignupRow | null;
   row: SignupRow;
   vehicle: VehicleRow | null;
+  /** The student is on the vehicle's waiting list (no seat yet). */
+  waitlisted: boolean;
+  /** Students moved off a waiting list because this change freed a seat. */
+  promoted: Promoted[];
 }
 
-/** Set a student's answer for one leg. */
+const UPSERT = `ON CONFLICT (tevent_id, user_id, leg) DO UPDATE SET mode = excluded.mode, vehicle_id = excluded.vehicle_id, note = excluded.note,
+    approved_by = excluded.approved_by, approved_at = excluded.approved_at, updated_at = excluded.updated_at,
+    waitlisted_at = CASE
+      WHEN excluded.waitlisted_at IS NOT NULL AND transport_signups.vehicle_id IS excluded.vehicle_id AND transport_signups.waitlisted_at IS NOT NULL
+      THEN transport_signups.waitlisted_at ELSE excluded.waitlisted_at END`;
+
+/** Set a student's answer for one leg. With `input.waitlist`, a full vehicle puts the student on its waiting list. */
 export async function setSignup(
   env: Env,
   cfg: AppConfig,
@@ -107,59 +188,75 @@ export async function setSignup(
   const approvedAt = needsApproval ? null : keepApproval ? previous!.approved_at : now;
   const note = clean(input.note);
   const vid = vehicle?.id ?? null;
+  let waitlisted = false;
 
-  const upsert = `ON CONFLICT (tevent_id, user_id, leg) DO UPDATE SET mode = excluded.mode, vehicle_id = excluded.vehicle_id, note = excluded.note,
-    approved_by = excluded.approved_by, approved_at = excluded.approved_at, updated_at = excluded.updated_at`;
+  const cols = "(tevent_id, user_id, leg, mode, vehicle_id, note, approved_by, approved_at, created_at, updated_at, waitlisted_at)";
   if (vid === null) {
-    await env.DB.prepare(
-      `INSERT INTO transport_signups (tevent_id, user_id, leg, mode, vehicle_id, note, approved_by, approved_at, created_at, updated_at)
-       VALUES (?1, ?2, ?3, ?4, NULL, ?5, ?6, ?7, ?8, ?8) ${upsert}`,
-    )
+    await env.DB.prepare(`INSERT INTO transport_signups ${cols} VALUES (?1, ?2, ?3, ?4, NULL, ?5, ?6, ?7, ?8, ?8, NULL) ${UPSERT}`)
       .bind(ev.id, userId, leg, mode, note, approvedBy, approvedAt, now)
       .run();
   } else {
     // One statement: only writes if the vehicle is still open (or is the student's own) and has a free seat.
     const r = await env.DB.prepare(
-      `INSERT INTO transport_signups (tevent_id, user_id, leg, mode, vehicle_id, note, approved_by, approved_at, created_at, updated_at)
-       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9
+      `INSERT INTO transport_signups ${cols}
+       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, NULL
        WHERE EXISTS (
          SELECT 1 FROM transport_vehicles v
          WHERE v.id = ?5 AND v.tevent_id = ?1 AND v.status != 'cancelled' AND (
            ?2 = COALESCE(v.offered_by, '') OR ?2 = COALESCE(v.driver_user_id, '') OR (
              v.status = 'open' AND (
                SELECT COUNT(*) FROM transport_signups s
-               WHERE s.vehicle_id = v.id AND s.leg = ?3 AND s.user_id != ?2
+               WHERE s.vehicle_id = v.id AND s.leg = ?3 AND s.user_id != ?2 AND s.waitlisted_at IS NULL
                  AND s.user_id != COALESCE(v.offered_by, '') AND s.user_id != COALESCE(v.driver_user_id, '')
              ) < v.capacity)))
-       ${upsert}`,
+       ${UPSERT}`,
     )
       .bind(ev.id, userId, leg, mode, vid, note, approvedBy, approvedAt, now)
       .run();
-    if (!r.meta.changes) throw new ApiError(409, "full", `${vehicle!.label} is full for that leg. Pick another ride.`);
+    if (!r.meta.changes) {
+      if (!input.waitlist || vehicle!.status !== "open") throw new ApiError(409, "full", `${vehicle!.label} is full for that leg. Pick another ride or join its waiting list.`);
+      // Full: join the waiting list (keeps an earlier place on the same vehicle's list).
+      const w = await env.DB.prepare(
+        `INSERT INTO transport_signups ${cols}
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?9
+         WHERE EXISTS (SELECT 1 FROM transport_vehicles v WHERE v.id = ?5 AND v.tevent_id = ?1 AND v.status = 'open')
+         ${UPSERT}`,
+      )
+        .bind(ev.id, userId, leg, mode, vid, note, approvedBy, approvedAt, now)
+        .run();
+      if (!w.meta.changes) throw new ApiError(409, "full", `${vehicle!.label} isn't taking riders right now.`);
+      waitlisted = true;
+    }
   }
   const row = (await getSignup(env, ev.id, userId, leg))!;
-  await logTransport(env, ev.id, userId, "signup", actor.id, {
+  waitlisted = !isSeated(row);
+  await logTransport(env, ev.id, userId, waitlisted ? "waitlist_joined" : "signup", actor.id, {
     leg,
     mode,
     vehicleId: vid,
-    previous: previous ? { mode: previous.mode, vehicleId: previous.vehicle_id } : null,
+    previous: previous ? { mode: previous.mode, vehicleId: previous.vehicle_id, waitlisted: !isSeated(previous) } : null,
   });
-  return { previous, row, vehicle };
+  // Left a seat on another vehicle (or gave it up for a waiting list): the next waiter moves in.
+  let promoted: Promoted[] = [];
+  if (previous?.vehicle_id && isSeated(previous) && (previous.vehicle_id !== vid || waitlisted)) promoted = await promoteWaitlist(env, previous.vehicle_id, leg, now);
+  return { previous, row, vehicle, waitlisted, promoted };
 }
 
-/** Remove a student's answers (one leg or both). Returns the removed rows. */
-export async function removeSignups(env: Env, ev: TEventRow, userId: string, actor: Actor, leg?: Leg): Promise<SignupRow[]> {
+/** Remove a student's answers (one leg or both). Seats they held go to the next waiter. */
+export async function removeSignups(env: Env, ev: TEventRow, userId: string, actor: Actor, leg?: Leg, now = Date.now()): Promise<{ rows: SignupRow[]; promoted: Promoted[] }> {
   const rows = (
     await env.DB.prepare(`SELECT * FROM transport_signups WHERE tevent_id = ?1 AND user_id = ?2 ${leg ? "AND leg = ?3" : ""}`)
       .bind(...(leg ? [ev.id, userId, leg] : [ev.id, userId]))
       .all<SignupRow>()
   ).results;
-  if (!rows.length) return [];
+  if (!rows.length) return { rows, promoted: [] };
   await env.DB.prepare(`DELETE FROM transport_signups WHERE tevent_id = ?1 AND user_id = ?2 ${leg ? "AND leg = ?3" : ""}`)
     .bind(...(leg ? [ev.id, userId, leg] : [ev.id, userId]))
     .run();
   await logTransport(env, ev.id, userId, "signup_removed", actor.id, { legs: rows.map((r) => r.leg) });
-  return rows;
+  const promoted: Promoted[] = [];
+  for (const r of rows) if (r.vehicle_id && isSeated(r)) promoted.push(...(await promoteWaitlist(env, r.vehicle_id, r.leg, now)));
+  return { rows, promoted };
 }
 
 export async function approveSignup(env: Env, ev: TEventRow, userId: string, leg: Leg, actor: Actor, now = Date.now()): Promise<SignupRow> {
@@ -175,16 +272,16 @@ export async function approveSignup(env: Env, ev: TEventRow, userId: string, leg
 // Vehicles
 // ---------------------------------------------------------------------------
 
-export async function insertVehicle(
-  env: Env,
-  ev: TEventRow,
-  v: Omit<VehicleRow, "id" | "tevent_id" | "created_at" | "updated_at" | "approved_by" | "approved_at"> & { approved_by?: string | null; approved_at?: number | null },
-  now = Date.now(),
-): Promise<number> {
+export type NewVehicle = Omit<VehicleRow, "id" | "tevent_id" | "created_at" | "updated_at" | "approved_by" | "approved_at" | "miles" | "miles_by"> & {
+  approved_by?: string | null;
+  approved_at?: number | null;
+};
+
+export async function insertVehicle(env: Env, ev: Pick<TEventRow, "id">, v: NewVehicle, now = Date.now()): Promise<number> {
   const r = await env.DB.prepare(
     `INSERT INTO transport_vehicles (tevent_id, kind, label, leg, capacity, depart_at, return_at, depart_location, notes, template_id,
-       driver_kind, driver_user_id, driver_name, driver_phone, offered_by, status, approved_by, approved_at, created_by, created_at, updated_at)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?20)`,
+       driver_kind, driver_user_id, driver_name, driver_phone, offered_by, status, approved_by, approved_at, created_by, created_at, updated_at, service_date)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?20, ?21)`,
   )
     .bind(
       ev.id,
@@ -207,6 +304,7 @@ export async function insertVehicle(
       v.approved_at ?? null,
       v.created_by,
       now,
+      v.service_date ?? null,
     )
     .run();
   return Number(r.meta.last_row_id);
@@ -215,6 +313,7 @@ export async function insertVehicle(
 /** Staff add a bus or car. */
 export async function addVehicle(env: Env, ev: TEventRow, input: VehicleInput, actor: Actor, now = Date.now()): Promise<number> {
   assertOpenEvent(ev);
+  if (input.kind === "shuttle") throw new ApiError(400, "bad_request", "Daily shuttles come from the transport rule (daily_shuttle), not by hand.");
   const id = await insertVehicle(
     env,
     ev,
@@ -244,13 +343,26 @@ export async function addVehicle(env: Env, ev: TEventRow, input: VehicleInput, a
   return id;
 }
 
-/** Staff edit a vehicle. Returns riders dropped because the vehicle no longer covers their leg. */
-export async function updateVehicle(env: Env, v: VehicleRow, patch: Partial<VehicleInput>, actor: Actor, now = Date.now()): Promise<string[]> {
+/** Delete signups (seated and waiting) on legs the vehicle no longer covers. Returns the students dropped. */
+async function dropUncoveredLegs(env: Env, v: VehicleRow, nextLeg: VehicleRow["leg"]): Promise<string[]> {
+  const dropped: string[] = [];
+  for (const leg of ["to", "from"] as Leg[]) {
+    if (legCovers(nextLeg, leg) || !legCovers(v.leg, leg)) continue;
+    const rows = (await env.DB.prepare("SELECT user_id FROM transport_signups WHERE vehicle_id = ?1 AND leg = ?2").bind(v.id, leg).all<{ user_id: string }>()).results;
+    await env.DB.prepare("DELETE FROM transport_signups WHERE vehicle_id = ?1 AND leg = ?2").bind(v.id, leg).run();
+    dropped.push(...rows.map((r) => r.user_id));
+  }
+  return dropped;
+}
+
+/** Staff edit a vehicle. Returns riders dropped because the vehicle no longer covers their leg, and waiters who got a seat. */
+export async function updateVehicle(env: Env, v: VehicleRow, patch: Partial<VehicleInput>, actor: Actor, now = Date.now()): Promise<{ dropped: string[]; promoted: Promoted[] }> {
+  if (patch.kind !== undefined && (patch.kind === "shuttle") !== (v.kind === "shuttle")) throw new ApiError(400, "bad_request", "A daily shuttle can't become a bus or car (or the other way round).");
   const next: VehicleRow = {
     ...v,
     kind: patch.kind ?? v.kind,
     label: patch.label !== undefined ? patch.label.trim() : v.label,
-    leg: patch.leg ?? v.leg,
+    leg: v.kind === "shuttle" ? v.leg : (patch.leg ?? v.leg),
     capacity: patch.capacity ?? v.capacity,
     depart_at: patch.departAt !== undefined ? patch.departAt : v.depart_at,
     return_at: patch.returnAt !== undefined ? patch.returnAt : v.return_at,
@@ -266,34 +378,51 @@ export async function updateVehicle(env: Env, v: VehicleRow, patch: Partial<Vehi
   )
     .bind(v.id, next.kind, next.label, next.leg, next.capacity, next.depart_at, next.return_at, next.depart_location, next.notes, next.driver_kind, next.driver_name, next.driver_phone, now)
     .run();
-  const dropped: string[] = [];
-  for (const leg of ["to", "from"] as Leg[]) {
-    if (legCovers(next.leg, leg) || !legCovers(v.leg, leg)) continue;
-    const rows = (await env.DB.prepare("SELECT user_id FROM transport_signups WHERE vehicle_id = ?1 AND leg = ?2").bind(v.id, leg).all<{ user_id: string }>()).results;
-    await env.DB.prepare("DELETE FROM transport_signups WHERE vehicle_id = ?1 AND leg = ?2").bind(v.id, leg).run();
-    dropped.push(...rows.map((r) => r.user_id));
-  }
+  const dropped = await dropUncoveredLegs(env, v, next.leg);
   await logTransport(env, v.tevent_id, null, "vehicle_updated", actor.id, { vehicleId: v.id, patch });
-  return dropped;
+  const promoted = next.kind !== "shuttle" && next.status === "open" ? await promoteAll(env, next, now) : [];
+  return { dropped, promoted };
 }
 
-/** Cancel a vehicle: its riders lose their answer for that leg. Returns the affected students. */
+/** Cancel a vehicle: its riders (seated, waiting, or on a shuttle) lose it. Returns the affected students. */
 export async function cancelVehicle(env: Env, v: VehicleRow, actor: Actor, now = Date.now()): Promise<string[]> {
-  const riders = (await env.DB.prepare("SELECT DISTINCT user_id FROM transport_signups WHERE vehicle_id = ?1").bind(v.id).all<{ user_id: string }>()).results.map(
-    (r) => r.user_id,
-  );
+  const riders = (
+    await env.DB.prepare("SELECT user_id FROM transport_signups WHERE vehicle_id = ?1 UNION SELECT user_id FROM transport_shuttle_riders WHERE vehicle_id = ?1")
+      .bind(v.id)
+      .all<{ user_id: string }>()
+  ).results.map((r) => r.user_id);
   await env.DB.batch([
     env.DB.prepare("DELETE FROM transport_signups WHERE vehicle_id = ?1").bind(v.id),
+    env.DB.prepare("DELETE FROM transport_shuttle_riders WHERE vehicle_id = ?1").bind(v.id),
     env.DB.prepare("UPDATE transport_vehicles SET status = 'cancelled', updated_at = ?2 WHERE id = ?1").bind(v.id, now),
   ]);
   await logTransport(env, v.tevent_id, null, "vehicle_cancelled", actor.id, { vehicleId: v.id, riders });
   return riders;
 }
 
-export async function approveVehicle(env: Env, v: VehicleRow, actor: Actor, now = Date.now()): Promise<void> {
+export async function approveVehicle(env: Env, v: VehicleRow, actor: Actor, now = Date.now()): Promise<Promoted[]> {
   if (v.status === "cancelled") throw new ApiError(409, "cancelled", "That vehicle was cancelled.");
   await env.DB.prepare("UPDATE transport_vehicles SET status = 'open', approved_by = ?2, approved_at = ?3, updated_at = ?3 WHERE id = ?1").bind(v.id, actor.id, now).run();
   await logTransport(env, v.tevent_id, v.offered_by, "vehicle_approved", actor.id, { vehicleId: v.id });
+  return promoteAll(env, v, now);
+}
+
+/** The offering student rides in (or drives) their own car on `legs`. Seats they held elsewhere go to waiters. */
+async function seatOwner(env: Env, ev: TEventRow, userId: string, vehicleId: number, mode: TransportMode, legs: Leg[], now: number): Promise<Promoted[]> {
+  const promoted: Promoted[] = [];
+  for (const leg of legs) {
+    const prev = await getSignup(env, ev.id, userId, leg);
+    await env.DB.prepare(
+      `INSERT INTO transport_signups (tevent_id, user_id, leg, mode, vehicle_id, note, approved_by, approved_at, created_at, updated_at, waitlisted_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, NULL, 'auto', ?6, ?6, ?6, NULL)
+       ON CONFLICT (tevent_id, user_id, leg) DO UPDATE SET mode = excluded.mode, vehicle_id = excluded.vehicle_id, note = NULL,
+         approved_by = excluded.approved_by, approved_at = excluded.approved_at, updated_at = excluded.updated_at, waitlisted_at = NULL`,
+    )
+      .bind(ev.id, userId, leg, mode, vehicleId, now)
+      .run();
+    if (prev?.vehicle_id && prev.vehicle_id !== vehicleId && isSeated(prev)) promoted.push(...(await promoteWaitlist(env, prev.vehicle_id, leg, now)));
+  }
+  return promoted;
 }
 
 /** A student offers their family's car (parent) or their own (student driver). */
@@ -305,7 +434,7 @@ export async function offerCar(
   input: OfferInput,
   actor: Actor,
   now = Date.now(),
-): Promise<{ vehicleId: number; pending: boolean }> {
+): Promise<{ vehicleId: number; pending: boolean; promoted: Promoted[] }> {
   assertOpenEvent(ev);
   assertStudentMayChange(cfg, ev, actor, now);
   const mode: TransportMode = input.driverKind === "parent" ? "carpool" : "student_driver";
@@ -342,19 +471,184 @@ export async function offerCar(
     },
     now,
   );
-  // The offering student rides in (or drives) their own car on the legs it covers.
-  for (const leg of legsOf(input.leg)) {
-    await env.DB.prepare(
-      `INSERT INTO transport_signups (tevent_id, user_id, leg, mode, vehicle_id, note, approved_by, approved_at, created_at, updated_at)
-       VALUES (?1, ?2, ?3, ?4, ?5, NULL, 'auto', ?6, ?6, ?6)
-       ON CONFLICT (tevent_id, user_id, leg) DO UPDATE SET mode = excluded.mode, vehicle_id = excluded.vehicle_id, note = NULL,
-         approved_by = excluded.approved_by, approved_at = excluded.approved_at, updated_at = excluded.updated_at`,
-    )
-      .bind(ev.id, userId, leg, mode, vehicleId, now)
-      .run();
-  }
+  const promoted = await seatOwner(env, ev, userId, vehicleId, mode, legsOf(input.leg), now);
   await logTransport(env, ev.id, userId, "vehicle_offered", actor.id, { vehicleId, driverKind: input.driverKind, capacity: input.capacity, leg: input.leg, pending });
-  return { vehicleId, pending };
+  return { vehicleId, pending, promoted };
+}
+
+export interface OfferEditResult {
+  /** The car needs a mentor's approval again (driver changed). */
+  pendingAgain: boolean;
+  /** Riders whose leg the car no longer covers. */
+  dropped: string[];
+  /** Times, place or driver changed: riders should hear about it. */
+  ridersAffected: boolean;
+  promoted: Promoted[];
+}
+
+/**
+ * The offering student edits their car. Everything but `miles` only before sign-ups close;
+ * `miles` only once the event has started. Capacity can't drop below the seated riders.
+ * A new driver name or phone needs approval again (when the rule requires it): riders keep their
+ * seats, but nobody new can join until a mentor approves.
+ */
+export async function editOffer(env: Env, cfg: AppConfig, ev: TEventRow, v: VehicleRow, userId: string, patch: OfferPatch, now = Date.now()): Promise<OfferEditResult> {
+  if (v.offered_by !== userId || v.kind !== "car") throw new ApiError(404, "not_found", "Car not found.");
+  if (v.status === "cancelled") throw new ApiError(409, "cancelled", "That car was cancelled.");
+  const { miles, ...rest } = patch;
+  const editing = Object.values(rest).some((x) => x !== undefined);
+  if (editing) {
+    assertOpenEvent(ev);
+    if (isClosed(cfg, ev, now)) throw new ApiError(409, "closed", "Transport sign-ups for this event are closed. Ask a mentor to change your car.");
+  }
+  if (miles !== undefined && now < ev.start_at) throw new ApiError(409, "too_early", "You can log miles once the event has started.");
+
+  const signups = await signupsOf(env, ev.id);
+  const nextLeg = rest.leg ?? v.leg;
+  const capacity = rest.capacity ?? v.capacity;
+  if (rest.capacity !== undefined) {
+    for (const leg of legsOf(nextLeg)) {
+      const taken = seatsTaken(v, signups, leg);
+      if (taken > capacity) throw new ApiError(409, "below_riders", `${taken} student${taken === 1 ? " is" : "s are"} already riding ${legName(leg)}. Ask them to change rides first.`);
+    }
+  }
+  let driverName = v.driver_name;
+  if (rest.driverName !== undefined) {
+    driverName = clean(rest.driverName, 100);
+    if (!driverName) {
+      if (v.driver_kind === "parent") throw new ApiError(400, "bad_request", "Add the driver's name.");
+      driverName = displayName(await slackUserRow(env, userId), userId);
+    }
+  }
+  let driverPhone = v.driver_phone;
+  if (rest.driverPhone !== undefined) {
+    driverPhone = clean(rest.driverPhone, 40);
+    if (!driverPhone) throw new ApiError(400, "bad_request", "Add the driver's phone number.");
+  }
+  const driverChanged = driverName !== v.driver_name || driverPhone !== v.driver_phone;
+  const appr = approvalOf(cfg, ev);
+  const needsApproval = v.driver_kind === "parent" ? appr.carpool : appr.student_driver;
+  const pendingAgain = driverChanged && needsApproval && v.status === "open";
+  const label = driverName !== v.driver_name && v.label === `${v.driver_name}'s car` ? `${driverName}'s car` : v.label;
+  const next: VehicleRow = {
+    ...v,
+    label,
+    leg: nextLeg,
+    capacity,
+    depart_at: rest.departAt !== undefined ? rest.departAt : v.depart_at,
+    return_at: rest.returnAt !== undefined ? rest.returnAt : v.return_at,
+    depart_location: rest.departLocation !== undefined ? clean(rest.departLocation, 200) : v.depart_location,
+    notes: rest.notes !== undefined ? clean(rest.notes) : v.notes,
+    driver_name: driverName,
+    driver_phone: driverPhone,
+    status: pendingAgain ? "pending_approval" : v.status,
+    approved_by: pendingAgain ? null : v.approved_by,
+    approved_at: pendingAgain ? null : v.approved_at,
+    miles: miles !== undefined ? miles : (v.miles ?? null),
+    miles_by: miles !== undefined ? userId : (v.miles_by ?? null),
+  };
+  await env.DB.prepare(
+    `UPDATE transport_vehicles SET label = ?2, leg = ?3, capacity = ?4, depart_at = ?5, return_at = ?6, depart_location = ?7, notes = ?8,
+       driver_name = ?9, driver_phone = ?10, status = ?11, approved_by = ?12, approved_at = ?13, miles = ?14, miles_by = ?15, updated_at = ?16 WHERE id = ?1`,
+  )
+    .bind(
+      v.id,
+      next.label,
+      next.leg,
+      next.capacity,
+      next.depart_at,
+      next.return_at,
+      next.depart_location,
+      next.notes,
+      next.driver_name,
+      next.driver_phone,
+      next.status,
+      next.approved_by,
+      next.approved_at,
+      next.miles,
+      next.miles_by,
+      now,
+    )
+    .run();
+  const dropped = (await dropUncoveredLegs(env, v, next.leg)).filter((u) => u !== userId);
+  const promoted: Promoted[] = [];
+  // Newly covered legs: the offering student rides along.
+  const added = legsOf(next.leg).filter((l) => !legCovers(v.leg, l));
+  if (added.length) promoted.push(...(await seatOwner(env, ev, userId, v.id, v.driver_kind === "student" ? "student_driver" : "carpool", added, now)));
+  if (next.status === "open" && (next.capacity > v.capacity || added.length)) promoted.push(...(await promoteAll(env, next, now)));
+  const ridersAffected =
+    driverChanged || next.depart_at !== v.depart_at || next.return_at !== v.return_at || next.depart_location !== v.depart_location;
+  await logTransport(env, ev.id, userId, "vehicle_edited", userId, { vehicleId: v.id, patch, pendingAgain });
+  return { pendingAgain, dropped, ridersAffected, promoted };
+}
+
+/** Staff record a car's round-trip miles (null clears it). */
+export async function setMiles(env: Env, v: VehicleRow, miles: number | null, actor: Actor, now = Date.now()): Promise<void> {
+  if (v.kind !== "car") throw new ApiError(400, "bad_request", "Miles are logged for cars only.");
+  await env.DB.prepare("UPDATE transport_vehicles SET miles = ?2, miles_by = ?3, updated_at = ?4 WHERE id = ?1").bind(v.id, miles, miles === null ? null : actor.id, now).run();
+  await logTransport(env, v.tevent_id, null, "miles_set", actor.id, { vehicleId: v.id, miles });
+}
+
+// ---------------------------------------------------------------------------
+// Daily shuttles
+// ---------------------------------------------------------------------------
+
+/** Add (on) or remove (off) a student on a daily shuttle. Adding is one capacity-checked statement (409 when full). Returns whether anything changed. */
+export async function setShuttleRider(env: Env, cfg: AppConfig, ev: TEventRow, v: VehicleRow, userId: string, on: boolean, actor: Actor, now = Date.now()): Promise<boolean> {
+  if (v.kind !== "shuttle" || v.tevent_id !== ev.id) throw new ApiError(404, "not_found", "That shuttle doesn't exist.");
+  assertOpenEvent(ev);
+  assertStudentMayChange(cfg, ev, actor, now);
+  if (!on) {
+    const r = await env.DB.prepare("DELETE FROM transport_shuttle_riders WHERE vehicle_id = ?1 AND user_id = ?2").bind(v.id, userId).run();
+    if (r.meta.changes) await logTransport(env, ev.id, userId, "shuttle_left", actor.id, { vehicleId: v.id });
+    return r.meta.changes > 0;
+  }
+  if (v.status !== "open") throw new ApiError(409, "cancelled", "That shuttle was cancelled.");
+  const exists = await env.DB.prepare("SELECT 1 AS x FROM transport_shuttle_riders WHERE vehicle_id = ?1 AND user_id = ?2").bind(v.id, userId).first();
+  if (exists) return false;
+  const r = await env.DB.prepare(
+    `INSERT INTO transport_shuttle_riders (vehicle_id, user_id, created_at)
+     SELECT ?1, ?2, ?3 WHERE EXISTS (
+       SELECT 1 FROM transport_vehicles v WHERE v.id = ?1 AND v.kind = 'shuttle' AND v.status = 'open'
+         AND (SELECT COUNT(*) FROM transport_shuttle_riders r WHERE r.vehicle_id = ?1) < v.capacity)
+     ON CONFLICT (vehicle_id, user_id) DO NOTHING`,
+  )
+    .bind(v.id, userId, now)
+    .run();
+  if (!r.meta.changes) {
+    const again = await env.DB.prepare("SELECT 1 AS x FROM transport_shuttle_riders WHERE vehicle_id = ?1 AND user_id = ?2").bind(v.id, userId).first();
+    if (again) return false;
+    throw new ApiError(409, "full", `${v.label} is full.`);
+  }
+  await logTransport(env, ev.id, userId, "shuttle_joined", actor.id, { vehicleId: v.id });
+  return true;
+}
+
+/** Take a student off every shuttle of an event (e.g. they're not attending). */
+export async function removeShuttleRides(env: Env, ev: TEventRow, userId: string, actor: Actor): Promise<number> {
+  const r = await env.DB.prepare("DELETE FROM transport_shuttle_riders WHERE user_id = ?2 AND vehicle_id IN (SELECT id FROM transport_vehicles WHERE tevent_id = ?1)")
+    .bind(ev.id, userId)
+    .run();
+  if (r.meta.changes) await logTransport(env, ev.id, userId, "shuttle_left", actor.id, { all: true });
+  return r.meta.changes;
+}
+
+// ---------------------------------------------------------------------------
+// Roll call
+// ---------------------------------------------------------------------------
+
+export async function setBoarding(env: Env, v: VehicleRow, leg: BoardingLeg, userId: string, onBoard: boolean, by: string, now = Date.now()): Promise<void> {
+  if (onBoard) {
+    await env.DB.prepare(
+      `INSERT INTO transport_boarding (vehicle_id, leg, user_id, boarded_at, boarded_by) VALUES (?1, ?2, ?3, ?4, ?5)
+       ON CONFLICT (vehicle_id, leg, user_id) DO NOTHING`,
+    )
+      .bind(v.id, leg, userId, now, by)
+      .run();
+  } else {
+    await env.DB.prepare("DELETE FROM transport_boarding WHERE vehicle_id = ?1 AND leg = ?2 AND user_id = ?3").bind(v.id, leg, userId).run();
+  }
+  await logTransport(env, v.tevent_id, userId, onBoard ? "boarded" : "unboarded", by, { vehicleId: v.id, leg });
 }
 
 // ---------------------------------------------------------------------------

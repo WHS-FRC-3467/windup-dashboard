@@ -14,6 +14,7 @@ import type { AppJob, RsvpChange } from "../types";
 import { MODE_LABELS, type Leg } from "./types";
 import {
   chaperoneLimits,
+  type VehicleRow,
   deadlineOf,
   eventContext,
   isClosed,
@@ -26,10 +27,10 @@ import {
   slackIdForEmail,
   type TEventRow,
 } from "./db";
-import { loadEventData, person, type EventData } from "./board";
-import { removeSignups } from "./ops";
+import { isSeated, loadEventData, person, seatedOn, type EventData } from "./board";
+import { cancelVehicle, notifyPromoted, removeShuttleRides, removeSignups } from "./ops";
 import { syncTransport } from "./sync";
-import { ACTION_CHAPERONE, dm, eventLine, legName, signupPrompt } from "./notify";
+import { ACTION_CHAPERONE, dm, dmMany, eventLine, legName, signupPrompt } from "./notify";
 
 const SYNC_EVERY_MS = 15 * 60_000;
 
@@ -92,6 +93,10 @@ function rideLines(cfg: AppConfig, d: EventData, userId: string): string[] {
       continue;
     }
     const v = s.vehicle_id ? d.vehicles.find((x) => x.id === s.vehicle_id) : undefined;
+    if (v && !isSeated(s)) {
+      lines.push(`• ${cap(legName(leg))}: _on the waiting list for *${esc(v.label)}*_ (no seat yet)`);
+      continue;
+    }
     if (!v) {
       lines.push(`• ${cap(legName(leg))}: ${MODE_LABELS[s.mode]}${s.note ? ` (${esc(s.note)})` : ""}`);
       continue;
@@ -120,8 +125,8 @@ function rideText(cfg: AppConfig, d: EventData, vehicleId: number, leg: Leg, use
     const name = v.driver_name ?? (v.driver_user_id ? d.user(v.driver_user_id).name : "driver");
     parts.push(`driver ${esc(name)}${v.driver_phone ? ` ${esc(v.driver_phone)}` : ""}`);
   }
-  const others = d.signups
-    .filter((s) => s.vehicle_id === v.id && s.leg === leg && s.user_id !== userId && s.user_id !== v.driver_user_id)
+  const others = seatedOn(d.signups, v.id, leg)
+    .filter((s) => s.user_id !== userId && s.user_id !== v.driver_user_id)
     .map((s) => esc(person(d, s.user_id).name));
   if (others.length) parts.push(`with ${others.join(", ")}`);
   return parts.join(", ");
@@ -154,7 +159,7 @@ export async function runTomorrow(env: Env, cfg: AppConfig, now: number): Promis
       const sid = await slackIdForEmail(env, c.person);
       if (!sid) continue;
       const legs = LEGS.map((leg) => {
-        const riders = d.signups.filter((s) => s.vehicle_id === v.id && s.leg === leg).map((s) => {
+        const riders = seatedOn(d.signups, v.id, leg).map((s) => {
           const p = person(d, s.user_id);
           return `${esc(p.name)}${p.slip === "verified" || p.slip === "not_required" ? "" : " (slip not verified)"}`;
         });
@@ -163,6 +168,32 @@ export async function runTomorrow(env: Env, cfg: AppConfig, now: number): Promis
       });
       if (await dm(env, sid, `🧭 You're chaperoning *${esc(v.label)}* for ${eventLine(cfg, ev)} tomorrow.\n${legs.join("\n")}`)) sent++;
     }
+  }
+  sent += await runShuttleTomorrow(env, cfg, tomorrow!);
+  return sent;
+}
+
+/** Each daily shuttle's riders get a DM the evening before its day (once per shuttle). */
+async function runShuttleTomorrow(env: Env, cfg: AppConfig, tomorrow: string): Promise<number> {
+  let sent = 0;
+  const shuttles = (
+    await env.DB.prepare(
+      `SELECT v.* FROM transport_vehicles v JOIN transport_events e ON e.id = v.tevent_id
+       WHERE v.kind = 'shuttle' AND v.status = 'open' AND v.service_date = ?1 AND e.enabled = 1 AND e.status = 'scheduled' ORDER BY v.id`,
+    )
+      .bind(tomorrow)
+      .all<VehicleRow>()
+  ).results;
+  for (const v of shuttles) {
+    const key = `transport_shuttle_tomorrow:${v.id}`;
+    if (await jobRan(env, "transport-tomorrow", key)) continue;
+    await recordJob(env, "transport-tomorrow", key, Date.now());
+    const ev = (await env.DB.prepare("SELECT * FROM transport_events WHERE id = ?1").bind(v.tevent_id).first<TEventRow>())!;
+    const riders = (await env.DB.prepare("SELECT user_id FROM transport_shuttle_riders WHERE vehicle_id = ?1").bind(v.id).all<{ user_id: string }>()).results;
+    const parts = [`*${esc(v.label)}*`];
+    if (v.depart_at) parts.push(`leaves ${v.depart_location ? `${esc(v.depart_location)} ` : ""}at ${formatShort(cfg.timezone, v.depart_at)}`);
+    if (v.return_at) parts.push(`heads back at ${formatShort(cfg.timezone, v.return_at)}`);
+    for (const r of riders) if (await dm(env, r.user_id, `🚐 Your shuttle tomorrow for ${eventLine(cfg, ev)}: ${parts.join(", ")}.`)) sent++;
   }
   return sent;
 }
@@ -226,26 +257,35 @@ export async function onRsvpChange(env: Env, change: RsvpChange): Promise<void> 
     .results;
   for (const ev of events) {
     if (change.status === "not_attending") {
-      const removed = await removeSignups(env, ev, change.userId, { id: "system", staff: true });
-      const vids = [...new Set(removed.map((r) => r.vehicle_id).filter((x): x is number => x !== null))];
+      const system = { id: "system", staff: true };
+      // Cars this student offered are cancelled; their riders are told (nobody is promoted into a cancelled car).
+      const cars = (
+        await env.DB.prepare("SELECT * FROM transport_vehicles WHERE tevent_id = ?1 AND offered_by = ?2 AND status != 'cancelled'").bind(ev.id, change.userId).all<VehicleRow>()
+      ).results;
+      for (const car of cars) {
+        const riders = (await cancelVehicle(env, car, system)).filter((u) => u !== change.userId);
+        await dmMany(env, riders, `❌ *${esc(car.label)}* for ${eventLine(cfg, ev)} was cancelled because the student who offered it isn't going. Please pick another ride.`);
+      }
+      const { rows: removed, promoted } = await removeSignups(env, ev, change.userId, system);
+      await removeShuttleRides(env, ev, change.userId, system);
+      const vids = [...new Set(removed.filter((r) => isSeated(r)).map((r) => r.vehicle_id).filter((x): x is number => x !== null))];
       const name = (await loadEventData(env, cfg, ev)).user(change.userId).name;
       for (const vid of vids) {
-        const v = await env.DB.prepare("SELECT * FROM transport_vehicles WHERE id = ?1").bind(vid).first<{ kind: string; label: string; offered_by: string | null; driver_user_id: string | null }>();
-        if (!v || v.kind !== "car") continue;
+        const v = await env.DB.prepare("SELECT * FROM transport_vehicles WHERE id = ?1").bind(vid).first<VehicleRow>();
+        if (!v || v.kind !== "car" || v.status === "cancelled") continue;
         const driver = v.driver_user_id ?? v.offered_by;
         if (driver && driver !== change.userId) await dm(env, driver, `🚗 ${esc(name)} won't be at ${eventLine(cfg, ev)}, so they've been taken off *${esc(v.label)}*. A seat is free again.`);
       }
-      const cars = (
-        await env.DB.prepare("SELECT label FROM transport_vehicles WHERE tevent_id = ?1 AND offered_by = ?2 AND status != 'cancelled'").bind(ev.id, change.userId).all<{ label: string }>()
-      ).results;
-      if (cars.length)
-        await dm(
-          env,
-          change.userId,
-          `You offered *${esc(cars.map((c) => c.label).join(", "))}* for ${eventLine(cfg, ev)}. If it's no longer going, cancel it on the dashboard's My transport page so riders can find another ride.`,
-        );
+      await notifyPromoted(env, cfg, ev, promoted);
     } else if (change.status === "attending" && !isClosed(cfg, ev)) {
-      const has = await env.DB.prepare("SELECT 1 AS x FROM transport_signups WHERE tevent_id = ?1 AND user_id = ?2 LIMIT 1").bind(ev.id, change.userId).first();
+      // Already has a ride (e.g. picking it is what marked them attending): no prompt.
+      const has = await env.DB.prepare(
+        `SELECT 1 AS x FROM transport_signups WHERE tevent_id = ?1 AND user_id = ?2
+         UNION ALL SELECT 1 FROM transport_shuttle_riders r JOIN transport_vehicles v ON v.id = r.vehicle_id WHERE v.tevent_id = ?1 AND r.user_id = ?2
+         LIMIT 1`,
+      )
+        .bind(ev.id, change.userId)
+        .first();
       if (has) continue;
       const msg = signupPrompt(env, cfg, ev);
       await dm(env, change.userId, msg.text, msg.blocks);
