@@ -1,38 +1,46 @@
 /**
  * Windup Transport dashboard API, mounted by the hub at /api/transport. Endpoints and DTOs: ./types.ts.
  * Staff routes: Google session (requireViewer); writes need canManageTransport, except signing
- * yourself up as a chaperone / stepping down. Student routes (/my...): Slack session, own data only.
+ * yourself up as a chaperone / stepping down and roll call (any staff). Student routes (/my...):
+ * Slack session, own data only.
  */
 import { Hono, type Context } from "hono";
+import { DateTime } from "luxon";
 import { z } from "zod";
 import type { AppEnv, Env } from "../../env";
-import { canManageTransport, roleForEmail, TransportMode, type AppConfig } from "../../config/schema";
+import { canManageTransport, parseConfigYaml, TransportMode, type AppConfig } from "../../config/schema";
 import { getConfig } from "../../config/load";
 import { audit, requireStudent, requireViewer } from "../../auth/session";
 import { ApiError, jsonBody, jsonErrorHandler, notFound, sameOriginOnly } from "../../api/http";
 import { csvResponse, type Cell } from "../../api/csv";
 import { isoDate, formatShort } from "../../lib/time";
 import { esc } from "../../slack/blocks";
-import type { Leg, MentorProfile, MyTransport, RulePreviewItem, TransportBoard } from "./types";
+import type { BoardingLeg, Leg, MentorProfile, MyTransport, PreviewResult, RollCall, RulePreviewItem, TransportBoard } from "./types";
 import { MODE_LABELS } from "./types";
 import { getTEvent, getVehicle, isClosed, legCovers, LEGS, logTransport, type TEventRow, type VehicleRow } from "./db";
-import { buildBoard, loadEventData, myEvent, person, summaryOf } from "./board";
+import { buildBoard, loadEventData, myEvent, person, pickupLocationsOf, rollCallRiders, seatedOn, summaryOf, vehicleDto } from "./board";
 import {
   addChaperone,
   addVehicle,
   approveSignup,
   approveVehicle,
   cancelVehicle,
+  editOffer,
+  notifyPromoted,
   offerCar,
   removeChaperone,
+  setBoarding,
+  setMiles,
+  setShuttleRider,
   setSignup,
   updateVehicle,
   upsertProfile,
   type Actor,
 } from "./ops";
 import { createParentLink, parentUrl, revokeParentLinks } from "./parent";
-import { listTransportCandidates, matchRule } from "./sync";
+import { createTemplateBuses, insertTEvent, listTransportCandidates, matchRule, syncShuttles } from "./sync";
 import { dm, dmManagers, dmMany, eventLine, legName, vehicleLine } from "./notify";
+import { ensureAttending } from "./attend";
 
 export const transportApi = new Hono<AppEnv>();
 transportApi.onError(jsonErrorHandler);
@@ -43,7 +51,7 @@ transportApi.use("*", async (c, next) => {
 });
 
 // Staff routes need a Google session on the access list; /my* needs a Slack session.
-for (const p of ["/events", "/events/*", "/vehicles/*", "/profile", "/preview"]) transportApi.use(p, requireViewer);
+for (const p of ["/events", "/events/*", "/vehicles/*", "/profile", "/preview", "/mileage.csv"]) transportApi.use(p, requireViewer);
 for (const p of ["/my", "/my/*"]) transportApi.use(p, requireStudent);
 
 /** Run slow work (Slack DMs) after the response when possible. */
@@ -64,8 +72,10 @@ const Phone = z.string().trim().max(40);
 const OptText = (max: number) => z.string().max(max).nullable().optional();
 const Ms = z.number().int().nonnegative();
 const LegZ = z.enum(["to", "from"]);
+const BoardingLegZ = z.enum(["to", "from", "day"]);
 const VehicleLegZ = z.enum(["to", "from", "both"]);
 const SlackId = z.string().regex(/^[UW][A-Z0-9]+$/, "Slack user id");
+const Miles = z.number().min(0).max(10_000).nullable();
 
 const SettingsPatch = z.object({
   enabled: z.boolean().optional(),
@@ -92,7 +102,7 @@ const ChaperoneInputZ = z.object({ email: z.string().email().optional(), name: O
 const AssignInputZ = z.object({ userId: SlackId, leg: LegZ, mode: TransportMode, vehicleId: z.number().int().nullable().optional(), note: OptText(500) });
 const ApproveSignupZ = z.object({ userId: SlackId, leg: LegZ });
 const ProfileZ = z.object({ phone: Phone });
-const MySignupZ = z.object({ mode: TransportMode, vehicleId: z.number().int().nullable().optional(), note: OptText(500) });
+const MySignupZ = z.object({ mode: TransportMode, vehicleId: z.number().int().nullable().optional(), note: OptText(500), waitlist: z.boolean().optional() });
 const OfferZ = z.object({
   leg: VehicleLegZ,
   driverKind: z.enum(["parent", "student"]),
@@ -104,6 +114,14 @@ const OfferZ = z.object({
   departLocation: OptText(200),
   notes: OptText(500),
 });
+const OfferPatchZ = OfferZ.omit({ driverKind: true }).partial().extend({ miles: Miles.optional() });
+const TrackZ = z.object({ calendarId: z.string().min(1).max(300), gcalEventId: z.string().min(1).max(300), buses: z.array(z.string().max(100)).max(20).optional() });
+const PreviewZ = z.object({ yaml: z.string().max(500_000) });
+const BoardingZ = z.object({ userId: SlackId, leg: BoardingLegZ, onBoard: z.boolean() });
+const MilesZ = z.object({ miles: Miles });
+const ShuttleRiderZ = z.object({ userId: SlackId, on: z.boolean() });
+const ShuttleOnZ = z.object({ on: z.boolean() });
+const PrefsZ = z.object({ pickupLocationId: z.string().max(100).nullable() });
 
 // ---------------------------------------------------------------------------
 // Staff helpers
@@ -158,6 +176,38 @@ transportApi.get("/events", async (c) => {
   return c.json({ events });
 });
 
+/** Track a calendar event no rule matched (rule_id NULL); optional template buses. */
+transportApi.post("/events", async (c) => {
+  const s = await staff(c);
+  mustEdit(s);
+  const body = await jsonBody(c, TrackZ);
+  if (!s.cfg.calendars.includes(body.calendarId)) throw new ApiError(400, "bad_request", "That calendar isn't in the settings.");
+  const buses = [...new Set(body.buses ?? [])];
+  for (const b of buses) if (!s.cfg.transport.bus_templates.some((t) => t.id === b)) throw new ApiError(400, "bad_request", `Unknown bus template "${b}".`);
+  const existing = await c.env.DB.prepare("SELECT id FROM transport_events WHERE calendar_id = ?1 AND gcal_event_id = ?2")
+    .bind(body.calendarId, body.gcalEventId)
+    .first<{ id: string }>();
+  if (existing) throw new ApiError(409, "already_tracked", "Transport already tracks that event.");
+  const now = Date.now();
+  let candidates;
+  try {
+    candidates = await listTransportCandidates(c.env, s.cfg, now);
+  } catch (e) {
+    throw new ApiError(502, "calendar_error", `Couldn't read the calendar: ${(e as Error).message}`);
+  }
+  const ce = candidates.find((e) => e.calendarId === body.calendarId && e.id === body.gcalEventId);
+  if (!ce) throw notFound("That calendar event wasn't found (it may be cancelled or outside the transport window).");
+  const linked = await c.env.DB.prepare("SELECT id, status FROM events WHERE calendar_id = ?1 AND gcal_event_id = ?2")
+    .bind(ce.calendarId, ce.id)
+    .first<{ id: string; status: string }>();
+  const row = await insertTEvent(c.env, ce, null, linked, now);
+  await createTemplateBuses(c.env, s.cfg, row, buses, now);
+  await syncShuttles(c.env, s.cfg, row, now);
+  await logTransport(c.env, row.id, null, "event_tracked", s.email, { manual: true, buses });
+  await audit(c.env, s.email, "transport_event_track", { teventId: row.id, calendarId: ce.calendarId, gcalEventId: ce.id, buses });
+  return c.json(await boardFor(c, s, row.id));
+});
+
 transportApi.get("/events/:id", async (c) => {
   const s = await staff(c);
   return c.json(await boardFor(c, s, c.req.param("id")));
@@ -197,10 +247,17 @@ transportApi.post("/events/:id/assign", async (c) => {
   mustEdit(s);
   const ev = await eventOr404(c.env, c.req.param("id"));
   const body = await jsonBody(c, AssignInputZ);
+  // No `waitlist`: assigning onto a full vehicle is a 409, never a silent overbooking.
   const r = await setSignup(c.env, s.cfg, ev, body.userId, body.leg, { mode: body.mode, vehicleId: body.vehicleId ?? null, note: body.note ?? null }, s.actor);
   await audit(c.env, s.email, "transport_assign", { teventId: ev.id, ...body });
   const ride = r.vehicle ? vehicleLine(s.cfg, r.vehicle, body.leg) : MODE_LABELS[body.mode];
-  await later(c, dm(c.env, body.userId, `🚌 A mentor set your ride for ${legName(body.leg)} to ${eventLine(s.cfg, ev)}: ${ride}.`));
+  await later(
+    c,
+    (async () => {
+      await notifyPromoted(c.env, s.cfg, ev, r.promoted);
+      await dm(c.env, body.userId, `🚌 A mentor set your ride for ${legName(body.leg)} to ${eventLine(s.cfg, ev)}: ${ride}.`);
+    })(),
+  );
   return c.json(await boardFor(c, s, ev.id));
 });
 
@@ -239,7 +296,7 @@ transportApi.get("/events/:id/manifest.csv", async (c) => {
   const d = await loadEventData(c.env, s.cfg, ev);
   const rows: Cell[][] = [];
   const tz = s.cfg.timezone;
-  for (const v of d.vehicles.filter((x) => x.status !== "cancelled")) {
+  for (const v of d.vehicles.filter((x) => x.status !== "cancelled" && x.kind !== "shuttle")) {
     const ch = d.chaperones.filter((x) => x.vehicle_id === v.id);
     const who =
       v.kind === "bus"
@@ -249,10 +306,20 @@ transportApi.get("/events/:id/manifest.csv", async (c) => {
     for (const leg of LEGS) {
       if (!legCovers(v.leg, leg)) continue;
       const at = leg === "to" ? v.depart_at : v.return_at;
-      for (const sgn of d.signups.filter((x) => x.vehicle_id === v.id && x.leg === leg && x.user_id !== v.driver_user_id)) {
+      for (const sgn of seatedOn(d.signups, v.id, leg).filter((x) => x.user_id !== v.driver_user_id)) {
         const p = person(d, sgn.user_id);
         rows.push([`${v.label}${v.status === "pending_approval" ? " (pending approval)" : ""}`, leg, at ? formatShort(tz, at) : "", p.name, p.slip, who, phone]);
       }
+    }
+  }
+  // Daily shuttles, by day (leg "day").
+  const shuttles = d.vehicles
+    .filter((x) => x.status !== "cancelled" && x.kind === "shuttle")
+    .sort((a, b) => (a.service_date ?? "").localeCompare(b.service_date ?? "") || a.id - b.id);
+  for (const v of shuttles) {
+    for (const r of d.shuttleRiders.filter((x) => x.vehicle_id === v.id)) {
+      const p = person(d, r.user_id);
+      rows.push([v.label, "day", v.depart_at ? formatShort(tz, v.depart_at) : "", p.name, p.slip, "", ""]);
     }
   }
   for (const sgn of d.signups.filter((x) => x.vehicle_id === null)) {
@@ -272,20 +339,31 @@ transportApi.patch("/vehicles/:vid", async (c) => {
   mustEdit(s);
   const { v, ev } = await vehicleOr404(c.env, c.req.param("vid"));
   const body = await jsonBody(c, VehicleInputZ.partial());
-  const dropped = await updateVehicle(c.env, v, body, s.actor);
+  const { dropped, promoted } = await updateVehicle(c.env, v, body, s.actor);
   await audit(c.env, s.email, "transport_vehicle_update", { vehicleId: v.id, ...body });
   const after = (await getVehicle(c.env, v.id))!;
   const timesChanged =
     after.depart_at !== v.depart_at || after.return_at !== v.return_at || after.depart_location !== v.depart_location || after.driver_name !== v.driver_name || after.driver_phone !== v.driver_phone;
+  const promotedIds = new Set(promoted.map((p) => p.userId));
   await later(
     c,
     (async () => {
       if (dropped.length) await dmMany(c.env, dropped, `⚠️ *${esc(after.label)}* no longer covers your leg for ${eventLine(s.cfg, ev)}. Please pick another ride.`);
+      await notifyPromoted(c.env, s.cfg, ev, promoted);
       if (timesChanged) {
-        const riders = (await c.env.DB.prepare("SELECT DISTINCT user_id FROM transport_signups WHERE vehicle_id = ?1").bind(v.id).all<{ user_id: string }>()).results.map(
-          (r) => r.user_id,
-        );
-        const lines = LEGS.filter((l) => legCovers(after.leg, l)).map((l) => `• ${legName(l)}: ${vehicleLine(s.cfg, after, l)}`);
+        const riders = (
+          await c.env.DB.prepare(
+            "SELECT DISTINCT user_id FROM transport_signups WHERE vehicle_id = ?1 AND waitlisted_at IS NULL UNION SELECT user_id FROM transport_shuttle_riders WHERE vehicle_id = ?1",
+          )
+            .bind(v.id)
+            .all<{ user_id: string }>()
+        ).results
+          .map((r) => r.user_id)
+          .filter((u) => !promotedIds.has(u));
+        const lines =
+          after.kind === "shuttle"
+            ? [`• ${vehicleLine(s.cfg, after, "to")}`]
+            : LEGS.filter((l) => legCovers(after.leg, l)).map((l) => `• ${legName(l)}: ${vehicleLine(s.cfg, after, l)}`);
         await dmMany(c.env, riders, `🔄 Your ride for ${eventLine(s.cfg, ev)} changed:\n${lines.join("\n")}`);
       }
     })(),
@@ -307,9 +385,15 @@ transportApi.post("/vehicles/:vid/approve", async (c) => {
   const s = await staff(c);
   mustEdit(s);
   const { v, ev } = await vehicleOr404(c.env, c.req.param("vid"));
-  await approveVehicle(c.env, v, s.actor);
+  const promoted = await approveVehicle(c.env, v, s.actor);
   await audit(c.env, s.email, "transport_vehicle_approve", { vehicleId: v.id });
-  if (v.offered_by) await later(c, dm(c.env, v.offered_by, `✅ A mentor approved *${esc(v.label)}* for ${eventLine(s.cfg, ev)}. Other students can now join it.`));
+  await later(
+    c,
+    (async () => {
+      if (v.offered_by) await dm(c.env, v.offered_by, `✅ A mentor approved *${esc(v.label)}* for ${eventLine(s.cfg, ev)}. Other students can now join it.`);
+      await notifyPromoted(c.env, s.cfg, ev, promoted);
+    })(),
+  );
   return c.json(await boardFor(c, s, ev.id));
 });
 
@@ -342,6 +426,120 @@ transportApi.delete("/vehicles/:vid/chaperones/:email", async (c) => {
 });
 
 // ---------------------------------------------------------------------------
+// Staff: departure roll call (any staff), mileage, shuttle riders
+// ---------------------------------------------------------------------------
+
+function parseBoardingLeg(v: VehicleRow, raw: string | undefined): BoardingLeg {
+  const leg = BoardingLegZ.safeParse(raw);
+  if (!leg.success) throw new ApiError(400, "bad_request", 'leg must be "to", "from" or "day".');
+  if (v.kind === "shuttle" ? leg.data !== "day" : leg.data === "day" || !legCovers(v.leg, leg.data)) {
+    throw new ApiError(400, "wrong_leg", v.kind === "shuttle" ? 'Shuttles use leg "day".' : `${v.label} isn't going that way.`);
+  }
+  return leg.data;
+}
+
+async function rollCall(env: Env, cfg: AppConfig, ev: TEventRow, v: VehicleRow, leg: BoardingLeg): Promise<RollCall> {
+  const d = await loadEventData(env, cfg, ev);
+  const marks = new Map(d.boarding.filter((b) => b.vehicle_id === v.id && b.leg === leg).map((b) => [b.user_id, b]));
+  const riders = rollCallRiders(d, v, leg)
+    .map((u) => {
+      const b = marks.get(u);
+      return { ...person(d, u), onBoard: !!b, boardedAt: b?.boarded_at ?? null, boardedBy: b?.boarded_by ?? null };
+    })
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+  const onBoard = riders.filter((r) => r.onBoard).length;
+  return { event: summaryOf(cfg, d), vehicle: vehicleDto(cfg, d, v), leg, riders, onBoard, missing: riders.length - onBoard };
+}
+
+transportApi.get("/vehicles/:vid/rollcall", async (c) => {
+  const s = await staff(c);
+  const { v, ev } = await vehicleOr404(c.env, c.req.param("vid"));
+  const leg = parseBoardingLeg(v, c.req.query("leg") ?? (v.kind === "shuttle" ? "day" : undefined));
+  return c.json(await rollCall(c.env, s.cfg, ev, v, leg));
+});
+
+transportApi.post("/vehicles/:vid/boarding", async (c) => {
+  const s = await staff(c);
+  const { v, ev } = await vehicleOr404(c.env, c.req.param("vid"));
+  const body = await jsonBody(c, BoardingZ);
+  const leg = parseBoardingLeg(v, body.leg);
+  if (v.status === "cancelled") throw new ApiError(409, "cancelled", "That vehicle was cancelled.");
+  const d = await loadEventData(c.env, s.cfg, ev);
+  if (!rollCallRiders(d, v, leg).includes(body.userId)) throw new ApiError(400, "not_a_rider", "That student isn't riding this vehicle on that leg.");
+  await setBoarding(c.env, v, leg, body.userId, body.onBoard, s.email);
+  return c.json(await rollCall(c.env, s.cfg, ev, v, leg));
+});
+
+transportApi.put("/vehicles/:vid/miles", async (c) => {
+  const s = await staff(c);
+  mustEdit(s);
+  const { v, ev } = await vehicleOr404(c.env, c.req.param("vid"));
+  const body = await jsonBody(c, MilesZ);
+  await setMiles(c.env, v, body.miles, s.actor);
+  await audit(c.env, s.email, "transport_miles_set", { vehicleId: v.id, miles: body.miles });
+  return c.json(await boardFor(c, s, ev.id));
+});
+
+transportApi.post("/vehicles/:vid/shuttle-riders", async (c) => {
+  const s = await staff(c);
+  mustEdit(s);
+  const { v, ev } = await vehicleOr404(c.env, c.req.param("vid"));
+  const body = await jsonBody(c, ShuttleRiderZ);
+  const changed = await setShuttleRider(c.env, s.cfg, ev, v, body.userId, body.on, s.actor);
+  await audit(c.env, s.email, "transport_shuttle_rider", { vehicleId: v.id, ...body });
+  if (changed) {
+    const text = body.on
+      ? `🚐 A mentor added you to *${esc(v.label)}* for ${eventLine(s.cfg, ev)}: ${vehicleLine(s.cfg, v, "to")}.`
+      : `A mentor took you off *${esc(v.label)}* for ${eventLine(s.cfg, ev)}.`;
+    await later(c, dm(c.env, body.userId, text));
+  }
+  return c.json(await boardFor(c, s, ev.id));
+});
+
+/** "YYYY-MM-DD" (team timezone; `to` is inclusive) or ms. */
+function rangeBound(cfg: AppConfig, raw: string | undefined, end: boolean): number | null {
+  if (!raw) return null;
+  if (/^\d{10,}$/.test(raw)) return Number(raw);
+  const d = DateTime.fromISO(raw, { zone: cfg.timezone });
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(raw) || !d.isValid) throw new ApiError(400, "bad_request", "from / to must be dates (YYYY-MM-DD).");
+  return end ? d.endOf("day").toMillis() : d.startOf("day").toMillis();
+}
+
+transportApi.get("/mileage.csv", async (c) => {
+  const s = await staff(c);
+  const from = rangeBound(s.cfg, c.req.query("from"), false) ?? 0;
+  const to = rangeBound(s.cfg, c.req.query("to"), true) ?? 8_640_000_000_000_000;
+  const rows = (
+    await c.env.DB.prepare(
+      `SELECT v.*, e.title AS event_title, e.start_at AS event_start FROM transport_vehicles v JOIN transport_events e ON e.id = v.tevent_id
+       WHERE v.kind = 'car' AND v.status != 'cancelled' AND v.miles IS NOT NULL AND e.start_at >= ?1 AND e.start_at <= ?2
+       ORDER BY e.start_at, v.id`,
+    )
+      .bind(from, to)
+      .all<VehicleRow & { event_title: string; event_start: number }>()
+  ).results;
+  const names = new Map<string, string>();
+  for (const r of rows) {
+    if (r.driver_name || !r.driver_user_id || names.has(r.driver_user_id)) continue;
+    const u = await c.env.DB.prepare("SELECT real_name, display_name, name FROM slack_users WHERE user_id = ?1")
+      .bind(r.driver_user_id)
+      .first<{ real_name: string | null; display_name: string | null; name: string | null }>();
+    names.set(r.driver_user_id, u?.real_name || u?.display_name || u?.name || r.driver_user_id);
+  }
+  const tz = s.cfg.timezone;
+  const out: Cell[][] = rows.map((r) => [
+    isoDate(tz, r.event_start),
+    r.event_title,
+    r.label,
+    r.driver_name ?? (r.driver_user_id ? names.get(r.driver_user_id) : "") ?? "",
+    r.driver_kind ?? "",
+    r.miles ?? null,
+  ]);
+  await audit(c.env, s.email, "transport_mileage_export", { from: c.req.query("from") ?? null, to: c.req.query("to") ?? null });
+  return csvResponse(`mileage${c.req.query("from") ? `-${c.req.query("from")}` : ""}${c.req.query("to") ? `-to-${c.req.query("to")}` : ""}.csv`, ["date", "event", "car", "driver", "driver kind", "miles"], out);
+});
+
+// ---------------------------------------------------------------------------
 // Staff: profile and rule preview
 // ---------------------------------------------------------------------------
 
@@ -362,28 +560,59 @@ transportApi.put("/profile", async (c) => {
   return c.json(await profileOf(c.env, s.email, s.name));
 });
 
-transportApi.get("/preview", async (c) => {
-  const s = await staff(c);
-  if (roleForEmail(s.cfg, s.email) !== "admin") throw new ApiError(403, "forbidden", "Admins only.");
+/** Which upcoming calendar events each rule of `cfg` catches. */
+async function previewItems(env: Env, cfg: AppConfig): Promise<RulePreviewItem[]> {
   let events;
   try {
-    events = await listTransportCandidates(c.env, s.cfg, Date.now());
+    events = await listTransportCandidates(env, cfg, Date.now());
   } catch (e) {
     throw new ApiError(502, "calendar_error", `Couldn't read the calendar: ${(e as Error).message}`);
   }
   const tracked = new Set(
-    (await c.env.DB.prepare("SELECT calendar_id || '|' || gcal_event_id AS k FROM transport_events").all<{ k: string }>()).results.map((r) => r.k),
+    (await env.DB.prepare("SELECT calendar_id || '|' || gcal_event_id AS k FROM transport_events").all<{ k: string }>()).results.map((r) => r.k),
   );
-  const items: RulePreviewItem[] = events
+  return events
     .filter((e) => e.start >= Date.now() - 86_400_000)
     .sort((a, b) => a.start - b.start)
-    .map((e) => ({ title: e.title, startAt: e.start, allDay: e.allDay, ruleId: matchRule(s.cfg, e)?.id ?? null, tracked: tracked.has(`${e.calendarId}|${e.id}`) }));
-  return c.json({ items });
+    .map((e) => ({
+      title: e.title,
+      startAt: e.start,
+      allDay: e.allDay,
+      ruleId: matchRule(cfg, e)?.id ?? null,
+      tracked: tracked.has(`${e.calendarId}|${e.id}`),
+      calendarId: e.calendarId,
+      gcalEventId: e.id,
+      location: e.location,
+    }));
+}
+
+transportApi.get("/preview", async (c) => {
+  const s = await staff(c);
+  mustEdit(s);
+  const body: PreviewResult = { items: await previewItems(c.env, s.cfg) };
+  return c.json(body);
+});
+
+/** Preview unsaved settings: the YAML is parsed and validated, never stored. */
+transportApi.post("/preview", async (c) => {
+  const s = await staff(c);
+  mustEdit(s);
+  const { yaml } = await jsonBody(c, PreviewZ);
+  const parsed = parseConfigYaml(yaml);
+  if (!parsed.ok) return c.json({ items: [], errors: parsed.errors } satisfies PreviewResult);
+  const body: PreviewResult = { items: await previewItems(c.env, parsed.config) };
+  return c.json(body);
 });
 
 // ---------------------------------------------------------------------------
 // Students (own data only)
 // ---------------------------------------------------------------------------
+
+async function myPickupOf(env: Env, cfg: AppConfig, userId: string): Promise<string | null> {
+  const r = await env.DB.prepare("SELECT pickup_location_id FROM transport_prefs WHERE user_id = ?1").bind(userId).first<{ pickup_location_id: string | null }>();
+  const id = r?.pickup_location_id ?? null;
+  return id && cfg.transport.pickup_locations.some((l) => l.id === id) ? id : null;
+}
 
 export async function myTransport(env: Env, cfg: AppConfig, userId: string, now = Date.now()): Promise<MyTransport> {
   const rows = (
@@ -395,9 +624,10 @@ export async function myTransport(env: Env, cfg: AppConfig, userId: string, now 
       .bind(now, userId)
       .all<TEventRow>()
   ).results;
+  const myPickup = await myPickupOf(env, cfg, userId);
   const events = [];
-  for (const ev of rows) events.push(myEvent(cfg, await loadEventData(env, cfg, ev), userId, now));
-  return { events };
+  for (const ev of rows) events.push(myEvent(cfg, await loadEventData(env, cfg, ev), userId, now, myPickup));
+  return { events, pickupLocations: pickupLocationsOf(cfg), myPickup };
 }
 
 const me = (c: Context<AppEnv>) => c.get("slackUser")!.userId;
@@ -408,8 +638,37 @@ async function studentEvent(env: Env, id: string): Promise<TEventRow> {
   return ev;
 }
 
+/** After a student picked a ride: mark them attending if unanswered, then the rest after responding. */
+async function afterStudentRide(c: Context<AppEnv>, cfg: AppConfig, ev: TEventRow, work: () => Promise<unknown>): Promise<void> {
+  const attend = await ensureAttending(c.env, cfg, ev, me(c), "dashboard");
+  await later(
+    c,
+    (async () => {
+      if (attend) await attend();
+      await work();
+    })(),
+  );
+}
+
 transportApi.get("/my", async (c) => {
   const cfg = await getConfig(c.env);
+  return c.json(await myTransport(c.env, cfg, me(c)));
+});
+
+transportApi.put("/my/prefs", async (c) => {
+  const cfg = await getConfig(c.env);
+  const { pickupLocationId } = await jsonBody(c, PrefsZ);
+  if (pickupLocationId !== null && !cfg.transport.pickup_locations.some((l) => l.id === pickupLocationId)) {
+    throw new ApiError(400, "bad_request", "Pick one of the team's pickup spots.");
+  }
+  if (pickupLocationId === null) await c.env.DB.prepare("DELETE FROM transport_prefs WHERE user_id = ?1").bind(me(c)).run();
+  else
+    await c.env.DB.prepare(
+      `INSERT INTO transport_prefs (user_id, pickup_location_id, updated_at) VALUES (?1, ?2, ?3)
+       ON CONFLICT (user_id) DO UPDATE SET pickup_location_id = excluded.pickup_location_id, updated_at = excluded.updated_at`,
+    )
+      .bind(me(c), pickupLocationId, Date.now())
+      .run();
   return c.json(await myTransport(c.env, cfg, me(c)));
 });
 
@@ -419,7 +678,20 @@ transportApi.put("/my/:eventId/:leg", async (c) => {
   if (!leg.success) throw new ApiError(400, "bad_request", 'leg must be "to" or "from".');
   const ev = await studentEvent(c.env, c.req.param("eventId"));
   const body = await jsonBody(c, MySignupZ);
-  await setSignup(c.env, cfg, ev, me(c), leg.data as Leg, body, { id: me(c), staff: false });
+  const r = await setSignup(c.env, cfg, ev, me(c), leg.data as Leg, body, { id: me(c), staff: false });
+  await afterStudentRide(c, cfg, ev, () => notifyPromoted(c.env, cfg, ev, r.promoted));
+  return c.json(await myTransport(c.env, cfg, me(c)));
+});
+
+transportApi.put("/my/:eventId/shuttles/:vid", async (c) => {
+  const cfg = await getConfig(c.env);
+  const ev = await studentEvent(c.env, c.req.param("eventId"));
+  const n = Number(c.req.param("vid"));
+  const v = Number.isInteger(n) ? await getVehicle(c.env, n) : null;
+  if (!v || v.tevent_id !== ev.id || v.kind !== "shuttle") throw notFound("Shuttle not found.");
+  const { on } = await jsonBody(c, ShuttleOnZ);
+  await setShuttleRider(c.env, cfg, ev, v, me(c), on, { id: me(c), staff: false });
+  if (on) await afterStudentRide(c, cfg, ev, async () => {});
   return c.json(await myTransport(c.env, cfg, me(c)));
 });
 
@@ -428,19 +700,51 @@ transportApi.post("/my/:eventId/offer", async (c) => {
   const ev = await studentEvent(c.env, c.req.param("eventId"));
   const body = await jsonBody(c, OfferZ);
   const r = await offerCar(c.env, cfg, ev, me(c), body, { id: me(c), staff: false });
-  if (r.pending) {
-    const v = (await getVehicle(c.env, r.vehicleId))!;
-    await later(c, dmManagers(c.env, cfg, `🚗 *${esc(v.label)}* (${v.capacity} seats) was offered for ${eventLine(cfg, ev)} and needs approval on the Transport board.`));
-  }
+  const v = (await getVehicle(c.env, r.vehicleId))!;
+  await afterStudentRide(c, cfg, ev, async () => {
+    await notifyPromoted(c.env, cfg, ev, r.promoted);
+    if (r.pending) await dmManagers(c.env, cfg, `🚗 *${esc(v.label)}* (${v.capacity} seats) was offered for ${eventLine(cfg, ev)} and needs approval on the Transport board.`);
+  });
+  return c.json(await myTransport(c.env, cfg, me(c)));
+});
+
+async function myCarOr404(env: Env, ev: TEventRow, vid: string, userId: string): Promise<VehicleRow> {
+  const n = Number(vid);
+  const v = Number.isInteger(n) ? await getVehicle(env, n) : null;
+  if (!v || v.tevent_id !== ev.id || v.offered_by !== userId) throw notFound("Car not found.");
+  return v;
+}
+
+transportApi.patch("/my/:eventId/offer/:vid", async (c) => {
+  const cfg = await getConfig(c.env);
+  const ev = await studentEvent(c.env, c.req.param("eventId"));
+  const v = await myCarOr404(c.env, ev, c.req.param("vid"), me(c));
+  const body = await jsonBody(c, OfferPatchZ);
+  const r = await editOffer(c.env, cfg, ev, v, me(c), body);
+  const after = (await getVehicle(c.env, v.id))!;
+  await later(
+    c,
+    (async () => {
+      if (r.pendingAgain) await dmManagers(c.env, cfg, `🚗 *${esc(after.label)}* for ${eventLine(cfg, ev)} has a new driver or phone number and needs approval again on the Transport board.`);
+      if (r.dropped.length) await dmMany(c.env, r.dropped, `⚠️ *${esc(after.label)}* no longer covers your leg for ${eventLine(cfg, ev)}. Please pick another ride.`);
+      await notifyPromoted(c.env, cfg, ev, r.promoted);
+      if (r.ridersAffected) {
+        const promoted = new Set(r.promoted.map((p) => p.userId));
+        const riders = (await c.env.DB.prepare("SELECT DISTINCT user_id FROM transport_signups WHERE vehicle_id = ?1 AND waitlisted_at IS NULL").bind(v.id).all<{ user_id: string }>()).results
+          .map((x) => x.user_id)
+          .filter((u) => u !== me(c) && !promoted.has(u));
+        const lines = LEGS.filter((l) => legCovers(after.leg, l)).map((l) => `• ${legName(l)}: ${vehicleLine(cfg, after, l)}`);
+        await dmMany(c.env, riders, `🔄 Your ride for ${eventLine(cfg, ev)} changed:\n${lines.join("\n")}`);
+      }
+    })(),
+  );
   return c.json(await myTransport(c.env, cfg, me(c)));
 });
 
 transportApi.delete("/my/:eventId/offer/:vid", async (c) => {
   const cfg = await getConfig(c.env);
   const ev = await studentEvent(c.env, c.req.param("eventId"));
-  const n = Number(c.req.param("vid"));
-  const v = Number.isInteger(n) ? await getVehicle(c.env, n) : null;
-  if (!v || v.tevent_id !== ev.id || v.offered_by !== me(c)) throw notFound("Car not found.");
+  const v = await myCarOr404(c.env, ev, c.req.param("vid"), me(c));
   if (isClosed(cfg, ev)) throw new ApiError(409, "closed", "Transport sign-ups for this event are closed. Ask a mentor to cancel your car.");
   const riders = await cancelVehicle(c.env, v, { id: me(c), staff: false });
   await later(c, dmMany(c.env, riders.filter((u) => u !== me(c)), `❌ *${esc(v.label)}* for ${eventLine(cfg, ev)} was cancelled. Please pick another ride.`));

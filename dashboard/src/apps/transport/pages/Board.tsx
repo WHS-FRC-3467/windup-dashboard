@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useParams } from "react-router-dom";
 import type {
   AssignInput,
@@ -13,10 +13,11 @@ import type {
 } from "../../../../../src/apps/transport/types";
 import { api, errorMessage } from "../../../api";
 import { Avatar, Badge, ErrorBox, Loading, PageHeader, useApi, useFlash } from "../../../components";
-import { fmtDateTime, fmtWhen } from "../../../format";
+import { fmtDateTime, fmtTime, fmtWhen } from "../../../format";
 import { EventSettingsPanel, ParentLinkPanel } from "../BoardAdmin";
 import { TransportStatusBadges } from "./Events";
-import { LEG_LABELS, LEGS, MODE_LABELS, PhoneLink, SlipBadge, fmtDeparture, legTime, onLeg, plural } from "../shared";
+import { LEG_LABELS, LEGS, MODE_LABELS, MapLink, PhoneLink, Place, SlipBadge, fmtDeparture, legTime, onLeg, plural } from "../shared";
+import { boardedCount, fmtServiceDate, groupByPickup, isShuttle, kindLabel, parseMiles, sortShuttles } from "../logic";
 import { VehicleForm } from "../VehicleForm";
 
 export type Run = (key: string, fn: () => Promise<TransportBoard | { board: TransportBoard }>, ok: string) => Promise<boolean>;
@@ -60,8 +61,10 @@ export function TransportBoardPage() {
   const onThisLeg = live.filter((v) => onLeg(v, leg));
   const pendingCars = live.filter((v) => v.status === "pending_approval");
   const unchaperoned = live.filter((v) => v.kind === "bus" && v.chaperones.length < v.chaperoneMin);
+  const shuttles = sortShuttles(live.filter(isShuttle));
   const buckets = board.buckets[leg] ?? [];
   const noAnswer = board.noAnswer[leg] ?? [];
+  const noAnswerGroups = groupByPickup(noAnswer, board.pickupLocations);
 
   const assign = (input: AssignInput, who: string) =>
     run(`assign:${input.userId}:${input.leg}`, () => api<TransportBoard>(`${base}/assign`, { method: "POST", body: input }), `Moved ${who}.`);
@@ -84,7 +87,9 @@ export function TransportBoardPage() {
         {ev.location && (
           <div>
             <dt>Where</dt>
-            <dd>{ev.location}</dd>
+            <dd>
+              <Place name={ev.location} mapUrl={ev.venueMapUrl} />
+            </dd>
           </div>
         )}
         <div>
@@ -123,7 +128,7 @@ export function TransportBoardPage() {
             {pendingCars.map((v) => (
               <li key={`v${v.id}`} className="tr-person-row">
                 <span>
-                  <strong>{v.label}</strong> <span className="muted small">({v.driverKind === "student" ? "student driver" : "parent driver"}, {plural(v.capacity, "seat")})</span>
+                  <strong>{v.label}</strong> <span className="muted small">({kindLabel(v).toLowerCase()}{v.kind === "car" && v.driverKind !== "student" ? ", parent driver" : ""}, {plural(v.capacity, "seat")})</span>
                   <span className="small block">
                     {v.driverName ?? "Driver"} <PhoneLink phone={v.driverPhone} />
                     {v.offeredBy && <> · offered by {v.offeredBy.name}</>}
@@ -205,6 +210,7 @@ export function TransportBoardPage() {
           <VehicleCard key={v.id} v={v} leg={leg} board={board} vehicles={onThisLeg} busy={busy} run={run} assign={assign} />
         ))}
       </div>
+      {shuttles.length > 0 && <ShuttleSection shuttles={shuttles} board={board} busy={busy} run={run} />}
       {cancelledCount > 0 && <p className="muted small">{plural(cancelledCount, "cancelled vehicle")} not shown.</p>}
 
       <div className="tr-buckets">
@@ -234,6 +240,23 @@ export function TransportBoardPage() {
           </h3>
           {noAnswer.length === 0 ? (
             <p className="muted small">Everyone on the roster has answered for this leg.</p>
+          ) : noAnswerGroups ? (
+            noAnswerGroups.map((g) => (
+              <div key={g.key} className="tr-pickup-group">
+                <h4 className="tr-pickup-h">
+                  {g.label} <span className="muted small">{g.people.length}</span>{" "}
+                  <MapLink url={board.pickupLocations.find((l) => l.id === g.key)?.mapUrl} />
+                </h4>
+                <ul className="tr-people">
+                  {g.people.map((p) => (
+                    <li key={p.userId} className="tr-person-row">
+                      <PersonCell p={p} />
+                      {can && <MoveMenu p={p} leg={leg} vehicles={onThisLeg} current="" onMove={assign} disabled={!!busy} />}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))
           ) : (
             <ul className="tr-people">
               {noAnswer.map((p) => (
@@ -329,8 +352,12 @@ function VehicleCard(props: {
   const mine = board.me.chaperoning.includes(v.id);
   const needsChaperone = v.kind === "bus" && v.chaperones.length < v.chaperoneMin;
   const roomForChaperone = v.kind === "bus" && v.chaperones.length < v.chaperoneMax;
-  const place = leg === "from" && v.kind === "bus" ? board.event.location : v.departLocation;
-  const mapUrl = board.pickupLocations.find((p) => p.name === place)?.mapUrl ?? null;
+  const venue = leg === "from" && v.kind === "bus";
+  const place = venue ? board.event.location : v.departLocation;
+  const mapUrl = venue ? board.event.venueMapUrl ?? null : v.departMapUrl ?? board.pickupLocations.find((p) => p.name === place)?.mapUrl ?? null;
+  const waitlist = v.waitlist?.[leg] ?? [];
+  const boarded = boardedCount(v, leg);
+  const rollCallUrl = `/transport/events/${encodeURIComponent(board.event.id)}/rollcall/${v.id}?leg=${leg}`;
 
   const chaperoneMe = async (phone: string | null) =>
     run(`chap:${v.id}`, () => api(`${vbase}/chaperones`, { method: "POST", body: { phone } satisfies ChaperoneInput }), `You're chaperoning ${v.label}.`);
@@ -378,7 +405,7 @@ function VehicleCard(props: {
       <header className="tr-vehicle-head">
         <h3 id={`tr-v-${v.id}`}>{v.label}</h3>
         <span className="badges">
-          <Badge tone="info">{v.kind === "bus" ? "Bus" : v.driverKind === "student" ? "Student driver" : "Car"}</Badge>
+          <Badge tone="info">{kindLabel(v)}</Badge>
           {v.status === "pending_approval" && <Badge tone="warn">Pending approval</Badge>}
           {v.leg !== "both" && <Badge>{v.leg === "to" ? "There only" : "Home only"}</Badge>}
         </span>
@@ -404,23 +431,21 @@ function VehicleCard(props: {
             <div>
               <dt>From</dt>
               <dd>
-                {place ? (
-                  mapUrl ? (
-                    <a href={mapUrl} target="_blank" rel="noreferrer">
-                      {place} ↗
-                    </a>
-                  ) : (
-                    place
-                  )
-                ) : (
-                  <span className="muted">Not set</span>
-                )}
+                <Place name={place} mapUrl={mapUrl} />
               </dd>
             </div>
             <div>
               <dt>Seats left</dt>
               <dd className={seats <= 0 ? "tr-full" : undefined}>{seats <= 0 ? "Full" : `${seats} of ${v.capacity}`}</dd>
             </div>
+            {boarded !== null && riders.length > 0 && (
+              <div>
+                <dt>On board</dt>
+                <dd className={boarded < riders.length ? "tr-warn-text" : "tr-good-text"}>
+                  {boarded} of {riders.length}
+                </dd>
+              </div>
+            )}
           </dl>
           {v.notes && <p className="small tr-notes">{v.notes}</p>}
 
@@ -429,7 +454,9 @@ function VehicleCard(props: {
               <span className="muted">Driver:</span> {v.driverName ?? "Not given"} <PhoneLink phone={v.driverPhone} />
               {v.offeredBy && <span className="muted block">Offered by {v.offeredBy.name}</span>}
             </p>
-          ) : (
+          ) : null}
+          {v.kind === "car" && (can || v.miles != null) && <MilesRow v={v} can={can} busy={busy} run={run} />}
+          {v.kind === "car" ? null : (
             <div className="tr-chaperones">
               <span className="muted small">
                 Chaperone{v.chaperoneMax === 1 ? "" : "s"} ({v.chaperones.length}/{v.chaperoneMax})
@@ -504,11 +531,35 @@ function VehicleCard(props: {
             <ul className="tr-people">
               {riders.map((p) => (
                 <li key={p.userId} className="tr-person-row">
-                  <PersonCell p={p} />
+                  <PersonCell p={p}>{v.boarded?.[leg]?.includes(p.userId) && <Badge tone="good">On board</Badge>}</PersonCell>
                   {can && <MoveMenu p={p} leg={leg} vehicles={props.vehicles} current={`v:${v.id}`} onMove={props.assign} disabled={!!busy} />}
                 </li>
               ))}
             </ul>
+          )}
+          {waitlist.length > 0 && (
+            <>
+              <h4 className="tr-riders-h">
+                Waiting list <span className="muted small">{waitlist.length}</span>
+              </h4>
+              <ol className="tr-people tr-waitlist">
+                {waitlist.map((p, i) => (
+                  <li key={p.userId} className="tr-person-row">
+                    <PersonCell p={p}>
+                      <span className="muted small block">#{i + 1} · gets the next free seat</span>
+                    </PersonCell>
+                    {can && <MoveMenu p={p} leg={leg} vehicles={props.vehicles} current={`w:${v.id}`} onMove={props.assign} disabled={!!busy} />}
+                  </li>
+                ))}
+              </ol>
+            </>
+          )}
+          {riders.length > 0 && v.status !== "cancelled" && (
+            <p className="tr-rollcall-link">
+              <Link className="btn btn-small" to={rollCallUrl}>
+                Roll call
+              </Link>
+            </p>
           )}
 
           {can && (
@@ -556,5 +607,214 @@ function AssignChaperoneForm(props: { busy: boolean; onSubmit: (c: ChaperoneInpu
         </button>
       </span>
     </form>
+  );
+}
+
+/** Round-trip miles for a car (coordinators edit; everyone sees it once set). */
+function MilesRow({ v, can, busy, run }: { v: VehicleDto; can: boolean; busy: string | null; run: Run }) {
+  const [draft, setDraft] = useState(v.miles == null ? "" : String(v.miles));
+  const [problem, setProblem] = useState<string | null>(null);
+  const key = `miles:${v.id}`;
+  if (!can) return <p className="small tr-miles">Miles (round trip): {v.miles}</p>;
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    const miles = parseMiles(draft);
+    if (miles !== null && Number.isNaN(miles)) return setProblem("Enter miles as a number, e.g. 42.5.");
+    setProblem(null);
+    await run(key, () => api(`/api/transport/vehicles/${v.id}/miles`, { method: "PUT", body: { miles } }), miles === null ? "Miles cleared." : `Saved ${miles} miles for ${v.label}.`);
+  };
+  const parsed = parseMiles(draft);
+  const changed = !Number.isNaN(parsed) && parsed !== (v.miles ?? null);
+  return (
+    <form className="tr-miles" onSubmit={submit}>
+      <label htmlFor={`tr-miles-${v.id}`} className="small">
+        Miles driven (round trip, for the mileage log)
+      </label>
+      <span className="input-row">
+        <input id={`tr-miles-${v.id}`} type="number" inputMode="decimal" min={0} max={5000} step="0.1" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="e.g. 84" />
+        <button type="submit" className="btn btn-xs" disabled={!!busy || !changed}>
+          {busy === key ? "Saving…" : "Save miles"}
+        </button>
+      </span>
+      {problem && (
+        <span className="error-text small block" role="alert">
+          {problem}
+        </span>
+      )}
+    </form>
+  );
+}
+
+/** Everyone the board knows about, for the "add a rider" picker on shuttles. */
+function knownPeople(board: TransportBoard): PersonRef[] {
+  const seen = new Map<string, PersonRef>();
+  const add = (p: PersonRef) => {
+    if (!seen.has(p.userId)) seen.set(p.userId, p);
+  };
+  for (const leg of LEGS) {
+    (board.noAnswer[leg] ?? []).forEach(add);
+    (board.buckets[leg] ?? []).forEach((b) => b.people.forEach(add));
+  }
+  for (const v of board.vehicles) {
+    v.riders.to.forEach(add);
+    v.riders.from.forEach(add);
+    (v.shuttleRiders ?? []).forEach(add);
+    v.waitlist?.to.forEach(add);
+    v.waitlist?.from.forEach(add);
+  }
+  board.pendingSignups.forEach(add);
+  return [...seen.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** Daily hotel ↔ venue shuttles for multi-day events, in day order. Shown whichever leg is selected. */
+function ShuttleSection({ shuttles, board, busy, run }: { shuttles: VehicleDto[]; board: TransportBoard; busy: string | null; run: Run }) {
+  const people = useMemo(() => knownPeople(board), [board]);
+  return (
+    <section className="tr-shuttles" aria-labelledby="tr-shuttles-h">
+      <h2 id="tr-shuttles-h">Daily shuttles</h2>
+      <p className="muted small">One shuttle per day between the hotel and the venue. Students sign up day by day on My rides.</p>
+      <div className="tr-board">
+        {shuttles.map((v) => (
+          <ShuttleCard key={v.id} v={v} board={board} people={people} busy={busy} run={run} />
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function ShuttleCard({ v, board, people, busy, run }: { v: VehicleDto; board: TransportBoard; people: PersonRef[]; busy: string | null; run: Run }) {
+  const can = board.canEdit;
+  const vbase = `/api/transport/vehicles/${v.id}`;
+  const [editing, setEditing] = useState(false);
+  const riders = v.shuttleRiders ?? [];
+  const left = Math.max(0, v.capacity - riders.length);
+  const boarded = boardedCount(v, "day");
+  const day = v.serviceDate ? fmtServiceDate(v.serviceDate) : null;
+  const candidates = people.filter((p) => !riders.some((r) => r.userId === p.userId));
+  const setRider = (p: PersonRef, on: boolean) =>
+    run(`shuttle:${v.id}:${p.userId}`, () => api(`${vbase}/shuttle-riders`, { method: "POST", body: { userId: p.userId, on } }), on ? `Added ${p.name} to ${v.label}.` : `Took ${p.name} off ${v.label}.`);
+  const cancel = () => {
+    if (!confirm(`Cancel ${v.label}${day ? ` on ${day}` : ""}?${riders.length ? ` Its ${plural(riders.length, "rider")} will be told.` : ""}`)) return;
+    void run(`cancel:${v.id}`, () => api(vbase, { method: "DELETE" }), `Cancelled ${v.label}.`);
+  };
+  return (
+    <section className="card tr-vehicle tr-shuttle" aria-labelledby={`tr-v-${v.id}`}>
+      <header className="tr-vehicle-head">
+        <h3 id={`tr-v-${v.id}`}>{day ?? v.label}</h3>
+        <span className="badges">
+          <Badge tone="info">{day ? v.label : "Daily shuttle"}</Badge>
+          {v.status === "pending_approval" && <Badge tone="warn">Pending approval</Badge>}
+        </span>
+      </header>
+      {editing ? (
+        <VehicleForm
+          initial={v}
+          pickupLocations={board.pickupLocations}
+          busy={busy === `edit:${v.id}`}
+          onCancel={() => setEditing(false)}
+          onSubmit={async (input: VehicleInput) => {
+            if (await run(`edit:${v.id}`, () => api(vbase, { method: "PATCH", body: input }), `Saved ${input.label}.`)) setEditing(false);
+          }}
+        />
+      ) : (
+        <>
+          <dl className="tr-vfacts">
+            <div>
+              <dt>To the venue</dt>
+              <dd>{v.departAt ? fmtTime(v.departAt) : "Time not set"}</dd>
+            </div>
+            <div>
+              <dt>Back</dt>
+              <dd>{v.returnAt ? fmtTime(v.returnAt) : "Time not set"}</dd>
+            </div>
+            <div>
+              <dt>From</dt>
+              <dd>
+                <Place name={v.departLocation} mapUrl={v.departMapUrl} />
+              </dd>
+            </div>
+            <div>
+              <dt>Seats left</dt>
+              <dd className={left <= 0 ? "tr-full" : undefined}>{left <= 0 ? "Full" : `${left} of ${v.capacity}`}</dd>
+            </div>
+            {boarded !== null && riders.length > 0 && (
+              <div>
+                <dt>On board</dt>
+                <dd className={boarded < riders.length ? "tr-warn-text" : "tr-good-text"}>
+                  {boarded} of {riders.length}
+                </dd>
+              </div>
+            )}
+          </dl>
+          {v.notes && <p className="small tr-notes">{v.notes}</p>}
+          {v.chaperones.length > 0 && (
+            <p className="small">
+              <span className="muted">Chaperone:</span>{" "}
+              {v.chaperones.map((c, i) => (
+                <span key={c.email}>
+                  {i > 0 && ", "}
+                  {c.name ?? c.email} <PhoneLink phone={c.phone} />
+                </span>
+              ))}
+            </p>
+          )}
+          <h4 className="tr-riders-h">
+            Riders <span className="muted small">{riders.length}</span>
+          </h4>
+          {riders.length === 0 ? (
+            <p className="muted small">Nobody yet.</p>
+          ) : (
+            <ul className="tr-people">
+              {riders.map((p) => (
+                <li key={p.userId} className="tr-person-row">
+                  <PersonCell p={p}>{v.boarded?.day?.includes(p.userId) && <Badge tone="good">On board</Badge>}</PersonCell>
+                  {can && (
+                    <button type="button" className="btn btn-xs btn-ghost" disabled={!!busy} onClick={() => setRider(p, false)} aria-label={`Take ${p.name} off ${v.label}${day ? ` on ${day}` : ""}`}>
+                      {busy === `shuttle:${v.id}:${p.userId}` ? "Removing…" : "Remove"}
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+          {can && v.status !== "cancelled" && candidates.length > 0 && (
+            <select
+              className="tr-move tr-add-rider"
+              aria-label={`Add a rider to ${v.label}${day ? ` on ${day}` : ""}`}
+              value=""
+              disabled={!!busy || left <= 0}
+              onChange={(e) => {
+                const p = candidates.find((x) => x.userId === e.target.value);
+                if (p) void setRider(p, true);
+              }}
+            >
+              <option value="">{left <= 0 ? "Full" : "Add a rider…"}</option>
+              {candidates.map((p) => (
+                <option key={p.userId} value={p.userId}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          )}
+          <div className="btn-row tr-vehicle-actions">
+            {riders.length > 0 && v.status !== "cancelled" && (
+              <Link className="btn btn-small" to={`/transport/events/${encodeURIComponent(board.event.id)}/rollcall/${v.id}?leg=day`}>
+                Roll call
+              </Link>
+            )}
+            {can && (
+              <>
+                <button type="button" className="btn btn-xs" disabled={!!busy} onClick={() => setEditing(true)}>
+                  Edit
+                </button>
+                <button type="button" className="btn btn-xs btn-danger-outline" disabled={!!busy} onClick={cancel}>
+                  {busy === `cancel:${v.id}` ? "Cancelling…" : "Cancel shuttle"}
+                </button>
+              </>
+            )}
+          </div>
+        </>
+      )}
+    </section>
   );
 }

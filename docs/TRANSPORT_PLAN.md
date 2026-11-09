@@ -1,6 +1,6 @@
 # Windup Transport: plan
 
-_Status: DRAFT (2026-11-08), for discussion. Nothing here is built yet._
+_Status: BUILT (2026-11-08). Everything in §8 is implemented except J (decided: don't store driver info) and M (later, as its own app). Transport ships switched off, with Slack messages off (`transport.send_messages: false`)._
 _Runs inside the hub described in [HUB_PLAN.md](HUB_PLAN.md)._
 
 ## 1. Goal
@@ -197,20 +197,20 @@ itself every few minutes on event day. Shows:
 
 | Option | Effort | Notes |
 |---|---|---|
-| A. Core: modes, carpools with seat limits, buses, student page, mentor board, reminders | L | The v1 described above. |
-| B. "Your ride tomorrow" evening DM | S | Recommended; most useful single message. |
-| C. Self-driver and carpool-driver approval by mentors | S | Recommended if school policy has any rule here. |
-| D. Departure roll call (on-board check per vehicle) | M | Prevents leaving someone at a hotel. |
-| E. Bus/car manifests (print + CSV), with slip status | S | Recommended for chaperones. |
-| F. Carpool matching hints: group riders by town / pickup spot | M | Needs students' town or a pickup-spot list. |
-| G. Waitlist when the bus or a car is full, auto-promote when a seat frees | S | |
-| H. Per-day legs for multi-day events (e.g. hotel ↔ venue shuttles each day) | M | Only if the team uses daily shuttles. |
-| I. Bus templates in config | S | **Decided: in v1.** |
-| N. Parent view-only link | S | **Decided: in v1.** |
-| J. Driver/vehicle info on file (license/insurance checked) reused across events | M | Personal data; needs a privacy rule. |
-| K. Map link / shared pickup locations list in config | S | |
-| L. Mileage log for parent drivers (reimbursement or volunteer hours) | S | |
-| M. Same engine reused for **hotel rooming** later (rooms = vehicles, beds = seats) | — | Design the tables generically so this is cheap. |
+| A. Core: modes, carpools with seat limits, buses, student page, mentor board, reminders | L | ✅ Built. |
+| B. "Your ride tomorrow" evening DM | S | ✅ Built (`transport-tomorrow`). |
+| C. Self-driver and carpool-driver approval by mentors | S | ✅ Built (per-rule `approval`). |
+| D. Departure roll call (on-board check per vehicle) | M | ✅ Built: roll call page per vehicle and leg (`/transport/events/:id/rollcall/:vid`). |
+| E. Bus/car manifests (print + CSV), with slip status | S | ✅ Built: CSV manifest with slip status. |
+| F. Carpool matching hints: group riders by town / pickup spot | M | ✅ Built with a pickup-spot list: students pick their usual spot; nearby carpools are listed first; the board groups unanswered students by spot. |
+| G. Waitlist when the bus or a car is full, auto-promote when a seat frees | S | ✅ Built: waitlist with automatic promotion when a seat frees. |
+| H. Per-day legs for multi-day events (e.g. hotel ↔ venue shuttles each day) | M | ✅ Built, off by default (`rules[].daily_shuttle`): one shuttle per day of a multi-day event. |
+| I. Bus templates in config | S | ✅ Built (all-day events leave at a set time of day). |
+| N. Parent view-only link | S | ✅ Built. |
+| J. Driver/vehicle info on file (license/insurance checked) reused across events | M | ❌ Decided: not stored. Students type driver details each time. |
+| K. Map link / shared pickup locations list in config | S | ✅ Built: map links for pickup spots (`map_url` or a maps search) and venues. |
+| L. Mileage log for parent drivers (reimbursement or volunteer hours) | S | ✅ Built: miles per car (mentors, or the offering student after the event) and a mileage CSV. |
+| M. Same engine reused for **hotel rooming** later (rooms = vehicles, beds = seats) | — | Later: its own app if wanted. |
 
 ## 9. Tests to write
 

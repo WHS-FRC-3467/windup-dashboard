@@ -142,6 +142,20 @@ export const TransportRule = z.object({
   reminders: z.array(Reminder).default([]),
   /** Show permission-slip status (from Windup Attendance) and flag riders without a verified slip. */
   require_slip: z.boolean().default(true),
+  /**
+   * Daily hotel to venue shuttles for multi-day events: one shuttle per event day, leaving `from`
+   * at `depart_at` and heading back at `return_at` (local times). Off unless enabled.
+   */
+  daily_shuttle: z
+    .object({
+      enabled: z.boolean().default(false),
+      label: z.string().min(1).default("Daily shuttle"),
+      capacity: z.number().int().min(1).max(200).default(30),
+      from: z.string().min(1).default("Team hotel"),
+      depart_at: TimeOfDay.default("07:30"),
+      return_at: TimeOfDay.default("18:30"),
+    })
+    .default({}),
   /** Which offers / choices need a mentor's approval. */
   approval: z
     .object({ drive_self: z.boolean().default(true), student_driver: z.boolean().default(true), carpool: z.boolean().default(true) })

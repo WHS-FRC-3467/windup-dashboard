@@ -4,13 +4,15 @@ import type { MeResponse } from "../../src/api/types";
 import { api, ApiError, AUTH_EVENT, signInUrl, signOut, slackSignInUrl, type AuthProblem } from "./api";
 import { ErrorBox, Loading, MeContext } from "./components";
 import { setTimezone } from "./format";
-import { SettingsPage } from "./pages/Settings";
-import { HelpPage } from "./pages/Help";
+import { lazyPage } from "./lazy";
 import { HomePage } from "./pages/Home";
 import { APPS } from "./apps/index";
 import type { Audience, DashboardApp } from "./apps/types";
 import { audienceAllows, homeFor, visibleApps } from "./apps/visible";
 import { appForPath, legacyTarget } from "./apps/paths";
+
+const SettingsPage = lazyPage(() => import("./pages/Settings"), "SettingsPage");
+const HelpPage = lazyPage(() => import("./pages/Help"), "HelpPage");
 
 type State = { kind: "loading" } | { kind: "ready"; me: MeResponse } | { kind: "unauthenticated" } | { kind: "forbidden" } | { kind: "error"; message: string };
 

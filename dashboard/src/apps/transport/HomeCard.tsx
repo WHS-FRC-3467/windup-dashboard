@@ -35,6 +35,7 @@ function rideSummary(e: MyTransportEvent, leg: Leg): string | null {
   if (!r?.signup) return null;
   const v = r.vehicle;
   const t = v ? legTime(v, leg) : null;
+  if (r.signup.waitlisted) return `Waiting list${r.signup.waitlistPosition ? ` #${r.signup.waitlistPosition}` : ""} for ${v?.label ?? MODE_LABELS[r.signup.mode]}`;
   return `${v ? v.label : MODE_LABELS[r.signup.mode]}${t ? `, ${fmtTime(t)}` : ""}${r.signup.approved ? "" : " (awaiting approval)"}`;
 }
 

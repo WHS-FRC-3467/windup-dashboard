@@ -3,8 +3,9 @@
  * only its SHA-256 is stored. One active link per event; invalid, revoked or expired -> 404.
  *
  * Shows the event, each open bus/car (label, chaperone/driver, phone, departure times, riders with
- * slip ✔/✖) and students driving themselves or dropped off. Never shows students without an answer,
- * Slack ids, hours, or slip files. Student drivers' phones only with parent_view.show_student_driver_phone.
+ * slip ✔/✖), daily shuttles by day (riders' names only) and students driving themselves or dropped
+ * off. Places link to maps. Never shows students without an answer, waiting lists, roll call, Slack
+ * ids, hours, or slip files. Student drivers' phones only with parent_view.show_student_driver_phone.
  */
 import { Hono } from "hono";
 import { DateTime } from "luxon";
@@ -15,8 +16,8 @@ import { esc } from "../../checkin/html";
 import { randomId, sha256Hex } from "../../lib/crypto";
 import { formatWhen } from "../../lib/time";
 import { MODE_LABELS, type Leg, type SlipState } from "./types";
-import { getTEvent, legCovers, parentLinkExpiry, type ParentLinkRow } from "./db";
-import { loadEventData, person, type EventData } from "./board";
+import { getTEvent, legCovers, mapUrlFor, parentLinkExpiry, type ParentLinkRow } from "./db";
+import { loadEventData, person, seatedOn, type EventData } from "./board";
 
 export function parentUrl(env: Env, token: string): string {
   return `${env.PUBLIC_BASE_URL.replace(/\/+$/, "")}/p/${token}`;
@@ -103,6 +104,12 @@ function slipMark(s: SlipState): string {
   return "";
 }
 
+/** A place name linked to maps (opens the maps app on phones). */
+function place(cfg: AppConfig, name: string): string {
+  const url = mapUrlFor(cfg, name);
+  return url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(name)}</a>` : esc(name);
+}
+
 const time = (cfg: AppConfig, ms: number) => DateTime.fromMillis(ms, { zone: cfg.timezone }).toFormat("ccc, LLL d · h:mm a");
 
 export function renderParentPage(cfg: AppConfig, d: EventData, now = Date.now(), refresh = false): string {
@@ -110,13 +117,16 @@ export function renderParentPage(cfg: AppConfig, d: EventData, now = Date.now(),
   const when = formatWhen(cfg.timezone, ev.start_at, ev.end_at, !!ev.all_day);
   const parts: string[] = [];
   parts.push(`<header><img class="logo" src="/logo.png" alt="Windham Windup, FRC Team 3467" width="72" height="72">
-<h1>${esc(ev.title)}</h1><p>${esc(when)}</p>${ev.location ? `<p class="muted">${esc(ev.location)}</p>` : ""}</header>`);
+<h1>${esc(ev.title)}</h1><p>${esc(when)}</p>${ev.location ? `<p class="muted">${place(cfg, ev.location)}</p>` : ""}</header>`);
   if (ev.status === "cancelled") parts.push(`<div class="cancel">This event has been cancelled.</div>`);
   if (ev.change_note) parts.push(`<div class="note">Updated: ${esc(ev.change_note)}</div>`);
 
   const showStudentPhone = cfg.transport.parent_view.show_student_driver_phone;
-  const vehicles = d.vehicles.filter((v) => v.status === "open");
-  if (!vehicles.length) parts.push(`<div class="card"><p class="muted">No buses or cars are set up yet.</p></div>`);
+  const vehicles = d.vehicles.filter((v) => v.status === "open" && v.kind !== "shuttle");
+  const shuttles = d.vehicles
+    .filter((v) => v.status === "open" && v.kind === "shuttle")
+    .sort((a, b) => (a.service_date ?? "").localeCompare(b.service_date ?? "") || a.id - b.id);
+  if (!vehicles.length && !shuttles.length) parts.push(`<div class="card"><p class="muted">No buses or cars are set up yet.</p></div>`);
   for (const v of vehicles) {
     const lines: string[] = [`<h2>${esc(v.label)}</h2>`];
     if (v.kind === "bus") {
@@ -141,10 +151,10 @@ export function renderParentPage(cfg: AppConfig, d: EventData, now = Date.now(),
       const at = leg === "to" ? v.depart_at : v.return_at;
       const head =
         leg === "to"
-          ? `Getting there${at ? `: leaves ${esc(time(cfg, at))}` : ""}${v.depart_location ? ` from ${esc(v.depart_location)}` : ""}`
-          : `Getting home${at ? `: leaves ${esc(time(cfg, at))}` : ""}${ev.location ? ` from ${esc(ev.location)}` : ""}`;
-      const riders = d.signups
-        .filter((s) => s.vehicle_id === v.id && s.leg === leg && s.user_id !== v.driver_user_id)
+          ? `Getting there${at ? `: leaves ${esc(time(cfg, at))}` : ""}${v.depart_location ? ` from ${place(cfg, v.depart_location)}` : ""}`
+          : `Getting home${at ? `: leaves ${esc(time(cfg, at))}` : ""}${ev.location ? ` from ${place(cfg, ev.location)}` : ""}`;
+      const riders = seatedOn(d.signups, v.id, leg)
+        .filter((s) => s.user_id !== v.driver_user_id)
         .map((s) => person(d, s.user_id))
         .sort((a, b) => a.name.localeCompare(b.name));
       lines.push(
@@ -153,6 +163,19 @@ export function renderParentPage(cfg: AppConfig, d: EventData, now = Date.now(),
         }</div>`,
       );
     }
+    parts.push(`<section class="card">${lines.join("")}</section>`);
+  }
+
+  // Daily shuttles, one card per day: times, pickup place and riders' names only.
+  for (const v of shuttles) {
+    const lines: string[] = [`<h2>${esc(v.label)}</h2>`];
+    if (v.depart_at) lines.push(`<p>Leaves${v.depart_location ? ` ${place(cfg, v.depart_location)}` : ""} at ${esc(time(cfg, v.depart_at))}</p>`);
+    if (v.return_at) lines.push(`<p>Heads back${ev.location ? ` from ${place(cfg, ev.location)}` : ""} at ${esc(time(cfg, v.return_at))}</p>`);
+    const riders = d.shuttleRiders
+      .filter((r) => r.vehicle_id === v.id)
+      .map((r) => person(d, r.user_id).name)
+      .sort((a, b) => a.localeCompare(b));
+    lines.push(riders.length ? `<ul>${riders.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>` : `<p class="muted">No riders yet</p>`);
     parts.push(`<section class="card">${lines.join("")}</section>`);
   }
 

@@ -7,7 +7,7 @@ import type { AppConfig, TransportMode, TransportRule } from "../../config/schem
 import { audienceFor, eventTypeById, parseDuration, roleForEmail, canManageTransport } from "../../config/schema";
 import type { EventRow, SlipRow, SlackUserRow } from "../../db/types";
 import { slipRequiredFor } from "../../slack/roster";
-import type { Leg, SlipState, VehicleLeg } from "./types";
+import type { Leg, SlipState, VehicleKind, VehicleLeg } from "./types";
 
 export const DAY = 86_400_000;
 
@@ -36,7 +36,7 @@ export interface TEventRow {
 export interface VehicleRow {
   id: number;
   tevent_id: string;
-  kind: "bus" | "car";
+  kind: VehicleKind;
   label: string;
   leg: VehicleLeg;
   capacity: number;
@@ -56,6 +56,11 @@ export interface VehicleRow {
   created_by: string | null;
   created_at: number;
   updated_at: number;
+  /** Daily shuttles: YYYY-MM-DD in the team timezone (migration 0006). */
+  service_date?: string | null;
+  /** Cars: round-trip miles for the mileage log, and who entered them. */
+  miles?: number | null;
+  miles_by?: string | null;
 }
 
 export interface SignupRow {
@@ -69,6 +74,22 @@ export interface SignupRow {
   approved_at: number | null;
   created_at: number;
   updated_at: number;
+  /** Set while waiting for a seat on vehicle_id (no seat taken). */
+  waitlisted_at?: number | null;
+}
+
+export interface ShuttleRiderRow {
+  vehicle_id: number;
+  user_id: string;
+  created_at: number;
+}
+
+export interface BoardingRow {
+  vehicle_id: number;
+  leg: string;
+  user_id: string;
+  boarded_at: number;
+  boarded_by: string;
 }
 
 export interface ChaperoneRow {
@@ -142,6 +163,22 @@ export function chaperoneLimits(cfg: AppConfig, v: Pick<VehicleRow, "kind" | "te
   return t ? { min: t.chaperones.min, max: t.chaperones.max } : { min: 1, max: 1 };
 }
 
+/** The configured pickup location whose name equals `place` (case and spacing ignored). */
+export function pickupByName(cfg: AppConfig, place: string | null | undefined) {
+  const p = (place ?? "").trim().toLowerCase();
+  if (!p) return undefined;
+  return cfg.transport.pickup_locations.find((l) => l.name.trim().toLowerCase() === p);
+}
+
+/** Map link for a place: the pickup location's map_url when it is a configured pickup spot, else a maps search. */
+export function mapUrlFor(cfg: AppConfig, place: string | null | undefined): string | null {
+  const p = (place ?? "").trim();
+  if (!p) return null;
+  const loc = pickupByName(cfg, p);
+  if (loc?.map_url) return loc.map_url;
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p)}`;
+}
+
 export function parentLinkExpiry(cfg: AppConfig, ev: Pick<TEventRow, "end_at">): number {
   return ev.end_at + parseDuration(cfg.transport.parent_view.expires_after);
 }
@@ -175,6 +212,29 @@ export async function vehiclesOf(env: Env, teventId: string): Promise<VehicleRow
 
 export async function signupsOf(env: Env, teventId: string): Promise<SignupRow[]> {
   return (await env.DB.prepare("SELECT * FROM transport_signups WHERE tevent_id = ?1").bind(teventId).all<SignupRow>()).results;
+}
+
+export async function shuttleRidersOf(env: Env, teventId: string): Promise<ShuttleRiderRow[]> {
+  return (
+    await env.DB.prepare(
+      "SELECT r.* FROM transport_shuttle_riders r JOIN transport_vehicles v ON v.id = r.vehicle_id WHERE v.tevent_id = ?1 ORDER BY r.created_at, r.user_id",
+    )
+      .bind(teventId)
+      .all<ShuttleRiderRow>()
+  ).results;
+}
+
+export async function boardingOf(env: Env, teventId: string): Promise<BoardingRow[]> {
+  return (
+    await env.DB.prepare("SELECT b.* FROM transport_boarding b JOIN transport_vehicles v ON v.id = b.vehicle_id WHERE v.tevent_id = ?1").bind(teventId).all<BoardingRow>()
+  ).results;
+}
+
+/** Students' preferred pickup location ids. */
+export async function pickupPrefs(env: Env): Promise<Map<string, string>> {
+  const rows = (await env.DB.prepare("SELECT user_id, pickup_location_id FROM transport_prefs WHERE pickup_location_id IS NOT NULL").all<{ user_id: string; pickup_location_id: string }>())
+    .results;
+  return new Map(rows.map((r) => [r.user_id, r.pickup_location_id]));
 }
 
 export async function chaperonesOf(env: Env, teventId: string): Promise<ChaperoneRow[]> {
