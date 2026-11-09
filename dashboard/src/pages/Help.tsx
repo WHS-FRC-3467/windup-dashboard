@@ -228,7 +228,7 @@ export function HelpPage() {
         </p>
         <p className="tip">
           The code changes every few seconds, so a photo of it sent to a friend at home stops working quickly. You can change how often it changes in{" "}
-          {admin ? <Link to="/settings">Settings</Link> : "Settings"} → <Ui>Check-in QR code changes every (seconds)</Ui>.
+          {admin ? <Link to="/settings#s-checkin">Settings</Link> : "Settings"} → Windup Attendance → <Ui>Check-in QR code changes every (seconds)</Ui>.
         </p>
       </Section>
 
@@ -334,12 +334,22 @@ export function HelpPage() {
           Lines that say "tried to respond … after responses closed" are clicks that were turned away. If you see several of those, you might want to{" "}
           <a href="#responses">reopen responses</a>.
         </p>
+        <p>
+          Tick <Ui>Show bot DMs</Ui> to also see every direct message the bot sent: RSVP reminders, permission slip requests and reminders, cancellation
+          notices, transport updates and so on, with the exact text. DMs Slack refused are marked <span className="badge badge-bad">Not delivered</span>{" "}
+          with the reason. The box only changes what you see; it doesn't change any settings. <Ui>Download CSV</Ui> includes the DMs while it's ticked.
+        </p>
       </Section>
 
       <Section id="settings">
         <p>
           Everything on the <Link to="/settings">Settings</Link> page is a form, so you don't have to edit any code. Use the <Ui>Form</Ui> tab. The{" "}
           <Ui>YAML</Ui> tab is the same settings as text, for technical users.
+        </p>
+        <p>
+          The form is grouped into <strong>General</strong> (calendars, who can sign in, the roster, which apps are on), then one group per app
+          (<strong>Windup Attendance</strong>, <strong>Windup Transport</strong>). Use the <Ui>On this page</Ui> list on the left (on a phone,{" "}
+          <Ui>Jump to a section…</Ui> at the top) to go straight to a section, an event type or a transport rule.
         </p>
         <ol className="steps">
           <li>Make your changes. The box at the bottom says ✔ Settings are valid, or lists what to fix.</li>

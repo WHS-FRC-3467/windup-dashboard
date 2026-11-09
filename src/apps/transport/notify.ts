@@ -28,7 +28,7 @@ export async function dm(env: Env, userId: string, text: string, blocks?: Block[
     return false;
   }
   try {
-    await SlackClient.fromEnv(env).postDm(userId, text.replace(/\*/g, ""), blocks ?? [{ type: "section", text: { type: "mrkdwn", text } }]);
+    await SlackClient.fromEnv(env).postDm(userId, text.replace(/\*/g, ""), blocks ?? [{ type: "section", text: { type: "mrkdwn", text } }], { kind: "transport" });
     return true;
   } catch (e) {
     console.error(`transport DM to ${userId} failed`, e);

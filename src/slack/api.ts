@@ -3,6 +3,7 @@
  * Shared by the Slack module, slips and jobs.
  */
 import type { Env } from "../env";
+import { dmPlainText, logDm, type DmMeta } from "./dmLog";
 
 export class SlackApiError extends Error {
   constructor(public method: string, public code: string, public response: unknown) {
@@ -16,10 +17,15 @@ export type Block = Record<string, unknown>;
 export class SlackClient {
   // Default resolves the global fetch at call time (and never calls it with `this` bound to
   // the client, which Workers rejects with "Illegal invocation").
-  constructor(private token: string, private fetchImpl: typeof fetch = (input, init) => fetch(input, init)) {}
+  constructor(
+    private token: string,
+    private fetchImpl: typeof fetch = (input, init) => fetch(input, init),
+    /** Where postDm records DMs (dm_log). fromEnv sets it; clients built by hand don't log. */
+    private env?: Env,
+  ) {}
 
   static fromEnv(env: Env): SlackClient {
-    return new SlackClient(env.SLACK_BOT_TOKEN);
+    return new SlackClient(env.SLACK_BOT_TOKEN, undefined, env);
   }
 
   /** Call any Web API method with a JSON body (POST). Retries once on rate limit. */
@@ -74,9 +80,20 @@ export class SlackClient {
     return r.channel.id;
   }
 
-  async postDm(userId: string, text: string, blocks?: Block[]) {
-    const channel = await this.openDm(userId);
-    return this.postMessage(channel, text, blocks);
+  /**
+   * DM a user. Every DM (sent or failed) is recorded in dm_log with `meta` (what it was for), which
+   * the Activity feed can show. Throws like any other call if Slack refuses.
+   */
+  async postDm(userId: string, text: string, blocks?: Block[], meta: DmMeta = { kind: "other" }) {
+    try {
+      const channel = await this.openDm(userId);
+      const r = await this.postMessage(channel, text, blocks);
+      if (this.env) await logDm(this.env, { ...meta, userId, text: dmPlainText(text, blocks), ok: true });
+      return r;
+    } catch (e) {
+      if (this.env) await logDm(this.env, { ...meta, userId, text: dmPlainText(text, blocks), ok: false, error: (e as Error).message });
+      throw e;
+    }
   }
 
   getPermalink(channel: string, messageTs: string) {

@@ -119,10 +119,11 @@ export type ActivityKind =
   | "slip_verified"
   | "slip_paper"
   | "slip_rejected"
-  | "slip_cleared";
+  | "slip_cleared"
+  | "dm";
 
 export interface ActivityItem {
-  /** Unique across both logs, e.g. "r12" (RSVP) or "s5" (permission slip). */
+  /** Unique across the logs, e.g. "r12" (RSVP), "s5" (permission slip) or "d3" (bot DM). */
   key: string;
   id: number;
   at: number;
@@ -135,11 +136,14 @@ export interface ActivityItem {
   userId: string;
   userName: string;
   avatar: string | null;
-  eventId: string;
-  eventTitle: string;
+  /** null for bot DMs that aren't about an attendance event (e.g. Transport). */
+  eventId: string | null;
+  eventTitle: string | null;
   eventStart: number;
   /** Permission slip details (slip_* kinds only). by = admin email, null when the student uploaded. */
   slip: { files: number | null; note: string | null; by: string | null } | null;
+  /** Bot DM details (kind "dm" only): what it was for, the message, and whether Slack accepted it. */
+  dm: { kind: string; label: string; text: string; ok: boolean; error: string | null } | null;
 }
 
 export interface ActivityResponse {

@@ -7,6 +7,7 @@ import { Badge, ErrorBox } from "../components";
 import { fmtDate, fmtDateTime } from "../format";
 import { Checkbox, ListInput, NumberInput, Select, TextInput } from "./fields";
 import { appendItem, moveItem, removeItem, type Path } from "./yamlDoc";
+import type { NavNode } from "./SettingsNav";
 import { DAILY_SHUTTLE_DEFAULTS, dailyShuttleOf, newBusTemplate, newPickupLocation, newTransportRule, toggleIn, validTimeOfDay } from "./transportDefaults";
 
 const DUR_HINT = 'e.g. "90m", "2d"';
@@ -28,6 +29,22 @@ export interface TransportSettingsProps {
   yaml?: string;
 }
 
+/** Section nav entries for the transport settings (ids match the sections below). */
+export function transportNavNodes(t: any): NavNode[] {
+  return [
+    { id: "s-tr-messages", label: "Slack messages" },
+    { id: "s-tr-general", label: "General" },
+    { id: "s-tr-locations", label: "Pickup locations" },
+    { id: "s-tr-buses", label: "Bus templates" },
+    {
+      id: "s-tr-rules",
+      label: "Which events need transport",
+      children: arr(t?.rules).map((r, i) => ({ id: `s-tr-rule-${i}`, label: String(r?.id ?? `Rule ${i + 1}`) })),
+    },
+    { id: "s-tr-preview", label: "Preview matching events" },
+  ];
+}
+
 /** Editor for the `transport:` block (Windup Transport). */
 export function TransportSettingsEditor({ t, appOff, set, edit, yaml }: TransportSettingsProps) {
   const p = (...rest: Path): Path => ["transport", ...rest];
@@ -38,10 +55,12 @@ export function TransportSettingsEditor({ t, appOff, set, edit, yaml }: Transpor
 
   return (
     <>
-      <h2 id="transport-settings">Windup Transport</h2>
-      {appOff && <p className="muted small">Transport is switched off in Hub apps above. You can set it up here first; nothing runs until it's switched on.</p>}
+      <h2 className="settings-group" id="s-transport">
+        Windup Transport
+      </h2>
+      {appOff && <p className="muted small">Transport is switched off in Hub apps (under General). You can set it up here first; nothing runs until it's switched on.</p>}
 
-      <section className="card">
+      <section className="card" id="s-tr-messages">
         <h3>Slack messages</h3>
         <Checkbox
           label="Send Slack messages from Transport"
@@ -54,7 +73,7 @@ export function TransportSettingsEditor({ t, appOff, set, edit, yaml }: Transpor
         )}
       </section>
 
-      <section className="card">
+      <section className="card" id="s-tr-general">
         <h3>General</h3>
         <div className="grid-2">
           <ListInput
@@ -84,7 +103,7 @@ export function TransportSettingsEditor({ t, appOff, set, edit, yaml }: Transpor
         </div>
       </section>
 
-      <section className="card">
+      <section className="card" id="s-tr-locations">
         <h3>Pickup locations</h3>
         <p className="muted small">Places buses and carpools leave from. Bus templates point at one of these.</p>
         {locations.length === 0 && <p className="muted small">No pickup locations yet.</p>}
@@ -110,7 +129,7 @@ export function TransportSettingsEditor({ t, appOff, set, edit, yaml }: Transpor
         </button>
       </section>
 
-      <section className="card">
+      <section className="card" id="s-tr-buses">
         <h3>Bus templates</h3>
         <p className="muted small">Buses created automatically for each event a rule catches. Mentors can still add or change buses per event.</p>
         {templates.length === 0 && <p className="muted small">No bus templates yet.</p>}
@@ -193,7 +212,7 @@ export function TransportSettingsEditor({ t, appOff, set, edit, yaml }: Transpor
         </button>
       </section>
 
-      <section className="card">
+      <section className="card" id="s-tr-rules">
         <h3>Which events need transport</h3>
         <p className="muted small">
           Keyword rules, checked against every calendar event. The first rule that matches wins. Broad words like "event" can catch more than you mean: use “Preview matching events” and add
@@ -203,6 +222,7 @@ export function TransportSettingsEditor({ t, appOff, set, edit, yaml }: Transpor
         {rules.map((r, i) => (
           <RuleEditor
             key={i}
+            anchorId={`s-tr-rule-${i}`}
             r={r}
             index={i}
             count={rules.length}
@@ -222,7 +242,7 @@ export function TransportSettingsEditor({ t, appOff, set, edit, yaml }: Transpor
   );
 }
 
-function RuleEditor(props: { r: any; index: number; count: number; templates: any[]; set: (path: Path, value: unknown) => void; move: (to: number) => void; remove: () => void }) {
+function RuleEditor(props: { anchorId?: string; r: any; index: number; count: number; templates: any[]; set: (path: Path, value: unknown) => void; move: (to: number) => void; remove: () => void }) {
   const { r, index, count, templates, set } = props;
   const p = (...rest: Path): Path => ["transport", "rules", index, ...rest];
   const title = r?.id ?? `Rule ${index + 1}`;
@@ -230,7 +250,7 @@ function RuleEditor(props: { r: any; index: number; count: number; templates: an
   const buses: string[] = arr(r?.buses);
   const approval = r?.approval ?? {};
   return (
-    <details className="card type-card" open={count <= 2}>
+    <details className="card type-card" id={props.anchorId} open={count <= 2}>
       <summary>
         <span className="type-title">
           <span className="muted small">#{index + 1}</span> {title}
@@ -398,7 +418,7 @@ function TransportPreview({ yaml }: { yaml?: string }) {
     }
   };
   return (
-    <section className="card">
+    <section className="card" id="s-tr-preview">
       <div className="page-header">
         <h3>Preview matching events</h3>
         <button type="button" className="btn btn-small" disabled={state.loading} onClick={run}>

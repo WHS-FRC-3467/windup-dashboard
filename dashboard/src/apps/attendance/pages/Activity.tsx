@@ -8,21 +8,35 @@ import { dayStart, fmtDate, fmtDateTime } from "../../../format";
 const DAY = 86_400_000;
 const label = (s: string | null) => (s === "attending" ? "Attending" : s === "not_attending" ? "Not attending" : "—");
 
+/** Slack mrkdwn → readable text: <url|label> → label, <url> → url, *bold* / _italic_ / ~strike~ markers dropped. */
+export function slackToPlain(s: string): string {
+  return s
+    .replace(/<(?:https?:|mailto:)[^|>]*\|([^>]+)>/g, "$1")
+    .replace(/<((?:https?:|mailto:)[^>]+)>/g, "$1")
+    .replace(/(^|[\s(])[*_~]([^*_~\n]+)[*_~](?=[\s).,!?:;]|$)/gm, "$1$2")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&");
+}
+
 export function ActivityPage() {
   const [params, setParams] = useSearchParams();
   const user = params.get("user") ?? "";
   const event = params.get("event") ?? "";
   const from = params.get("from") ?? "";
   const to = params.get("to") ?? "";
+  // Bot DMs are hidden unless ticked (kept in the URL like the other filters; nothing is saved).
+  const dms = params.get("dms") === "1";
 
   const query = useMemo(() => {
     const q = new URLSearchParams();
+    if (dms) q.set("dms", "1");
     if (user) q.set("user", user);
     if (event) q.set("event", event);
     if (from) q.set("from", String(dayStart(from)));
     if (to) q.set("to", String(dayStart(to) + DAY));
     return q.toString();
-  }, [user, event, from, to]);
+  }, [user, event, from, to, dms]);
 
   const [items, setItems] = useState<ActivityItem[]>([]);
   const [next, setNext] = useState<string | null>(null);
@@ -117,6 +131,9 @@ export function ActivityPage() {
           <span>To</span>
           <input type="date" value={to} onChange={(e) => set("to", e.target.value)} />
         </label>
+        <label className="checkbox inline-check">
+          <input type="checkbox" checked={dms} onChange={(e) => set("dms", e.target.checked ? "1" : "")} /> Show bot DMs
+        </label>
         {hasFilters && (
           <button type="button" className="btn btn-small btn-ghost" onClick={() => setParams({}, { replace: true })}>
             Clear filters
@@ -134,6 +151,9 @@ export function ActivityPage() {
           {items.map((a) => (
             <li key={a.key} className={`feed-item feed-${a.kind}`}>
               <Avatar src={a.avatar} name={a.userName} />
+              {a.dm ? (
+                <DmItem a={a} />
+              ) : (
               <div className="feed-text">
                 <div>
                   <Link to={`/attendance/people/${encodeURIComponent(a.userId)}`}>
@@ -173,8 +193,7 @@ export function ActivityPage() {
                       tried to respond <strong>{label(a.action)}</strong> after responses closed for{" "}
                     </>
                   )}
-                  <Link to={`/attendance/events/${encodeURIComponent(a.eventId)}`}>{a.eventTitle}</Link>
-                  {a.eventStart > 0 && <span className="muted"> ({fmtDate(a.eventStart)})</span>}
+                  <EventLink a={a} />
                 </div>
                 <div className="muted small">
                   <time dateTime={new Date(a.at).toISOString()}>{fmtDateTime(a.at)}</time>
@@ -189,6 +208,7 @@ export function ActivityPage() {
                   )}
                 </div>
               </div>
+              )}
             </li>
           ))}
         </ol>
@@ -201,5 +221,47 @@ export function ActivityPage() {
         </div>
       )}
     </>
+  );
+}
+
+function EventLink({ a }: { a: ActivityItem }) {
+  if (!a.eventId) return null;
+  return (
+    <>
+      <Link to={`/attendance/events/${encodeURIComponent(a.eventId)}`}>{a.eventTitle ?? a.eventId}</Link>
+      {a.eventStart > 0 && <span className="muted"> ({fmtDate(a.eventStart)})</span>}
+    </>
+  );
+}
+
+/** A DM the bot sent (or failed to send): what it was for and the message itself. */
+function DmItem({ a }: { a: ActivityItem }) {
+  const dm = a.dm!;
+  return (
+    <div className="feed-text">
+      <div>
+        🤖 Bot {dm.ok ? "sent" : "couldn't send"}{" "}
+        <Link to={`/attendance/people/${encodeURIComponent(a.userId)}`}>
+          <strong>{a.userName}</strong>
+        </Link>{" "}
+        a DM: <strong>{dm.label}</strong>
+        {a.eventId && (
+          <>
+            {" "}
+            for <EventLink a={a} />
+          </>
+        )}
+      </div>
+      <blockquote className="dm-text">{slackToPlain(dm.text)}</blockquote>
+      <div className="muted small">
+        <time dateTime={new Date(a.at).toISOString()}>{fmtDateTime(a.at)}</time>
+        {!dm.ok && (
+          <>
+            {" "}
+            <Badge tone="bad">Not delivered</Badge> <span className="mono">{dm.error}</span>
+          </>
+        )}
+      </div>
+    </div>
   );
 }

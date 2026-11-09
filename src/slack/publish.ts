@@ -135,7 +135,7 @@ export async function announceCancellation(
   let dmed = 0;
   for (const r of attending) {
     try {
-      await client.postDm(r.user_id, text);
+      await client.postDm(r.user_id, text, undefined, { kind: "event_cancelled", eventId });
       dmed++;
     } catch (e) {
       console.error(`announceCancellation: DM to ${r.user_id} failed`, e);

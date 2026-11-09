@@ -17,8 +17,8 @@ export function HubAppsEditor(props: { apps: readonly { id: string; name: string
   const extra = Object.keys(props.raw?.hub?.apps ?? {}).filter((id) => !ids.has(id));
   const list = [...props.apps, ...extra.map((id) => ({ id, name: id, description: "Not an app this dashboard knows about." }))];
   return (
-    <section className="card" aria-labelledby="hub-apps-h">
-      <h2 id="hub-apps-h">Hub apps</h2>
+    <section className="card" id="s-apps" aria-labelledby="hub-apps-h">
+      <h3 id="hub-apps-h">Hub apps</h3>
       <p className="muted small">Which apps are on for everyone. An app that's off is hidden from the dashboard and sends no Slack messages.</p>
       <ul className="hub-apps">
         {list.map((a) => {

@@ -83,27 +83,34 @@ const ACTIVITY_KIND_LABEL: Record<ActivityKind, string> = {
   slip_paper: "Paper permission slip received",
   slip_rejected: "Permission slip rejected",
   slip_cleared: "Permission slip cleared",
+  dm: "Bot DM",
 };
 
 exportRoutes.get("/activity.csv", async (c) => {
-  const q = queryParams(c, z.object({ from: TimeParam, to: TimeParam, user: OptString, event: OptString }));
+  const { dms, ...q } = queryParams(c, z.object({ from: TimeParam, to: TimeParam, user: OptString, event: OptString, dms: z.enum(["0", "1"]).optional() }));
   const cfg = await getConfig(c.env);
   const tz = cfg.timezone;
   const rows: Cell[][] = [];
   let before: string | undefined;
   // Page through everything in the range (capped to keep the Worker within limits).
   for (let i = 0; i < 50; i++) {
-    const page = await queryActivity(c.env, { ...q, limit: 500, before });
+    const page = await queryActivity(c.env, { ...q, dms: dms === "1", limit: 500, before });
     for (const a of page.items) {
       rows.push([
         fmt(tz, a.at),
         a.userName,
         a.userId,
-        a.eventTitle,
+        a.eventTitle ?? "",
         fmt(tz, a.eventStart),
-        ACTIVITY_KIND_LABEL[a.kind],
+        a.dm ? `${ACTIVITY_KIND_LABEL.dm}: ${a.dm.label}` : ACTIVITY_KIND_LABEL[a.kind],
         a.previous ? rsvpLabel(a.previous) : "",
-        a.action ? rsvpLabel(a.action) : a.slip?.files ? `${a.slip.files} photo${a.slip.files === 1 ? "" : "s"}` : (a.slip?.note ?? ""),
+        a.dm
+          ? `${a.dm.ok ? "" : `NOT SENT (${a.dm.error ?? "error"}): `}${a.dm.text}`
+          : a.action
+            ? rsvpLabel(a.action)
+            : a.slip?.files
+              ? `${a.slip.files} photo${a.slip.files === 1 ? "" : "s"}`
+              : (a.slip?.note ?? ""),
         a.slip?.by ?? a.source,
       ]);
     }

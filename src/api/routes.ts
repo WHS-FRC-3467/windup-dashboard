@@ -17,7 +17,7 @@ import { logSlip } from "../slips/log";
 import { recordCheckin } from "../checkin/record";
 import { ApiError, OptString, TimeParam, jsonBody, jsonErrorHandler, notFound, queryParams, sameOriginOnly } from "./http";
 import { DAY_MS, computePeopleStats, getEventDetail, listEventSummaries } from "./data";
-import { queryActivity } from "./activity";
+import { CURSOR_RE, queryActivity } from "./activity";
 import { configRoutes } from "./config";
 import { exportRoutes } from "./export";
 
@@ -289,12 +289,14 @@ export const ActivityQuery = z.object({
   from: TimeParam,
   to: TimeParam,
   limit: z.coerce.number().int().min(1).max(500).default(100),
-  before: z.string().regex(/^\d{1,15}_[rs]_\d{1,15}$/, "Invalid cursor").optional(),
+  before: z.string().regex(CURSOR_RE, "Invalid cursor").optional(),
+  /** "1" includes the bot's DMs (hidden by default). */
+  dms: z.enum(["0", "1"]).optional(),
 });
 
 apiRoutes.get("/activity", async (c) => {
-  const q = queryParams(c, ActivityQuery);
-  return c.json(await queryActivity(c.env, q));
+  const { dms, ...q } = queryParams(c, ActivityQuery);
+  return c.json(await queryActivity(c.env, { ...q, dms: dms === "1" }));
 });
 
 // ---------------------------------------------------------------------------
