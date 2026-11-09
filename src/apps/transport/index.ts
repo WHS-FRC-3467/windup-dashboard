@@ -12,6 +12,7 @@ import { transportApi } from "./api";
 import { parentPages } from "./parent";
 import { slackActions, slackViews } from "./slack";
 import { onRsvpChange, transportJobs } from "./jobs";
+import { cancelLinkedTEvents } from "./sync";
 
 export const transportApp: HubApp = {
   id: "transport",
@@ -21,4 +22,7 @@ export const transportApp: HubApp = {
   slack: { actions: slackActions, views: slackViews },
   jobs: transportJobs,
   onRsvpChange,
+  onEventCancelled: async (env, cfg, eventId) => {
+    await cancelLinkedTEvents(env, cfg, eventId);
+  },
 };

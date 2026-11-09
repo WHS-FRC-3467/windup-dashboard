@@ -2,7 +2,11 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { Hono } from "hono";
 
 vi.mock("../src/slack/roster", async (orig) => ({ ...(await orig<typeof import("../src/slack/roster")>()), getExpectedResponders: vi.fn(async () => []) }));
-vi.mock("../src/slack/publish", () => ({ publishEvent: vi.fn(async () => {}), refreshEventMessage: vi.fn(async () => {}) }));
+vi.mock("../src/slack/publish", () => ({
+  publishEvent: vi.fn(async () => {}),
+  refreshEventMessage: vi.fn(async () => {}),
+  announceCancellation: vi.fn(async () => ({ dmed: 0, postError: null })),
+}));
 vi.mock("../src/slack/jobs", () => ({ notifyResponsesReopened: vi.fn(async () => 0) }));
 vi.mock("../src/jobs/preview", () => ({ previewMatches: vi.fn(async () => []) }));
 vi.mock("../src/slips/index", () => ({ promptForSlip: vi.fn(async () => {}), notifySlipVerified: vi.fn(async () => true) }));
@@ -290,7 +294,7 @@ describe("people stats", () => {
     void e4;
     await respond(e1, "U1", "attending", base - 5 * DAY);
     await checkin(e1, "U1", base);
-    await checkin(e3, "U1", base + 8 * DAY); // cancelled: no hours, not eligible
+    await checkin(e3, "U1", base + 8 * DAY); // cancelled: no hours, no check-in count, not eligible
     await respond(future, "U1", "attending", base);
     // U2 never did anything: no attendance rate yet.
     // U3 is not expected but walked in to E2.
@@ -298,7 +302,7 @@ describe("people stats", () => {
 
     const { people } = (await (await call("/api/people", { as: VIEWER })).json()) as any;
     const by = Object.fromEntries(people.map((p: any) => [p.userId, p]));
-    expect(by.U1).toMatchObject({ hours: 2, checkins: 2, responses: 2, attending: 2, eligibleEvents: 2, attendedEligible: 1, attendanceRate: 0.5 });
+    expect(by.U1).toMatchObject({ hours: 2, checkins: 1, responses: 2, attending: 2, eligibleEvents: 2, attendedEligible: 1, attendanceRate: 0.5 });
     expect(by.U2).toMatchObject({ hours: 0, eligibleEvents: 0, attendanceRate: null });
     expect(by.U3).toMatchObject({ hours: 3, eligibleEvents: 1, attendanceRate: 1 });
 
@@ -313,7 +317,7 @@ describe("people stats", () => {
     expect((await call("/api/people/UNKNOWN", { as: VIEWER })).status).toBe(404);
 
     const csv = await (await call(`/api/export/hours.csv?from=${base - DAY}&to=${now}`, { as: VIEWER })).text();
-    expect(csv).toContain("U1,,2,2,2,50,");
+    expect(csv).toContain("U1,,2,1,2,50,");
   });
 });
 

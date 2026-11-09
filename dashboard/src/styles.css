@@ -871,6 +871,19 @@ textarea {
   border: 1px solid var(--border);
   border-radius: var(--radius);
 }
+.cancel-panel {
+  border-color: var(--bad);
+}
+.cancel-panel h2 {
+  margin-top: 0;
+}
+.cancel-panel ul {
+  margin: 0 0 12px;
+  padding-left: 1.2em;
+}
+.cancel-panel input[type="text"] {
+  max-width: 420px;
+}
 .btn-row {
   display: flex;
   gap: 8px;

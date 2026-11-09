@@ -15,9 +15,12 @@
  *  - If listing ANY calendar fails, the whole sync is skipped this tick (no disappearance or
  *    blackout decisions on partial data — a missing blackout entry would wrongly reinstate).
  *  - Blackout entries (see ./blackout.ts) are never events: an existing row for one is treated
- *    like a cancelled event. Events of a type starting on a blacked-out local date: unpublished ->
+ *    like a cancelled event.
+ *    Events of a type starting on a blacked-out local date: unpublished ->
  *    not inserted / row deleted; published -> status='cancelled', change_note=<reason>,
  *    announceCancellation once. Removing the blackout reinstates the published event.
+ *  - Events an admin cancelled on the dashboard (cancelled_by set, src/slack/cancel.ts) are
+ *    skipped entirely: the calendar never reinstates or edits them until an admin reinstates.
  */
 import type { Env } from "../env";
 import type { AppConfig } from "../config/schema";
@@ -120,6 +123,10 @@ async function syncOne(
   s: SyncSummary,
   blackouts: BlackoutMap,
 ): Promise<void> {
+  // Cancelled by an admin on the dashboard: the calendar can't reinstate or change it
+  // (an admin reinstates it from the dashboard; the next sync then catches up on details).
+  if (row?.cancelled_by) return;
+
   const published = !!row?.published_at;
 
   // Blackout entries are never events themselves; treat an existing row for one as cancelled.

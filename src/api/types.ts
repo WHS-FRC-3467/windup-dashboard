@@ -102,6 +102,9 @@ export interface EventDetail extends EventSummary {
   responsesOverride: { state: "open" | "closed"; by: string | null; at: number | null } | null;
   /** Reopened by an admin after the scheduled lock passed. */
   reopened: boolean;
+  /** Email of the admin who cancelled it on the dashboard (null if not cancelled, or cancelled on the calendar). */
+  cancelledBy: string | null;
+  cancelledAt: number | null;
   window: { opensAt: number; closesAt: number; lateAfter: number } | null;
   people: EventPerson[];
 }
@@ -283,4 +286,16 @@ export interface StudentOverview {
 export interface StudentRsvpResult {
   result: "recorded" | "locked" | "cancelled" | "not_found";
   event: StudentEvent | null;
+}
+
+export interface CancelEventResult {
+  ok: true;
+  /** The event had a Slack post (only then are attendees DMed). */
+  published: boolean;
+  notified: number;
+  /** People who said they'd attend; notified < attending means some DMs failed. */
+  attending: number;
+  /** DMs were skipped because the event already ended. */
+  dmsSkipped: boolean;
+  slackError: string | null;
 }

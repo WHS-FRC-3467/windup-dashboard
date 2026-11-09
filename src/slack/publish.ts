@@ -7,7 +7,7 @@ import { getEvent, isLocked, isReopened, listResponses } from "../db/rsvp";
 import { eventFingerprint } from "../lib/fingerprint";
 import { formatWhen } from "../lib/time";
 import { SlackClient, type Block } from "./api";
-import { buildEventBlocks, buildRepostedBlocks, cancelledText, toPanelMessage } from "./blocks";
+import { buildEventBlocks, buildRepostedBlocks, cancelledText, esc, toPanelMessage } from "./blocks";
 import { getExpectedResponders } from "./roster";
 
 /** Permission slip deadline for an event, or null if its type doesn't require a slip. */
@@ -104,24 +104,42 @@ export async function refreshEventMessage(env: Env, eventId: string): Promise<vo
   await env.DB.prepare("UPDATE events SET fingerprint = ?1 WHERE id = ?2").bind(eventFingerprint(ev), eventId).run();
 }
 
-/** Mark the post CANCELLED (strike-through, buttons removed) and DM everyone who said they'd attend. */
-export async function announceCancellation(env: Env, eventId: string): Promise<void> {
+/**
+ * Mark the post CANCELLED (strike-through, buttons removed) and DM everyone who said they'd attend
+ * (unless notify is false). The DMs go out even if the post can't be updated.
+ * Returns how many DMs were sent, how many people were attending, and the post-update error, if any. No-op if unpublished.
+ */
+export async function announceCancellation(
+  env: Env,
+  eventId: string,
+  opts: { notify?: boolean } = {},
+): Promise<{ dmed: number; attending: number; postError: string | null }> {
   const ev = await getEvent(env, eventId);
-  if (!ev?.message_ts || !ev.channel_id) return;
+  if (!ev?.message_ts || !ev.channel_id) return { dmed: 0, attending: 0, postError: null };
   const cfg = await getConfig(env);
   const client = SlackClient.fromEnv(env);
   const cancelled: EventRow = { ...ev, status: "cancelled" };
-  const msg = await renderEventMessage(env, cfg, cancelled);
-  await client.updateMessage(ev.channel_id, ev.message_ts, msg.text, msg.blocks, { attachments: msg.attachments });
+  let postError: string | null = null;
+  try {
+    const msg = await renderEventMessage(env, cfg, cancelled);
+    await client.updateMessage(ev.channel_id, ev.message_ts, msg.text, msg.blocks, { attachments: msg.attachments });
+  } catch (e) {
+    postError = (e as Error).message;
+    console.error(`announceCancellation: could not update the post for ${eventId}`, e);
+  }
+  const attending = (await listResponses(env, eventId)).filter((r) => r.status === "attending");
+  if (opts.notify === false) return { dmed: 0, attending: attending.length, postError };
 
   let text = cancelledText(ev.title, formatWhen(cfg.timezone, ev.start_at, ev.end_at, !!ev.all_day));
-  if (ev.change_note) text += ` Reason: ${ev.change_note}`;
-  const attending = (await listResponses(env, eventId)).filter((r) => r.status === "attending");
+  if (ev.change_note) text += ` Reason: ${esc(ev.change_note)}`;
+  let dmed = 0;
   for (const r of attending) {
     try {
       await client.postDm(r.user_id, text);
+      dmed++;
     } catch (e) {
       console.error(`announceCancellation: DM to ${r.user_id} failed`, e);
     }
   }
+  return { dmed, attending: attending.length, postError };
 }

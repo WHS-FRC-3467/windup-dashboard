@@ -84,6 +84,11 @@ and `npm run build`; these are exactly what the deploy workflow runs.
   `/api/<id>` and pages 404, its jobs and Slack handlers are skipped (`src/apps/index.ts`).
 - **RSVP side effects** → `afterRsvpChange()` in `src/slack/rsvpClick.ts` (refresh post, slip
   prompt, then every app's `onRsvpChange`). Use it for any new place that records an RSVP.
+- **Cancelling** → calendar cancellations go through `cancelPublished` in `src/jobs/sync.ts`; admin
+  cancels from the dashboard (`POST /api/events/:id/cancel`, `/reinstate`) go through
+  `src/slack/cancel.ts`, which sets `cancelled_by` (sync then skips the row), reuses
+  `announceCancellation`, and calls every app's `onEventCancelled`. Anything that counts attendance must
+  skip `status = 'cancelled'` events (check-in rows are kept so reinstating restores them).
 - **Config flow** → Settings page saves to D1 (applies immediately) **and commits
   `config/config.yaml` to GitHub**, which triggers a deploy. Editing the YAML in the repo works
   too; on deploy the bundled file replaces the active config if its hash changed.

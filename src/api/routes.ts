@@ -11,6 +11,7 @@ import { getConfig } from "../config/load";
 import { getEvent, isLocked, lockTime } from "../db/rsvp";
 import { publishEvent, refreshEventMessage } from "../slack/publish";
 import { notifyResponsesReopened } from "../slack/jobs";
+import { CANCEL_REASON_MAX, cancelEvent, reinstateEvent } from "../slack/cancel";
 import { notifySlipVerified, promptForSlip } from "../slips/index";
 import { logSlip } from "../slips/log";
 import { recordCheckin } from "../checkin/record";
@@ -133,13 +134,59 @@ apiRoutes.post("/events/:id/responses", requireAdmin, async (c) => {
   return c.json({ ok: true, override, locked: isLocked(cfgNow, fresh, Date.now()), notified, slackError });
 });
 
+/**
+ * Cancel an event from the dashboard: closes responses, marks the Slack post cancelled, DMs everyone
+ * attending (only if the event hasn't ended), cancels linked transport, and drops the event from
+ * hours / check-in stats. Calendar sync won't undo it; POST /reinstate does.
+ */
+const CancelBody = z.object({ reason: z.string().max(CANCEL_REASON_MAX).optional() });
+
+apiRoutes.post("/events/:id/cancel", requireAdmin, async (c) => {
+  const user = c.get("user")!;
+  const id = c.req.param("id");
+  const { reason } = await jsonBody(c, CancelBody);
+  const ev = await loadEvent(c, id);
+  if (ev.status === "cancelled") throw new ApiError(400, "cancelled", "This event is already cancelled.");
+  const now = Date.now();
+  const notify = ev.end_at > now;
+  let r;
+  try {
+    r = await cancelEvent(c.env, ev, { by: user.email, reason, notify, now });
+  } catch (e) {
+    if ((e as Error).message === "already_cancelled") throw new ApiError(400, "cancelled", "This event is already cancelled.");
+    throw e;
+  }
+  await audit(c.env, user.email, "event_cancel", { eventId: id, reason: reason?.trim() || null, notified: r.dmed, attending: r.attending, slackError: r.slackError });
+  return c.json({ ok: true, published: !!ev.message_ts, notified: r.dmed, attending: r.attending, dmsSkipped: !notify, slackError: r.slackError });
+});
+
+apiRoutes.post("/events/:id/reinstate", requireAdmin, async (c) => {
+  const user = c.get("user")!;
+  const id = c.req.param("id");
+  const ev = await loadEvent(c, id);
+  if (ev.status !== "cancelled") throw new ApiError(400, "not_cancelled", "This event isn't cancelled.");
+  if (!ev.cancelled_by) {
+    throw new ApiError(400, "calendar_cancelled", "This event was cancelled on Google Calendar. Restore it there and it will come back on the next sync.");
+  }
+  let r;
+  try {
+    r = await reinstateEvent(c.env, id);
+  } catch (e) {
+    if ((e as Error).message === "not_reinstatable") throw new ApiError(409, "not_reinstatable", "This event can't be reinstated.");
+    throw e;
+  }
+  await audit(c.env, user.email, "event_reinstate", { eventId: id, slackError: r.slackError });
+  return c.json({ ok: true, slackError: r.slackError });
+});
+
 const UserIdBody = z.object({ userId: z.string().regex(/^[A-Z0-9]+$/, "Slack user id, e.g. U0123ABCD") });
 
 apiRoutes.post("/events/:id/checkins", requireAdmin, async (c) => {
   const user = c.get("user")!;
   const id = c.req.param("id");
   const { userId } = await jsonBody(c, UserIdBody);
-  await loadEvent(c, id);
+  const ev = await loadEvent(c, id);
+  if (ev.status === "cancelled") throw new ApiError(400, "cancelled", "This event is cancelled.");
   const result = await recordCheckin(c.env, id, userId, Date.now(), "manual", user.email);
   if (result.kind === "not_found") throw notFound("Event not found.");
   await audit(c.env, user.email, "checkin_manual", { eventId: id, userId, result: result.kind });

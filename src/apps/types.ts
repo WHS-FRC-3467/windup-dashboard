@@ -78,4 +78,9 @@ export interface HubApp {
   jobs?: AppJob[];
   /** Called after an RSVP changes. Errors are logged, never thrown to the caller. */
   onRsvpChange?(env: Env, change: RsvpChange): Promise<void>;
+  /**
+   * An admin cancelled a Windup Attendance event (events.id) from the dashboard. Calendar
+   * cancellations don't call this; apps see those in their own sync. Errors are logged, never thrown.
+   */
+  onEventCancelled?(env: Env, cfg: AppConfig, eventId: string): Promise<void>;
 }
