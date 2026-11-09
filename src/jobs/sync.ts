@@ -30,6 +30,7 @@ import { matchEventType } from "../google/matching";
 import { eventFingerprint } from "../lib/fingerprint";
 import { formatWhen } from "../lib/time";
 import { refreshEventMessage, announceCancellation } from "../slack/publish";
+import { stripCancelledPrefix } from "../google/calendarEdit";
 import { blackoutFor, computeBlackouts, isBlackoutEntry, type BlackoutMap } from "./blackout";
 
 export interface SyncSummary {
@@ -53,7 +54,8 @@ type Details = Pick<EventRow, "title" | "start_at" | "end_at" | "location" | "de
 
 function detailsOf(ev: CalendarEvent): Details {
   return {
-    title: ev.title,
+    // A leftover "❌ CANCELLED: " from a dashboard cancel (e.g. the calendar edit on reinstate failed).
+    title: stripCancelledPrefix(ev.title),
     start_at: ev.start,
     end_at: ev.end,
     location: ev.location,

@@ -11,7 +11,11 @@ import { seedConfig, testConfig, TEST_CONFIG_YAML } from "./helpers/config";
 import type { AppEnv } from "../src/env";
 
 vi.mock("../src/google/auth", () => ({
-  SCOPES: { calendarRead: "https://www.googleapis.com/auth/calendar.readonly", drive: "https://www.googleapis.com/auth/drive" },
+  SCOPES: {
+    calendarRead: "https://www.googleapis.com/auth/calendar.readonly",
+    calendarEvents: "https://www.googleapis.com/auth/calendar.events",
+    drive: "https://www.googleapis.com/auth/drive",
+  },
   getGoogleAccessToken: vi.fn(async () => "test-token"),
   googleFetch: vi.fn(async (_env: unknown, _scopes: string[], url: string, init?: RequestInit) => fetch(url, init)),
 }));
@@ -279,5 +283,106 @@ hub:
       .run();
     await post(`/api/events/${id}/cancel`);
     expect(await env.DB.prepare("SELECT status FROM transport_events WHERE id = 't1'").first()).toMatchObject({ status: "scheduled" });
+  });
+});
+
+describe("Google Calendar edits (calendar_edits)", () => {
+  const yaml = `${TEST_CONFIG_YAML}
+calendar_edits:
+  enabled: true
+  act_as: admin@team3467.org
+`;
+  let cal: { summary: string; description?: string };
+  let calls: { method: string; url: string; body?: any }[];
+  let calFails: number | null;
+
+  /** fakeWorld plus a Google Calendar event (GET / PATCH). */
+  function withCalendar(): Slack {
+    const slack = fakeWorld();
+    const base = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input: any, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.url;
+      if (url.startsWith("https://www.googleapis.com/calendar/v3/calendars/cal%40test/events/")) {
+        const method = init?.method ?? "GET";
+        const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+        calls.push({ method, url, body });
+        if (calFails) return new Response("nope", { status: calFails });
+        if (method === "PATCH") cal = { ...cal, ...body };
+        return json(cal);
+      }
+      return base(input, init);
+    });
+    return slack;
+  }
+
+  beforeEach(async () => {
+    await seedConfig(env, yaml);
+    cal = { summary: "Team Meeting - WHS", description: "Bring safety glasses." };
+    calls = [];
+    calFails = null;
+  });
+
+  it("renames the calendar event as the act_as user, without emailing guests, and restores it on reinstate", async () => {
+    withCalendar();
+    const id = await insertEvent(env, published({ gcal_event_id: "abc_20261110T230000Z" }));
+    const r = (await (await post(`/api/events/${id}/cancel`, { reason: "Snow day" })).json()) as any;
+    expect(r.calendar).toEqual({ state: "updated" });
+    expect(cal).toEqual({ summary: "❌ CANCELLED: Team Meeting - WHS", description: "❌ Cancelled in Windup Dashboard: Snow day\n\nBring safety glasses." });
+    const patch = calls.find((c) => c.method === "PATCH")!;
+    expect(patch.url).toContain("/events/abc_20261110T230000Z?sendUpdates=none");
+    // acted as the configured user with the calendar.events scope
+    const { googleFetch } = await import("../src/google/auth");
+    const edits = vi.mocked(googleFetch).mock.calls.filter((c) => String(c[2]).includes("/events/"));
+    expect(edits.length).toBeGreaterThan(0);
+    for (const c of edits) {
+      expect(c[1]).toEqual(["https://www.googleapis.com/auth/calendar.events"]);
+      expect(c[4]).toEqual({ subject: "admin@team3467.org" });
+    }
+
+    const audit = await env.DB.prepare("SELECT detail FROM audit_log WHERE action = 'event_cancel'").first();
+    expect(JSON.parse(audit.detail).calendar).toEqual({ state: "updated" });
+
+    const back = (await (await post(`/api/events/${id}/reinstate`)).json()) as any;
+    expect(back.calendar).toEqual({ state: "updated" });
+    expect(cal).toEqual({ summary: "Team Meeting - WHS", description: "Bring safety glasses." });
+  });
+
+  it("still cancels (and reinstates) when Google refuses, and says why", async () => {
+    const slack = withCalendar();
+    calFails = 403;
+    const id = await insertEvent(env, published());
+    await respond(id, "U1", "attending");
+    const r = (await (await post(`/api/events/${id}/cancel`)).json()) as any;
+    expect(r.calendar.state).toBe("failed");
+    expect(r.calendar.error).toContain("403");
+    expect((await eventRow(id)).status).toBe("cancelled");
+    expect(slack.dms).toHaveLength(1);
+    const back = (await (await post(`/api/events/${id}/reinstate`)).json()) as any;
+    expect(back.calendar.state).toBe("failed");
+    expect((await eventRow(id)).status).toBe("scheduled");
+  });
+
+  it("doesn't touch the calendar when switched off", async () => {
+    await seedConfig(env, TEST_CONFIG_YAML);
+    withCalendar();
+    const id = await insertEvent(env, published());
+    const r = (await (await post(`/api/events/${id}/cancel`)).json()) as any;
+    expect(r.calendar).toEqual({ state: "off" });
+    expect(calls).toHaveLength(0);
+    const d = (await (await call("GET", `/api/events/${id}`)).json()) as any;
+    expect(d.calendarEdits).toBe(false);
+  });
+
+  it("calendar sync ignores a leftover CANCELLED prefix after a reinstate", async () => {
+    const start = new Date(Date.now() + 2 * DAY);
+    start.setUTCHours(23, 0, 0, 0);
+    const end = new Date(start.getTime() + 2 * HOUR);
+    const id = await insertEvent(env, published({ gcal_event_id: "m1", title: "Team meeting", location: "Shop", start_at: start.getTime(), end_at: end.getTime() }));
+    const slack = fakeWorld([
+      { id: "m1", status: "confirmed", summary: "❌ CANCELLED: Team meeting", start: { dateTime: start.toISOString() }, end: { dateTime: end.toISOString() }, location: "Shop" },
+    ]);
+    await syncCalendars(env, testConfig(), new Date());
+    expect(await eventRow(id)).toMatchObject({ status: "scheduled", title: "Team meeting" });
+    expect(slack.updates).toHaveLength(0);
   });
 });

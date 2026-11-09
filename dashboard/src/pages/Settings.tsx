@@ -5,7 +5,7 @@ import { api, ApiError, errorMessage } from "../api";
 import { Badge, ErrorBox, Loading, PageHeader, useApi, useMe } from "../components";
 import { fmtDateTime } from "../format";
 import { appendItem, editYaml, moveItem, readRaw, removeItem, setPath, type Path } from "../settings/yamlDoc";
-import { ListInput, MultiIdPicker, NumberInput, TextInput, type PickOption } from "../settings/fields";
+import { Checkbox, ListInput, MultiIdPicker, NumberInput, TextInput, type PickOption } from "../settings/fields";
 import { EventTypeEditor } from "../settings/EventTypeEditor";
 import { HubAppsEditor } from "../settings/HubAppsEditor";
 import { TransportSettingsEditor } from "../settings/TransportSettingsEditor";
@@ -173,6 +173,23 @@ export function SettingsPage() {
               value={r.slips?.drive_parent_folder}
               onChange={(v) => set(["slips"], v ? { drive_parent_folder: v } : undefined)}
               hint="Per-event folders are created inside this folder."
+            />
+          </section>
+
+          <section className="card">
+            <h2>Google Calendar edits</h2>
+            <Checkbox
+              label="Mark events cancelled on Google Calendar"
+              checked={!!r.calendar_edits?.enabled}
+              onChange={(v) => set(["calendar_edits", "enabled"], v)}
+              hint="When an admin cancels an event on the dashboard, its calendar title becomes “❌ CANCELLED: …” with the reason at the top of the description. Reinstating puts it back. Guests aren't emailed."
+            />
+            <TextInput
+              label="Edit the calendar as"
+              value={r.calendar_edits?.act_as}
+              onChange={(v) => set(["calendar_edits", "act_as"], v || undefined)}
+              placeholder="admin@team3467.org"
+              hint="A Google account that can edit the team calendar. Needs domain-wide delegation of the calendar.events scope to the bot's service account (see docs/SETUP.md)."
             />
           </section>
 

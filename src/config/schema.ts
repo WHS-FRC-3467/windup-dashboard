@@ -227,8 +227,23 @@ export const AppConfig = z
       .default({}),
     /** Windup Transport settings. */
     transport: TransportConfig.default({}),
+    /**
+     * Edit Google Calendar when an admin cancels or reinstates an event on the dashboard: the title
+     * gets a "❌ CANCELLED: " prefix and the reason goes at the top of the description. Needs
+     * domain-wide delegation of the calendar.events scope to the service account, acting as
+     * `act_as` (a Workspace user who can edit the team calendar). Off by default.
+     */
+    calendar_edits: z
+      .object({
+        enabled: z.boolean().default(false),
+        act_as: z.string().email().optional(),
+      })
+      .default({}),
   })
   .superRefine((cfg, ctx) => {
+    if (cfg.calendar_edits.enabled && !cfg.calendar_edits.act_as) {
+      ctx.addIssue({ code: "custom", path: ["calendar_edits", "act_as"], message: "calendar_edits is on; set act_as to the Google account the bot edits the calendar as" });
+    }
     const ids = new Set<string>();
     cfg.event_types.forEach((t, i) => {
       if (ids.has(t.id)) ctx.addIssue({ code: "custom", path: ["event_types", i, "id"], message: `Duplicate id "${t.id}"` });

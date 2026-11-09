@@ -156,8 +156,15 @@ apiRoutes.post("/events/:id/cancel", requireAdmin, async (c) => {
     if ((e as Error).message === "already_cancelled") throw new ApiError(400, "cancelled", "This event is already cancelled.");
     throw e;
   }
-  await audit(c.env, user.email, "event_cancel", { eventId: id, reason: reason?.trim() || null, notified: r.dmed, attending: r.attending, slackError: r.slackError });
-  return c.json({ ok: true, published: !!ev.message_ts, notified: r.dmed, attending: r.attending, dmsSkipped: !notify, slackError: r.slackError });
+  await audit(c.env, user.email, "event_cancel", {
+    eventId: id,
+    reason: reason?.trim() || null,
+    notified: r.dmed,
+    attending: r.attending,
+    slackError: r.slackError,
+    calendar: r.calendar,
+  });
+  return c.json({ ok: true, published: !!ev.message_ts, notified: r.dmed, attending: r.attending, dmsSkipped: !notify, slackError: r.slackError, calendar: r.calendar });
 });
 
 apiRoutes.post("/events/:id/reinstate", requireAdmin, async (c) => {
@@ -175,8 +182,8 @@ apiRoutes.post("/events/:id/reinstate", requireAdmin, async (c) => {
     if ((e as Error).message === "not_reinstatable") throw new ApiError(409, "not_reinstatable", "This event can't be reinstated.");
     throw e;
   }
-  await audit(c.env, user.email, "event_reinstate", { eventId: id, slackError: r.slackError });
-  return c.json({ ok: true, slackError: r.slackError });
+  await audit(c.env, user.email, "event_reinstate", { eventId: id, slackError: r.slackError, calendar: r.calendar });
+  return c.json({ ok: true, slackError: r.slackError, calendar: r.calendar });
 });
 
 const UserIdBody = z.object({ userId: z.string().regex(/^[A-Z0-9]+$/, "Slack user id, e.g. U0123ABCD") });

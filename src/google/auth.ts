@@ -7,6 +7,8 @@ import { base64urlEncode } from "../lib/crypto";
 
 export const SCOPES = {
   calendarRead: "https://www.googleapis.com/auth/calendar.readonly",
+  /** Edit events. Used only with domain-wide delegation (acting as calendar_edits.act_as). */
+  calendarEvents: "https://www.googleapis.com/auth/calendar.events",
   drive: "https://www.googleapis.com/auth/drive",
 } as const;
 
@@ -30,9 +32,13 @@ export function serviceAccountEmail(env: Env): string {
   return (JSON.parse(env.GOOGLE_SERVICE_ACCOUNT_JSON) as ServiceAccountKey).client_email;
 }
 
-/** Get (and cache per isolate) an access token for the given scopes. */
-export async function getGoogleAccessToken(env: Env, scopes: string[]): Promise<string> {
-  const key = scopes.slice().sort().join(" ");
+/**
+ * Get (and cache per isolate) an access token for the given scopes. With `subject`, the service
+ * account acts as that Workspace user (domain-wide delegation, granted in the Admin console).
+ */
+export async function getGoogleAccessToken(env: Env, scopes: string[], subject?: string): Promise<string> {
+  const scope = scopes.slice().sort().join(" ");
+  const key = subject ? `${scope}\u0000${subject}` : scope;
   const cached = tokenCache.get(key);
   if (cached && cached.exp - 60_000 > Date.now()) return cached.token;
 
@@ -40,7 +46,9 @@ export async function getGoogleAccessToken(env: Env, scopes: string[]): Promise<
   const tokenUri = sa.token_uri ?? "https://oauth2.googleapis.com/token";
   const now = Math.floor(Date.now() / 1000);
   const header = base64urlEncode(JSON.stringify({ alg: "RS256", typ: "JWT" }));
-  const claims = base64urlEncode(JSON.stringify({ iss: sa.client_email, scope: key, aud: tokenUri, iat: now, exp: now + 3600 }));
+  const claims = base64urlEncode(
+    JSON.stringify({ iss: sa.client_email, ...(subject ? { sub: subject } : {}), scope, aud: tokenUri, iat: now, exp: now + 3600 }),
+  );
   const signingInput = `${header}.${claims}`;
   const pk = await crypto.subtle.importKey("pkcs8", pemToPkcs8(sa.private_key), { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"]);
   const sig = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", pk, new TextEncoder().encode(signingInput));
@@ -58,8 +66,8 @@ export async function getGoogleAccessToken(env: Env, scopes: string[]): Promise<
 }
 
 /** fetch() wrapper for Google APIs with service-account auth and JSON errors. */
-export async function googleFetch(env: Env, scopes: string[], url: string, init: RequestInit = {}): Promise<Response> {
-  const token = await getGoogleAccessToken(env, scopes);
+export async function googleFetch(env: Env, scopes: string[], url: string, init: RequestInit = {}, opts: { subject?: string } = {}): Promise<Response> {
+  const token = await getGoogleAccessToken(env, scopes, opts.subject);
   const headers = new Headers(init.headers);
   headers.set("authorization", `Bearer ${token}`);
   const res = await fetch(url, { ...init, headers });
