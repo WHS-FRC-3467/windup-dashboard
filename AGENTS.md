@@ -47,7 +47,8 @@ and `npm run build`; these are exactly what the deploy workflow runs.
 | `src/index.ts` | Hono app: routes + the 5-minute cron entry (`scheduled`) |
 | `src/apps/` | **Hub app registry.** `types.ts` is the app contract (`HubApp`: Slack action/view handlers, cron jobs, optional API at `/api/<id>`); `index.ts` lists apps and checks ids are unique; `attendance/` wires up Windup Attendance, whose code still lives in the folders below |
 | `src/config/schema.ts` | **The config schema (zod)**, shared by Worker, dashboard and CI. Defaults live here. |
-| `src/config/load.ts` | Active config: D1 `config` table, refreshed from the bundled `config/config.yaml` when a deploy changes it |
+| `src/config/load.ts` | Active config: D1 `config` table, refreshed from the bundled `config/config.yaml` when a deploy changes it, plus the private people lists |
+| `src/config/people.ts` | People lists (access, transport coordinators) kept out of the public YAML |
 | `src/db/` | Row types, RSVP recording and lock logic (`recordRsvp`, `isLocked`, `effectiveLockTime`) |
 | `src/slack/` | Slack Web API client, Block Kit messages, button/modal handling, reminders, roster |
 | `src/google/` | Service-account auth (WebCrypto JWT), Calendar listing, event matching, Drive uploads |
@@ -94,6 +95,13 @@ and `npm run build`; these are exactly what the deploy workflow runs.
 - **Config flow** → Settings page saves to D1 (applies immediately) **and commits
   `config/config.yaml` to GitHub**, which triggers a deploy. Editing the YAML in the repo works
   too; on deploy the bundled file replaces the active config if its hash changed.
+- **People lists stay private** → the repo is public, so `access.admins`, `access.viewers` and
+  `transport.coordinators` (emails) are kept in the D1 table `private_people`, not in the committed
+  YAML. `getActiveConfig` merges them in (the Settings page sees and edits them as usual);
+  `saveActiveConfig` stores them there and empties them in the YAML it stores and commits
+  (`src/config/people.ts`). Lists written in the repo YAML are merged in too (first-admin bootstrap).
+  Never commit personal data (emails, names, phone numbers) to the repo; a new setting that holds
+  any belongs in `PEOPLE_PATHS` or another private table.
 
 ## Rules and conventions
 

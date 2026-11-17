@@ -193,10 +193,16 @@ export const AppConfig = z
     timezone: z.string().default("America/New_York"),
     /** Google Calendar ids to read. */
     calendars: z.array(z.string().min(1)).min(1),
-    access: z.object({
-      admins: z.array(z.string().email()).min(1),
-      viewers: z.array(z.string().email()).default([]),
-    }),
+    /**
+     * Dashboard sign-in (Google emails). Normally empty in config/config.yaml: the dashboard keeps
+     * these lists in a private D1 table and merges them in (src/config/people.ts).
+     */
+    access: z
+      .object({
+        admins: z.array(z.string().email()).default([]),
+        viewers: z.array(z.string().email()).default([]),
+      })
+      .default({}),
     roster: z
       .object({
         default_usergroups: z.array(z.string()).default([]),

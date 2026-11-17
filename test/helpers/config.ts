@@ -49,6 +49,8 @@ export async function seedConfig(env: any, yaml = TEST_CONFIG_YAML): Promise<voi
   )
     .bind(yaml, await sha256Hex(bundled), Date.now())
     .run();
+  // Start the private people store fresh, so the lists come from this YAML only.
+  await env.DB.prepare("DELETE FROM private_people").run();
   const { clearConfigCache } = await import("../../src/config/load");
   clearConfigCache();
 }

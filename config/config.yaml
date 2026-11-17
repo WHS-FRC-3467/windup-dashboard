@@ -12,13 +12,13 @@ timezone: America/New_York
 calendars:
   - c_22c32bfaa6f2de88588a11344c0a26c31ff11d551d82534087b3ee07073210a6@group.calendar.google.com
 
-# Who may sign in to the dashboard (Google accounts).
+# Who may sign in to the dashboard (Google accounts). Leave these lists empty here: this file
+# is public, so the dashboard keeps the emails in its private database and edits them on the
+# Settings page. Only on a brand-new install, put your own email in `admins` for the first
+# deploy; your first Settings save moves it into the database and removes it from this file.
 access:
-  admins:
-    - admin@team3467.org
-    - mentor@example.org
-    - mentor@example.org
-    - mentor@example.org
+  admins: []
+  viewers: []
 
 # Who is expected to respond. Members of these Slack user groups who have not
 # answered show as "No response" and get reminder DMs.
@@ -124,7 +124,8 @@ transport:
   # Slack DMs and messages from Transport. Keep this off while testing: the app works on the
   # dashboard but never messages anyone. Switch on when you're ready for students to be notified.
   send_messages: false
-  # Google emails of people who may manage transport without being admins.
+  # Google emails of people who may manage transport without being admins. Like the access
+  # lists above, these are kept in the dashboard's private database: edit them in Settings.
   coordinators: []
   pickup_locations:
     - id: whs

@@ -159,6 +159,7 @@ export function SettingsPage() {
 
           <section className="card" id="s-access">
             <h3>Dashboard access</h3>
+            <p className="muted small">These emails are kept privately in the dashboard's database. They are never written to the copy of the settings saved on GitHub.</p>
             <div className="grid-2">
               <ListInput label="Admins (can change settings, check-ins, slips)" lines value={r.access?.admins} onChange={(v) => set(["access", "admins"], v)} hint="Google account emails, one per line." />
               <ListInput label="Viewers (read-only)" lines value={r.access?.viewers} onChange={(v) => set(["access", "viewers"], v)} />

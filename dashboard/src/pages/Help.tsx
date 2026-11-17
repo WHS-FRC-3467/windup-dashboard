@@ -358,7 +358,8 @@ export function HelpPage() {
             changes, before you save.
           </li>
           <li>
-            Click <Ui>Save and commit</Ui>. The change takes effect right away and is also saved to the team's GitHub so there's a record of it.
+            Click <Ui>Save and commit</Ui>. The change takes effect right away and is also saved to the team's public GitHub so there's a record of it.
+            Email addresses (the access list and transport coordinators) are the exception: they stay private and are never put on GitHub.
           </li>
           <li>
             Changed your mind before saving? <Ui>Discard changes</Ui>.

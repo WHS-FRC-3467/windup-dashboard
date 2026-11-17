@@ -20,6 +20,7 @@ import { hubRoutes } from "../src/api/hub";
 import { authRoutes } from "../src/api/auth";
 import { csvCell, toCsv } from "../src/api/csv";
 import { base64ToUtf8, utf8ToBase64 } from "../src/api/github";
+import { peopleInYaml, withoutPeople } from "../src/config/people";
 import { recordRsvp } from "../src/db/rsvp";
 import { makeEnv, insertEvent } from "./helpers/d1";
 import { seedConfig, testConfig, TEST_CONFIG_YAML } from "./helpers/config";
@@ -428,11 +429,20 @@ describe("config save", () => {
     const put = calls[1];
     expect(put.method).toBe("PUT");
     expect(put.body).toMatchObject({ sha: "filesha1", branch: "main", message: `config: update from dashboard by ${ADMIN}`, committer: { name: "Windup Dashboard" } });
-    expect(base64ToUtf8(put.body.content)).toBe(NEW_YAML);
+    // Emails stay private: the committed and stored YAML have the people lists emptied.
+    const committed = base64ToUtf8(put.body.content);
+    expect(committed).toBe(withoutPeople(NEW_YAML));
+    expect(committed).not.toContain("@team3467.org");
+    expect(committed).toContain("# Ünïcödé comment ✓");
     const row = await env.DB.prepare("SELECT version, yaml, commit_url, updated_by FROM config WHERE id = 1").first();
-    expect(row).toMatchObject({ version: 2, yaml: NEW_YAML, updated_by: ADMIN, commit_url: "https://github.com/WHS-FRC-3467/windham-watcher/commit/c0ffee" });
+    expect(row).toMatchObject({ version: 2, yaml: committed, updated_by: ADMIN, commit_url: "https://github.com/WHS-FRC-3467/windham-watcher/commit/c0ffee" });
+    const priv = await env.DB.prepare("SELECT people FROM private_people WHERE id = 1").first<{ people: string }>();
+    expect(JSON.parse(priv!.people)).toEqual({ admins: [ADMIN], viewers: [VIEWER], coordinators: [] });
+    // The Settings page still sees (and can edit) the lists, and access still works.
     const cfg = (await (await call("/api/config", { as: ADMIN })).json()) as any;
+    expect(peopleInYaml(cfg.yaml)).toMatchObject({ admins: [ADMIN], viewers: [VIEWER] });
     expect(cfg.history[0]).toMatchObject({ version: 2, source: "dashboard", commitUrl: expect.stringContaining("c0ffee") });
+    expect((await call("/api/config", { as: VIEWER })).status).toBe(403);
     // The next save from the old version conflicts.
     expect((await call("/api/config", { method: "POST", body: { yaml: TEST_CONFIG_YAML, baseVersion: 1 }, as: ADMIN })).status).toBe(409);
   });
@@ -451,12 +461,12 @@ describe("config save", () => {
     const r = (await (await call("/api/config", { method: "POST", body: { yaml: NEW_YAML, baseVersion: 1 }, as: ADMIN })).json()) as any;
     expect(r).toMatchObject({ saved: true, version: 2, committed: false });
     expect(r.commitError).toMatch(/network down/);
-    githubMock({ putStatus: 401, repoYaml: NEW_YAML });
+    githubMock({ putStatus: 401, repoYaml: withoutPeople(NEW_YAML) });
     const third = NEW_YAML.replace("America/Chicago", "America/Denver");
     const r2 = (await (await call("/api/config", { method: "POST", body: { yaml: third, baseVersion: 2 }, as: ADMIN })).json()) as any;
     expect(r2).toMatchObject({ saved: true, version: 3, committed: false });
     expect(r2.commitError).toMatch(/401/);
-    expect(await env.DB.prepare("SELECT version, yaml FROM config").first()).toMatchObject({ version: 3, yaml: third });
+    expect(await env.DB.prepare("SELECT version, yaml FROM config").first()).toMatchObject({ version: 3, yaml: withoutPeople(third) });
   });
 
   it("creates the file when it doesn't exist in the repo", async () => {

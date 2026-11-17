@@ -82,6 +82,9 @@ slipLog("U03", "rejected", t("2026-10-14T18:00"), { note: "Parent signature miss
 
 // Local dashboard session for admin@team3467.org
 sql.push(insert("sessions", { id: "demo-admin-session", kind: "google", subject: "admin@team3467.org", name: "Demo Admin", created_at: now, expires_at: now + 7 * 86_400_000 }));
+// The repo config keeps the access lists empty; make the demo admin an admin in the private store.
+sql.push("DELETE FROM private_people;");
+sql.push(insert("private_people", { id: 1, people: JSON.stringify({ admins: ["admin@team3467.org"], viewers: [], coordinators: [] }), updated_by: "seed", updated_at: now }));
 
 mkdirSync(".wrangler", { recursive: true });
 writeFileSync(".wrangler/seed-demo.sql", sql.join("\n"));

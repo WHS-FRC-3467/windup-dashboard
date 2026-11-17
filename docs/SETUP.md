@@ -13,7 +13,8 @@ If you deploy to a different Cloudflare account or add a custom domain, substitu
 
 ## 1. GitHub repository
 
-1. Create `WHS-FRC-3467/windham-watcher` (private is fine) and push this folder to `main`.
+1. Create `WHS-FRC-3467/windham-watcher` (public or private) and push this folder to `main`.
+   The repo holds no personal data: dashboard access emails are kept in the database (see step 7).
 2. Optional: publish these docs with GitHub Pages: **Settings → Pages → Deploy from a branch → `main` / `/docs`**.
 
 ## 2. Cloudflare (Worker + database)
@@ -65,7 +66,7 @@ Create (or reuse) a project at <https://console.cloud.google.com> under the team
    Authorized redirect URI: `https://windham-watcher.team3467.workers.dev/auth/google/callback`
 3. Keep the client ID and secret for step 5.
 
-Who may sign in is controlled by `access.admins` / `access.viewers` in the config, not by Google.
+Who may sign in is controlled by the dashboard's access lists (Settings → Dashboard access), not by Google.
 
 ## 4. Slack app
 
@@ -109,9 +110,14 @@ For `GOOGLE_SERVICE_ACCOUNT_JSON`, paste the entire JSON key file contents on on
 
 ## 7. Configure
 
-Edit `config/config.yaml` (or sign in to <https://windham-watcher.team3467.workers.dev> as an admin and use **Settings**):
+**First admin.** The repo copy of the config keeps the access lists empty, because it's public.
+On a brand-new install, put your own Google email in `config/config.yaml → access.admins` and deploy.
+Sign in, open **Settings** and save once: the save moves every email into the dashboard's private
+database and commits the config with the lists empty again. From then on, add or remove admins,
+viewers and transport coordinators only on the Settings page.
+
+Then edit `config/config.yaml` (or, as an admin, use **Settings** on <https://windham-watcher.team3467.workers.dev>):
 - `calendars`: the team calendar id
-- `access.admins` / `access.viewers`: Google emails
 - `roster.default_usergroups`: Slack user group ids whose members should respond
 - each event type's `channel` (Slack channel id `C…`), match rules, publish schedule, reminders, lock, slips, check-in window
 
@@ -154,4 +160,4 @@ Slack needs a public URL for buttons; use `npx cloudflared tunnel --url http://l
 | "Google Calendar couldn't be updated: … unauthorized_client" on cancel | Domain-wide delegation is missing, not yet applied (wait up to an hour), or its scope isn't exactly `https://www.googleapis.com/auth/calendar.events`. |
 | "… events.get failed 404" / "403" on cancel | The `calendar_edits.act_as` account can't edit the team calendar, or the event belongs to another organizer's calendar. |
 | Settings save says "not committed" | `GITHUB_TOKEN` expired or lacks Contents write; the change is still active. Re-save after fixing. |
-| "Not on the access list" | Add the email to `access.admins` or `access.viewers`. |
+| "Not on the access list" | An admin adds the email on Settings → Dashboard access. If no admin can sign in, put an email in `access.admins` in `config/config.yaml` and deploy (lists in the file are added to the private ones), then save Settings once to move it out of the file. |
