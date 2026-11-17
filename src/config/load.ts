@@ -5,14 +5,20 @@
  * immediately). The repo copy (config/config.yaml) is bundled into the Worker at
  * deploy time. If the bundled file's hash differs from the last bundled hash we
  * applied, a deploy brought in a newer repo version, so it replaces the active config.
+ *
+ * People lists (access.admins, access.viewers, transport.coordinators) are email addresses,
+ * so they are stored apart in the private `private_people` table and never in the `config`
+ * row or the committed YAML (see src/config/people.ts).
  */
 import bundledYaml from "../../config/config.yaml";
 import type { Env } from "../env";
 import { sha256Hex } from "../lib/crypto";
+import { emptyPeople, mergePeople, peopleInYaml, withPeople, withoutPeople, type People } from "./people";
 import { parseConfigYaml, type AppConfig } from "./schema";
 
 export interface ActiveConfig {
   config: AppConfig;
+  /** The active YAML with the private people lists merged in (what the Settings page edits). */
   yaml: string;
   version: number;
   updatedBy: string | null;
@@ -43,6 +49,16 @@ export async function getActiveConfig(env: Env): Promise<ActiveConfig> {
   const bundledHash = await sha256Hex(bundledYaml);
   let row = await env.DB.prepare("SELECT yaml, version, repo_hash, updated_by, updated_at, commit_url FROM config WHERE id = 1").first<ConfigRow>();
 
+  // First run with the private store: copy the lists from the active config before a
+  // newer bundled config (without them) replaces it, so nobody loses access.
+  let people = await getPrivatePeople(env);
+  if (!people) {
+    people = row ? peopleInYaml(row.yaml) : emptyPeople();
+    await env.DB.prepare("INSERT OR IGNORE INTO private_people (id, people, updated_by, updated_at) VALUES (1, ?1, 'migration', ?2)")
+      .bind(JSON.stringify(people), Date.now())
+      .run();
+  }
+
   if (!row || row.repo_hash !== bundledHash) {
     const parsed = parseConfigYaml(bundledYaml);
     if (parsed.ok) {
@@ -69,11 +85,15 @@ export async function getActiveConfig(env: Env): Promise<ActiveConfig> {
     }
   }
 
-  const parsed = parseConfigYaml(row!.yaml);
+  // Lists written in the YAML itself (a fresh install's first admin) count too.
+  const inYaml = peopleInYaml(row!.yaml);
+  const merged = mergePeople(inYaml, people);
+  const yaml = JSON.stringify(merged) === JSON.stringify(inYaml) ? row!.yaml : withPeople(row!.yaml, merged);
+  const parsed = parseConfigYaml(yaml);
   if (!parsed.ok) throw new Error(`Active config is invalid:\n${parsed.errors.join("\n")}`);
   const value: ActiveConfig = {
     config: parsed.config,
-    yaml: row!.yaml,
+    yaml,
     version: row!.version,
     updatedBy: row!.updated_by,
     updatedAt: row!.updated_at,
@@ -87,14 +107,25 @@ export async function getConfig(env: Env): Promise<AppConfig> {
   return (await getActiveConfig(env)).config;
 }
 
+/** The private people lists, or null if the store hasn't been filled yet. */
+export async function getPrivatePeople(env: Env): Promise<People | null> {
+  const row = await env.DB.prepare("SELECT people FROM private_people WHERE id = 1").first<{ people: string }>();
+  if (!row) return null;
+  return mergePeople(emptyPeople(), { ...emptyPeople(), ...(JSON.parse(row.people) as Partial<People>) });
+}
+
 /**
- * Store a new active config (already validated) and record history.
+ * Store a new active config and record history. `yaml` is the full text from the Settings
+ * page, people lists included: the lists go to `private_people`, and the rest (with the
+ * lists emptied) is stored and returned as `publicYaml`, the text to commit.
  * The GitHub commit is done separately by the caller (src/api/config.ts) which then
  * calls `recordConfigCommit`.
  */
-export async function saveActiveConfig(env: Env, yaml: string, updatedBy: string): Promise<number> {
+export async function saveActiveConfig(env: Env, yaml: string, updatedBy: string): Promise<{ version: number; publicYaml: string }> {
   const parsed = parseConfigYaml(yaml);
   if (!parsed.ok) throw new Error(parsed.errors.join("\n"));
+  const people = peopleInYaml(yaml);
+  const publicYaml = withoutPeople(yaml);
   const now = Date.now();
   const cur = await env.DB.prepare("SELECT version FROM config WHERE id = 1").first<{ version: number }>();
   const version = (cur?.version ?? 0) + 1;
@@ -102,11 +133,15 @@ export async function saveActiveConfig(env: Env, yaml: string, updatedBy: string
     env.DB.prepare(
       `INSERT INTO config (id, yaml, version, updated_by, updated_at) VALUES (1, ?1, ?2, ?3, ?4)
        ON CONFLICT(id) DO UPDATE SET yaml = ?1, version = ?2, updated_by = ?3, updated_at = ?4, commit_sha = NULL, commit_url = NULL`,
-    ).bind(yaml, version, updatedBy, now),
-    env.DB.prepare("INSERT INTO config_history (yaml, version, source, updated_by, updated_at) VALUES (?1, ?2, 'dashboard', ?3, ?4)").bind(yaml, version, updatedBy, now),
+    ).bind(publicYaml, version, updatedBy, now),
+    env.DB.prepare("INSERT INTO config_history (yaml, version, source, updated_by, updated_at) VALUES (?1, ?2, 'dashboard', ?3, ?4)").bind(publicYaml, version, updatedBy, now),
+    env.DB.prepare(
+      `INSERT INTO private_people (id, people, updated_by, updated_at) VALUES (1, ?1, ?2, ?3)
+       ON CONFLICT(id) DO UPDATE SET people = ?1, updated_by = ?2, updated_at = ?3`,
+    ).bind(JSON.stringify(people), updatedBy, now),
   ]);
   clearConfigCache();
-  return version;
+  return { version, publicYaml };
 }
 
 export async function recordConfigCommit(env: Env, version: number, commitSha: string, commitUrl: string): Promise<void> {

@@ -2,6 +2,7 @@
   "name": "windham-watcher",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "description": "Windham Watcher: posts Google Calendar events to Slack with RSVP buttons, tracks attendance, check-ins and permission slips. Team 3467.",
   "type": "module",
   "scripts": {

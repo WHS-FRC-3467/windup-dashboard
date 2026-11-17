@@ -3,11 +3,12 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseConfigYaml, parseDuration, roleForEmail, audienceFor, eventTypeById } from "../src/config/schema";
 import { getConfig, saveActiveConfig, clearConfigCache } from "../src/config/load";
+import { mergePeople, peopleInYaml, withPeople, withoutPeople } from "../src/config/people";
 import { recordRsvp, isLocked } from "../src/db/rsvp";
 import { safeRedirect } from "../src/auth/session";
 import { hmacHex } from "../src/lib/crypto";
 import { makeEnv, insertEvent } from "./helpers/d1";
-import { testConfig, seedConfig } from "./helpers/config";
+import { testConfig, seedConfig, TEST_CONFIG_YAML } from "./helpers/config";
 
 describe("config schema", () => {
   it("accepts the shipped config/config.yaml", () => {
@@ -54,6 +55,60 @@ describe("config loading", () => {
     const bundled = readFileSync(join(__dirname, "..", "config", "config.yaml"), "utf8");
     await saveActiveConfig(env, bundled.replace("timezone: America/New_York", "timezone: America/Chicago"), "admin@team3467.org");
     expect((await getConfig(env)).timezone).toBe("America/Chicago");
+  });
+
+  it("keeps the repo copy free of personal emails", () => {
+    const bundled = readFileSync(join(__dirname, "..", "config", "config.yaml"), "utf8");
+    // Calendar ids and calendar_edits.act_as (a shared team account, not a person) are fine.
+    const allowed = (line: string, e: string) => e.endsWith("@group.calendar.google.com") || /^\s*act_as:/.test(line);
+    const found = bundled.split("\n").flatMap((line) => (line.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g) ?? []).filter((e) => !allowed(line, e)));
+    expect(found).toEqual([]);
+    expect(parseConfigYaml(bundled).ok).toBe(true);
+  });
+
+  it("moves the people lists of an existing install into the private store on first load", async () => {
+    const env = makeEnv();
+    // An install from before the private store: its active config row still holds the emails,
+    // and a deploy brings a newer bundled config without them.
+    await env.DB.prepare("INSERT INTO config (id, yaml, version, repo_hash, updated_by, updated_at) VALUES (1, ?1, 1, 'old', 'repo', 0)")
+      .bind(TEST_CONFIG_YAML)
+      .run();
+    clearConfigCache();
+    const cfg = await getConfig(env);
+    expect(cfg.slips?.drive_parent_folder).toBe("1zMT1lmTU1eZRwcEn7xR7ctX7pmkGUt9G"); // the bundled config replaced it
+    expect(roleForEmail(cfg, "admin@team3467.org")).toBe("admin");
+    expect(roleForEmail(cfg, "viewer@team3467.org")).toBe("viewer");
+    const row = await env.DB.prepare("SELECT yaml FROM config WHERE id = 1").first<{ yaml: string }>();
+    expect(peopleInYaml(row!.yaml)).toEqual({ admins: [], viewers: [], coordinators: [] });
+  });
+
+  it("merges lists written in the YAML with the private ones, and saves strip them", async () => {
+    const env = makeEnv();
+    await seedConfig(env);
+    await env.DB.prepare("INSERT INTO private_people (id, people, updated_at) VALUES (1, ?1, 0)")
+      .bind(JSON.stringify({ admins: ["mentor@team3467.org"], viewers: [], coordinators: [] }))
+      .run();
+    clearConfigCache();
+    let cfg = await getConfig(env);
+    expect(cfg.access.admins).toEqual(["admin@team3467.org", "mentor@team3467.org"]);
+
+    const { publicYaml } = await saveActiveConfig(env, TEST_CONFIG_YAML.replace("admins: [admin@team3467.org]", "admins: [Admin@Team3467.org]"), "admin@team3467.org");
+    expect(peopleInYaml(publicYaml)).toEqual({ admins: [], viewers: [], coordinators: [] });
+    cfg = await getConfig(env);
+    expect(cfg.access).toEqual({ admins: ["Admin@Team3467.org"], viewers: ["viewer@team3467.org"] }); // mentor was removed in Settings
+  });
+});
+
+describe("people lists", () => {
+  it("reads, merges and writes the lists, keeping comments", () => {
+    const yaml = "# top\naccess:\n  admins: [] # who\n  viewers: []\ncalendars: [a]\n";
+    const withList = withPeople(yaml, { admins: ["a@x.org"], viewers: [], coordinators: [] });
+    expect(withList).toContain("# top");
+    expect(peopleInYaml(withList)).toEqual({ admins: ["a@x.org"], viewers: [], coordinators: [] });
+    expect(withList).not.toContain("transport"); // empty lists aren't added where missing
+    expect(peopleInYaml(withoutPeople(withList)).admins).toEqual([]);
+    expect(mergePeople({ admins: ["A@x.org"], viewers: [], coordinators: [] }, { admins: ["a@x.org", "b@x.org"], viewers: [], coordinators: [] }).admins).toEqual(["A@x.org", "b@x.org"]);
+    expect(peopleInYaml("nope: [")).toEqual({ admins: [], viewers: [], coordinators: [] });
   });
 });
 

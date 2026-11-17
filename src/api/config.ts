@@ -70,10 +70,11 @@ configRoutes.post("/config", requireAdmin, async (c) => {
     });
   }
 
-  const version = await saveActiveConfig(c.env, yaml, user.email);
+  // People lists (emails) go to the private store; only the rest is stored and committed.
+  const { version, publicYaml } = await saveActiveConfig(c.env, yaml, user.email);
   await audit(c.env, user.email, "config_save", { version, baseVersion });
 
-  const commit = await commitConfig(c.env, cur.yaml, yaml, user.email);
+  const commit = await commitConfig(c.env, cur.yaml, publicYaml, user.email);
   let res: ConfigSaveResponse;
   if (commit.committed) {
     if (commit.sha && commit.url) await recordConfigCommit(c.env, version, commit.sha, commit.url);

@@ -118,6 +118,7 @@ describe("transport settings helpers", () => {
       appendItem(doc, ["transport", "bus_templates"], newBusTemplate(raw.transport.bus_templates, "pickup"));
       appendItem(doc, ["transport", "rules"], newTransportRule(raw.transport.rules));
       setPath(doc, ["transport", "rules", 1, "buses"], ["bus"]);
+      setPath(doc, ["access", "admins"], ["admin@team3467.org"]); // the repo copy keeps people lists empty
       setPath(doc, ["transport", "coordinators"], ["admin@team3467.org"]); // coordinators must be on the access list
     });
     expect(out).toContain("# Windup Transport");
