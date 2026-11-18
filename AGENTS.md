@@ -85,6 +85,8 @@ and `npm run build`; these are exactly what the deploy workflow runs.
   `/api/<id>` and pages 404, its jobs and Slack handlers are skipped (`src/apps/index.ts`).
 - **RSVP side effects** → `afterRsvpChange()` in `src/slack/rsvpClick.ts` (refresh post, slip
   prompt, then every app's `onRsvpChange`). Use it for any new place that records an RSVP.
+  A new check-in (QR or manual) records "attending" (source `checkin`, accepted after the lock and
+  logged late) unless they already said so: `attendFromCheckin` in `src/checkin/attend.ts`.
 - **Cancelling** → calendar cancellations go through `cancelPublished` in `src/jobs/sync.ts`; admin
   cancels from the dashboard (`POST /api/events/:id/cancel`, `/reinstate`) go through
   `src/slack/cancel.ts`, which sets `cancelled_by` (sync then skips the row), reuses

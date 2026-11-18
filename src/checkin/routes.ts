@@ -24,6 +24,7 @@ import { randomId } from "../lib/crypto";
 import { formatShort } from "../lib/time";
 import { makeQrToken, makeScanTicket, verifyQrToken, verifyScanTicket, type ScanTicket } from "./qr";
 import { checkinWindow, ensureSlackUser, recordCheckin } from "./record";
+import { attendFromCheckin, runAfterResponse } from "./attend";
 import { esc, LOGOUT_FORM, messagePage, page } from "./html";
 import { exchangeSlackCode, slackAuthorizeUrl, SlackSignInError } from "./slackOidc";
 
@@ -127,6 +128,10 @@ async function completeCheckin(c: Context<AppEnv>, session: SessionRow, ticket: 
   const r = await recordCheckin(c.env, ev.id, session.subject, ticket.scannedAt, "qr");
   if (r.kind === "not_found") return htmlResp(c, messagePage("❓", "Event not found", ["This event no longer exists."]), 404);
   await ensureSlackUser(c.env, session.subject, session.name);
+  if (r.kind === "recorded") {
+    const followUp = await attendFromCheckin(c.env, ev.id, session.subject, r.at);
+    if (followUp) await runAfterResponse(() => c.executionCtx, followUp);
+  }
   const who = session.name ?? session.subject;
   if (r.kind === "already") {
     return htmlResp(

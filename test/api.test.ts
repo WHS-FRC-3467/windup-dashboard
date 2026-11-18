@@ -216,6 +216,9 @@ describe("admin event actions", () => {
     expect(ci.status).toBe(200);
     const row = await env.DB.prepare("SELECT * FROM checkins WHERE event_id = ?1").bind(id).first();
     expect(row).toMatchObject({ user_id: "U9", method: "manual", by_email: ADMIN });
+    // A manual check-in also answers "attending" for them.
+    expect(await env.DB.prepare("SELECT status FROM responses WHERE event_id = ?1 AND user_id = 'U9'").bind(id).first("status")).toBe("attending");
+    expect(await env.DB.prepare("SELECT source FROM response_log WHERE event_id = ?1 AND user_id = 'U9'").bind(id).first("source")).toBe("checkin");
     expect((await call(`/api/events/${id}/checkins`, { method: "POST", body: { userId: "not valid" }, as: ADMIN })).status).toBe(400);
 
     expect((await call(`/api/events/${id}/checkins/U9`, { method: "DELETE", as: ADMIN })).status).toBe(200);

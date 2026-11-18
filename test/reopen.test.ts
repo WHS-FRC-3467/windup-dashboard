@@ -62,6 +62,28 @@ describe("admin response override", () => {
     expect(isLocked(cfg, { ...later, responses_override: "closed" as const, responses_override_at: now - 1 }, now)).toBe(true);
   });
 
+  it("after_start keeps responses open for a grace period after the start", async () => {
+    const graceYaml = TEST_CONFIG_YAML.replace("response_lock: { before_start: 0m }", "response_lock: { after_start: 15m }");
+    expect(graceYaml).not.toBe(TEST_CONFIG_YAML);
+    const parsed = parseConfigYaml(graceYaml);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    const g = parsed.config;
+    const start = Date.now();
+    const ev = { type_id: "meeting", start_at: start, end_at: start + 2 * HOUR };
+    expect(effectiveLockTime(g, ev)).toBe(start + 15 * 60_000);
+    expect(isLocked(g, ev, start + 10 * 60_000)).toBe(false);
+    expect(isLocked(g, ev, start + 15 * 60_000)).toBe(true);
+    // An answer 10 minutes in is accepted (and not flagged late); 20 minutes in is rejected.
+    await seedConfig(env, graceYaml);
+    const id = await insertEvent(env, ev);
+    expect(await recordRsvp(env, g, id, "U1", "attending", "channel", start + 10 * 60_000)).toMatchObject({ kind: "recorded", changed: true });
+    expect(await env.DB.prepare("SELECT late FROM response_log WHERE user_id = 'U1'").first("late")).toBe(0);
+    expect(await recordRsvp(env, g, id, "U1", "not_attending", "channel", start + 20 * 60_000)).toEqual({ kind: "locked" });
+    // Setting both directions is a config error.
+    expect(parseConfigYaml(TEST_CONFIG_YAML.replace("response_lock: { before_start: 0m }", "response_lock: { before_start: 1h, after_start: 15m }")).ok).toBe(false);
+  });
+
   it("reopen accepts late responses (flagged late), refreshes the post and can notify", async () => {
     const id = await insertEvent(env, {
       type_id: "competition",

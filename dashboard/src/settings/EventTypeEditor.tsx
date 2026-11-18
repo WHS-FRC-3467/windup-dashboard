@@ -27,6 +27,9 @@ export function EventTypeEditor({ anchorId, index, count, t, calendars, channels
   const mode: "weekly" | "lead_time" | undefined = t?.publish?.mode;
   const slip = t?.permission_slip;
   const lock = t?.response_lock;
+  // Locks after the start when after_start is set to more than zero.
+  const lockAfter = !!lock?.after_start && !/^0+[mhdw]$/.test(String(lock.after_start));
+  const lockAmount: string = String((lockAfter ? lock?.after_start : lock?.before_start) ?? "0m");
   const checkin = t?.checkin ?? {};
   const title = t?.name || t?.id || `Type ${index + 1}`;
 
@@ -148,9 +151,26 @@ export function EventTypeEditor({ anchorId, index, count, t, calendars, channels
             hint={DUR_HINT}
           />
           <div>
-            <Checkbox label="Close responses before the event" checked={!!lock} onChange={(v) => set(p("response_lock"), v ? { before_start: "0m" } : undefined)} />
+            <Checkbox label="Close responses at a set time" checked={!!lock} onChange={(v) => set(p("response_lock"), v ? { before_start: "0m" } : undefined)} />
             {lock && (
-              <TextInput label="Close this long before start" mono value={lock.before_start} onChange={(v) => set(p("response_lock", "before_start"), v)} hint='"0m" = at the start' />
+              <div className="grid-2">
+                <Select
+                  label="Close responses"
+                  value={lockAfter ? "after" : "before"}
+                  options={[
+                    { value: "before", label: "Before the start" },
+                    { value: "after", label: "After the start" },
+                  ]}
+                  onChange={(v) => set(p("response_lock"), v === "after" ? { after_start: lockAmount === "0m" ? "15m" : lockAmount } : { before_start: lockAmount })}
+                />
+                <TextInput
+                  label={lockAfter ? "This long after start" : "This long before start"}
+                  mono
+                  value={lockAmount}
+                  onChange={(v) => set(p("response_lock"), lockAfter ? { after_start: v } : { before_start: v })}
+                  hint={lockAfter ? '"15m" = answers can change until 15 minutes in' : '"0m" = at the start'}
+                />
+              </div>
             )}
           </div>
         </div>

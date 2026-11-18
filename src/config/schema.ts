@@ -74,8 +74,17 @@ export const EventType = z.object({
   audience: z.object({ usergroups: z.array(z.string()).min(1) }).optional(),
   publish: z.discriminatedUnion("mode", [WeeklyPublish, LeadTimePublish]),
   reminders: z.array(Reminder).default([]),
-  /** Responses close this long before start. Omit to never lock. "0m" = lock at start. */
-  response_lock: z.object({ before_start: Duration }).optional(),
+  /**
+   * When responses close: `before_start` before the start ("0m" = at the start), or `after_start`
+   * after it (a grace period, e.g. "15m" lets people change their answer early in a meeting).
+   * Use one of them. Omit the whole block to never lock.
+   */
+  response_lock: z
+    .object({ before_start: Duration.default("0m"), after_start: Duration.default("0m") })
+    .refine((l) => parseDuration(l.before_start) === 0 || parseDuration(l.after_start) === 0, {
+      message: "Set before_start or after_start, not both",
+    })
+    .optional(),
   permission_slip: z
     .object({
       required: z.boolean().default(true),

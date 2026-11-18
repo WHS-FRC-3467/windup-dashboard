@@ -15,6 +15,7 @@ import { CANCEL_REASON_MAX, cancelEvent, reinstateEvent } from "../slack/cancel"
 import { notifySlipVerified, promptForSlip } from "../slips/index";
 import { logSlip } from "../slips/log";
 import { recordCheckin } from "../checkin/record";
+import { attendFromCheckin, runAfterResponse } from "../checkin/attend";
 import { ApiError, OptString, TimeParam, jsonBody, jsonErrorHandler, notFound, queryParams, sameOriginOnly } from "./http";
 import { DAY_MS, computePeopleStats, getEventDetail, listEventSummaries } from "./data";
 import { CURSOR_RE, queryActivity } from "./activity";
@@ -196,6 +197,10 @@ apiRoutes.post("/events/:id/checkins", requireAdmin, async (c) => {
   if (ev.status === "cancelled") throw new ApiError(400, "cancelled", "This event is cancelled.");
   const result = await recordCheckin(c.env, id, userId, Date.now(), "manual", user.email);
   if (result.kind === "not_found") throw notFound("Event not found.");
+  if (result.kind === "recorded") {
+    const followUp = await attendFromCheckin(c.env, id, userId, result.at);
+    if (followUp) await runAfterResponse(() => c.executionCtx, followUp);
+  }
   await audit(c.env, user.email, "checkin_manual", { eventId: id, userId, result: result.kind });
   return c.json({ ok: true, result });
 });

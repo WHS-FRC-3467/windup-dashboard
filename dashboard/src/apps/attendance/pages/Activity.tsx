@@ -198,6 +198,7 @@ export function ActivityPage() {
                 <div className="muted small">
                   <time dateTime={new Date(a.at).toISOString()}>{fmtDateTime(a.at)}</time>
                   {a.source === "reminder_dm" && " · from reminder DM"}
+                  {a.source === "checkin" && " · set by check-in"}
                   {a.slip?.by && ` · by ${a.slip.by}`}
                   {a.kind === "slip_rejected" && a.slip?.note && <span className="block">“{a.slip.note}”</span>}
                   {a.kind === "rejected_late" && (

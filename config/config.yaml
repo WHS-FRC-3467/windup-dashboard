@@ -105,6 +105,8 @@ event_types:
       opens_before: 20m
       late_after: 60m
     counts_for_hours: true
+    # Answers close at the start. Use after_start (e.g. 15m) instead to let people
+    # change their answer for a little while after the meeting starts.
     response_lock:
       before_start: 0m
     audience:

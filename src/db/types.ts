@@ -2,7 +2,7 @@
 
 export type EventStatus = "scheduled" | "cancelled";
 export type RsvpStatus = "attending" | "not_attending";
-export type ResponseSource = "channel" | "reminder_dm" | "dashboard";
+export type ResponseSource = "channel" | "reminder_dm" | "dashboard" | "checkin";
 export type SlipStatus = "submitted" | "verified" | "rejected";
 export type ResponsesOverride = "open" | "closed";
 

@@ -21,7 +21,8 @@ type LockFields = Pick<EventRow, "type_id" | "start_at" | "end_at"> & Partial<Pi
 export function lockTime(cfg: AppConfig, ev: Pick<EventRow, "type_id" | "start_at">): number | null {
   const t = eventTypeById(cfg, ev.type_id);
   if (!t?.response_lock) return null;
-  return ev.start_at - parseDuration(t.response_lock.before_start);
+  const { before_start, after_start } = t.response_lock;
+  return ev.start_at - parseDuration(before_start ?? "0m") + parseDuration(after_start ?? "0m");
 }
 
 /**
@@ -63,6 +64,8 @@ export type RecordResult =
 /**
  * Record an RSVP click. Always writes a response_log row (rejected=1 when locked),
  * so the Activity tab shows late attempts too.
+ * `ignoreLock` is for answers the system records from facts (a check-in proves attendance):
+ * they're accepted after the lock and logged as late.
  */
 export async function recordRsvp(
   env: Env,
@@ -72,6 +75,7 @@ export async function recordRsvp(
   status: RsvpStatus,
   source: ResponseSource,
   now = Date.now(),
+  opts: { ignoreLock?: boolean } = {},
 ): Promise<RecordResult> {
   const ev = await getEvent(env, eventId);
   if (!ev) return { kind: "not_found" };
@@ -82,7 +86,8 @@ export async function recordRsvp(
     .first<{ status: RsvpStatus }>();
   const previous = prev?.status ?? null;
 
-  if (isLocked(cfg, ev, now)) {
+  const locked = isLocked(cfg, ev, now);
+  if (locked && !opts.ignoreLock) {
     await env.DB.prepare(
       "INSERT INTO response_log (event_id, user_id, action, previous, at, source, late, rejected) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, 1)",
     )
@@ -97,7 +102,7 @@ export async function recordRsvp(
   }
 
   // Accepted after the scheduled deadline because an admin reopened responses: flag as late.
-  const late = isReopened(cfg, ev, now) ? 1 : 0;
+  const late = locked || isReopened(cfg, ev, now) ? 1 : 0;
   await env.DB.batch([
     env.DB.prepare(
       `INSERT INTO responses (event_id, user_id, status, first_responded_at, responded_at) VALUES (?1, ?2, ?3, ?4, ?4)
