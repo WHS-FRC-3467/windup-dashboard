@@ -1,6 +1,6 @@
 # AGENTS.md: guide for coding agents working on Windup Dashboard
 
-Windup Dashboard (formerly Windham Watcher) is FRC Team 3467's (Windham Windup) team hub. It began
+Windup Dashboard is FRC Team 3467's (Windham Windup) team hub. It began
 as an attendance bot. It reads the team Google
 Calendar, posts events to Slack with **I will attend / I will not make it** buttons, logs every
 answer and change of answer, runs rotating-QR check-in, collects permission-slip photos into a

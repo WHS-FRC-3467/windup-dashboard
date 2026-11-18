@@ -1,5 +1,5 @@
 /**
- * Windup Attendance (formerly Windham Watcher): calendar → Slack RSVP posts, reminders,
+ * Windup Attendance: calendar → Slack RSVP posts, reminders,
  * response locks, permission slips and QR check-in.
  *
  * Its code still lives in the original folders (src/slack, src/jobs, src/slips, src/checkin,

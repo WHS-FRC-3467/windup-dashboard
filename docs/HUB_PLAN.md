@@ -5,7 +5,7 @@ _Companion plan: [TRANSPORT_PLAN.md](TRANSPORT_PLAN.md) (Windup Transport, the f
 
 ## 1. Goal
 
-Turn Windham Watcher from a single attendance tool into **Windup Dashboard**: one site, one
+Turn the single attendance bot into **Windup Dashboard**: one site, one
 sign-in, one Slack bot, with several **apps** inside it. Today's product is renamed
 **Windup Attendance** and becomes the first app. **Windup Transport** is the second. Later apps
 can be added without touching the others.
@@ -14,15 +14,15 @@ can be added without touching the others.
 
 | Area | Decision |
 |---|---|
-| Names | Hub: **Windup Dashboard**. Apps: **Windup Attendance** (formerly Windham Watcher), **Windup Transport**. |
+| Names | Hub: **Windup Dashboard**. Apps: **Windup Attendance**, **Windup Transport**. |
 | Student sign-in | Sign in with Slack; any member of the team workspace sees their own data. |
 | Parents | No sign-in. A **view-only page** reachable without logging in (see §4a). |
 
 ### Rename checklist
 
 - Visible text: page titles, sign-in card, top bar, `index.html` `<title>`, Slack app display
-  name and bot name (Slack app settings, manual), DM wording that says "Windham Watcher", docs.
-- **Not renamed** (renaming would break things for no visible gain): the GitHub repo, the Worker
+  name and bot name (Slack app settings, manual), DM wording that uses the old name, docs.
+- **Not renamed** (renaming would break things for no visible gain): the Worker
   name `windham-watcher` and its URL, the D1 database name, cookie names, `wrangler tail` commands.
   A custom domain (e.g. `dashboard.team3467.org`) can be added later without renaming the Worker.
 

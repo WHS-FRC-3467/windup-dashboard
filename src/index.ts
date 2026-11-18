@@ -1,5 +1,5 @@
 /**
- * Windup Dashboard Worker (formerly Windham Watcher) — Cloudflare Worker entry point.
+ * Windup Dashboard Worker — Cloudflare Worker entry point.
  * Apps (Windup Attendance, ...) are registered in src/apps/index.ts.
  *
  * Routes:
