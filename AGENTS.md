@@ -1,6 +1,7 @@
-# AGENTS.md: guide for coding agents working on Windup Dashboard (Windham Watcher)
+# AGENTS.md: guide for coding agents working on Windup Dashboard
 
-Windham Watcher is FRC Team 3467's (Windham Windup) attendance bot. It reads the team Google
+Windup Dashboard (formerly Windham Watcher) is FRC Team 3467's (Windham Windup) team hub. It began
+as an attendance bot. It reads the team Google
 Calendar, posts events to Slack with **I will attend / I will not make it** buttons, logs every
 answer and change of answer, runs rotating-QR check-in, collects permission-slip photos into a
 Shared Drive, and serves an admin/viewer dashboard. Product decisions and their rationale live in
@@ -19,9 +20,14 @@ updates the Slack post and may DM a slip prompt.
 The Slack app's display name is still "Windham Watcher" until it's renamed in Slack.
 
 **Production:** https://windham-watcher.team3467.workers.dev (Cloudflare Worker + D1), repo
-`WHS-FRC-3467/windham-watcher`. **Every push to `main` deploys to production** via
+`WHS-FRC-3467/windup-dashboard`. **Every push to `main` deploys to production** via
 `.github/workflows/deploy.yml` (validate config → typecheck → tests → build → D1 migrations →
 `wrangler deploy`). Treat `main` as live: real students get Slack DMs from this bot.
+
+**Names that still say `windham-watcher` on purpose:** the Cloudflare Worker name (it is the
+production URL that Slack and Google OAuth point at), the D1 database name (used by `wrangler d1`
+commands and the deploy workflow), the Google service account and the Slack bot's display name.
+Renaming any of them is a coordinated change outside the repo, so don't change them in code alone.
 
 ## Commands
 

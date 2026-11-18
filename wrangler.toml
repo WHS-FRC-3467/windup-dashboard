@@ -29,7 +29,7 @@ migrations_dir = "migrations"
 
 [vars]
 PUBLIC_BASE_URL = "https://windham-watcher.team3467.workers.dev"
-GITHUB_REPO = "WHS-FRC-3467/windham-watcher"
+GITHUB_REPO = "WHS-FRC-3467/windup-dashboard"
 GITHUB_BRANCH = "main"
 
 [observability]

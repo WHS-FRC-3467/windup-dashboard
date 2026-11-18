@@ -43,7 +43,7 @@ describe("settings YAML editing", () => {
       setPath(doc, ["event_types", 0, "publish", "lead"], "14d");
       setPath(doc, ["access", "viewers"], ["mentor@team3467.org"]);
     });
-    expect(out).toContain("# Windham Watcher configuration.");
+    expect(out).toContain("# Windup Dashboard configuration.");
     expect(out).toContain('"E-SIGNED FORMS"');
     expect(out).toContain("# First matching type wins");
     const r = parseConfigYaml(out);

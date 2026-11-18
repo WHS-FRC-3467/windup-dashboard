@@ -1,6 +1,6 @@
-# Windham Watcher — Implementation Plan
+# Windham Watcher (now Windup Dashboard) — Implementation Plan
 
-_Status: APPROVED (2026-11-04). Repo: WHS-FRC-3467/windham-watcher_
+_Status: APPROVED (2026-11-04). Repo: WHS-FRC-3467/windup-dashboard (was windham-watcher)_
 
 ## 1. Decisions so far
 

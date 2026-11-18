@@ -5,7 +5,7 @@ export interface Env {
 
   /** Public origin of this Worker, e.g. https://attendance.example.workers.dev (no trailing slash). */
   PUBLIC_BASE_URL: string;
-  /** "owner/repo" that holds config/config.yaml, e.g. WHS-FRC-3467/windham-watcher */
+  /** "owner/repo" that holds config/config.yaml, e.g. WHS-FRC-3467/windup-dashboard */
   GITHUB_REPO: string;
   GITHUB_BRANCH: string;
 

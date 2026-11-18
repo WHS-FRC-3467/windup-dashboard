@@ -1,4 +1,4 @@
-# Slack app manifest for Windham Watcher.
+# Slack app manifest for Windup Dashboard (the bot is still named "Windham Watcher" in Slack).
 # Create the app at https://api.slack.com/apps -> "Create New App" -> "From a manifest",
 # URLs point at the deployed Worker (https://windham-watcher.team3467.workers.dev); change them if you add a custom domain.
 display_information:

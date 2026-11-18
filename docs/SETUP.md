@@ -1,4 +1,4 @@
-# Windham Watcher — Setup Guide
+# Windup Dashboard — Setup Guide
 
 This guide takes you from nothing to a running bot. Budget about an hour. You need admin access to:
 the **WHS-FRC-3467** GitHub org, the team **Slack** workspace, the team **Google Workspace**
@@ -13,7 +13,7 @@ If you deploy to a different Cloudflare account or add a custom domain, substitu
 
 ## 1. GitHub repository
 
-1. Create `WHS-FRC-3467/windham-watcher` (public or private) and push this folder to `main`.
+1. Create `WHS-FRC-3467/windup-dashboard` (public or private) and push this folder to `main`.
    The repo holds no personal data: dashboard access emails are kept in the database (see step 7).
 2. Optional: publish these docs with GitHub Pages: **Settings → Pages → Deploy from a branch → `main` / `/docs`**.
 
@@ -47,7 +47,7 @@ Create (or reuse) a project at <https://console.cloud.google.com> under the team
 **APIs:** APIs & Services → Library → enable **Google Calendar API** and **Google Drive API**.
 
 **Service account (reads the calendar, uploads permission slips):**
-1. IAM & Admin → Service accounts → *Create*. Name it `windham-watcher`. No roles needed.
+1. IAM & Admin → Service accounts → *Create*. Name it `windup-dashboard` (the existing one is `windham-watcher`). No roles needed.
 2. Keys → *Add key* → JSON. Keep this file safe; it becomes the `GOOGLE_SERVICE_ACCOUNT_JSON` secret.
 3. **Calendar:** in Google Calendar, open the team calendar's *Settings and sharing* → *Share with specific people* → add the service account email with **See all event details**. Copy the **Calendar ID** from *Integrate calendar* into `config/config.yaml → calendars`.
 4. **Optional, marking dashboard cancels on the calendar** (`calendar_edits` in the config): the
@@ -61,7 +61,7 @@ Create (or reuse) a project at <https://console.cloud.google.com> under the team
 5. **Permission slips:** the "E-SIGNED FORMS" folder is in a Shared Drive. Open that Shared Drive → *Manage members* → add the service account email as **Content manager**. The bot creates one sub-folder per event automatically (e.g. `2027-03-06 District Competition`).
 
 **Dashboard sign-in (OAuth client):**
-1. APIs & Services → OAuth consent screen → User type **Internal** (only `@team3467.org` accounts) or **External** if some viewers use other Google accounts. App name "Windham Watcher".
+1. APIs & Services → OAuth consent screen → User type **Internal** (only `@team3467.org` accounts) or **External** if some viewers use other Google accounts. App name "Windup Dashboard".
 2. Credentials → *Create credentials* → OAuth client ID → **Web application**.
    Authorized redirect URI: `https://windham-watcher.team3467.workers.dev/auth/google/callback`
 3. Keep the client ID and secret for step 5.
@@ -85,7 +85,7 @@ Who may sign in is controlled by the dashboard's access lists (Settings → Dash
 
 GitHub → Settings → Developer settings → **Fine-grained tokens** → *Generate new token*:
 - Resource owner: **WHS-FRC-3467** (an org owner may need to approve it / allow fine-grained tokens)
-- Repository access: *Only select repositories* → `windham-watcher`
+- Repository access: *Only select repositories* → `windup-dashboard`
 - Permissions: **Contents → Read and write**
 - Expiration: up to a year — put a calendar reminder to rotate it.
 

@@ -389,7 +389,7 @@ function githubMock(opts: { repoYaml?: string; getStatus?: number; putStatus?: n
       return Response.json({ sha: "filesha1", content: b64, encoding: "base64" });
     }
     if (opts.putStatus && opts.putStatus !== 200) return new Response(JSON.stringify({ message: "Bad credentials" }), { status: opts.putStatus });
-    return Response.json({ commit: { sha: "c0ffee", html_url: "https://github.com/WHS-FRC-3467/windham-watcher/commit/c0ffee" } });
+    return Response.json({ commit: { sha: "c0ffee", html_url: "https://github.com/WHS-FRC-3467/windup-dashboard/commit/c0ffee" } });
   });
   vi.stubGlobal("fetch", fn);
   return calls;
@@ -426,9 +426,9 @@ describe("config save", () => {
     const calls = githubMock();
     const r = await call("/api/config", { method: "POST", body: { yaml: NEW_YAML, baseVersion: 1 }, as: ADMIN });
     expect(r.status).toBe(200);
-    expect(await r.json()).toEqual({ saved: true, version: 2, committed: true, commitUrl: "https://github.com/WHS-FRC-3467/windham-watcher/commit/c0ffee" });
-    expect(calls[0].url).toBe("https://api.github.com/repos/WHS-FRC-3467/windham-watcher/contents/config/config.yaml?ref=main");
-    expect(calls[0].headers).toMatchObject({ authorization: "Bearer ghp_test", "user-agent": "windham-watcher", "x-github-api-version": "2022-11-28" });
+    expect(await r.json()).toEqual({ saved: true, version: 2, committed: true, commitUrl: "https://github.com/WHS-FRC-3467/windup-dashboard/commit/c0ffee" });
+    expect(calls[0].url).toBe("https://api.github.com/repos/WHS-FRC-3467/windup-dashboard/contents/config/config.yaml?ref=main");
+    expect(calls[0].headers).toMatchObject({ authorization: "Bearer ghp_test", "user-agent": "windup-dashboard", "x-github-api-version": "2022-11-28" });
     const put = calls[1];
     expect(put.method).toBe("PUT");
     expect(put.body).toMatchObject({ sha: "filesha1", branch: "main", message: `config: update from dashboard by ${ADMIN}`, committer: { name: "Windup Dashboard" } });
@@ -438,7 +438,7 @@ describe("config save", () => {
     expect(committed).not.toContain("@team3467.org");
     expect(committed).toContain("# Ünïcödé comment ✓");
     const row = await env.DB.prepare("SELECT version, yaml, commit_url, updated_by FROM config WHERE id = 1").first();
-    expect(row).toMatchObject({ version: 2, yaml: committed, updated_by: ADMIN, commit_url: "https://github.com/WHS-FRC-3467/windham-watcher/commit/c0ffee" });
+    expect(row).toMatchObject({ version: 2, yaml: committed, updated_by: ADMIN, commit_url: "https://github.com/WHS-FRC-3467/windup-dashboard/commit/c0ffee" });
     const priv = await env.DB.prepare("SELECT people FROM private_people WHERE id = 1").first<{ people: string }>();
     expect(JSON.parse(priv!.people)).toEqual({ admins: [ADMIN], viewers: [VIEWER], coordinators: [] });
     // The Settings page still sees (and can edit) the lists, and access still works.

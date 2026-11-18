@@ -8,7 +8,7 @@
   architecture, commands or conventions change, so other agents see the same instructions.
 - This repo is developed on **Windows**. Use the Bash tool with POSIX paths, or PowerShell
   (5.1: no `&&`; use `;` and `if ($?)`). `.gitattributes` forces LF line endings.
-- Keep the Windows path short (e.g. `C:\Users\<you>\Documents\windham-watcher`). Very long
+- Keep the Windows path short (e.g. `C:\Users\<you>\Documents\windup-dashboard`). Very long
   paths break `npm install` (esbuild's binary exceeds the 260-character limit).
 - The GitHub CLI may not be on PATH; it installs to `C:\Program Files\GitHub CLI\gh.exe`.
   Use `gh run watch <id> --exit-status` to follow a deploy after pushing to `main`.

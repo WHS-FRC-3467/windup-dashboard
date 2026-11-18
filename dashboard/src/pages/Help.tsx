@@ -489,7 +489,7 @@ export function HelpPage() {
           <dt>Anything else</dt>
           <dd>
             Note what you clicked and what you saw, take a screenshot, and send it to the team's technical lead. Setup and technical details are in the{" "}
-            <a href="https://github.com/WHS-FRC-3467/windham-watcher/blob/main/docs/SETUP.md" target="_blank" rel="noreferrer">
+            <a href="https://github.com/WHS-FRC-3467/windup-dashboard/blob/main/docs/SETUP.md" target="_blank" rel="noreferrer">
               setup guide ↗
             </a>
             .

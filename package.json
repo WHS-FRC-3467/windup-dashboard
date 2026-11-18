@@ -1,9 +1,9 @@
 {
-  "name": "windham-watcher",
+  "name": "windup-dashboard",
   "version": "0.1.0",
   "private": true,
   "license": "MIT",
-  "description": "Windham Watcher: posts Google Calendar events to Slack with RSVP buttons, tracks attendance, check-ins and permission slips. Team 3467.",
+  "description": "Windup Dashboard: FRC Team 3467 hub. Posts Google Calendar events to Slack with RSVP buttons, tracks attendance, check-ins and permission slips. Team 3467.",
   "type": "module",
   "scripts": {
     "dev": "npm run build:dashboard && wrangler dev",

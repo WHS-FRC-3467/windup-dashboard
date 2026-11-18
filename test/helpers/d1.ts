@@ -75,7 +75,7 @@ export function makeEnv(overrides: Record<string, unknown> = {}): any {
     DB: new TestD1(),
     ASSETS: { fetch: async () => new Response("asset") },
     PUBLIC_BASE_URL: "https://ww.test",
-    GITHUB_REPO: "WHS-FRC-3467/windham-watcher",
+    GITHUB_REPO: "WHS-FRC-3467/windup-dashboard",
     GITHUB_BRANCH: "main",
     SLACK_BOT_TOKEN: "xoxb-test",
     SLACK_SIGNING_SECRET: "test-signing-secret",

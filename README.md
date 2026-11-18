@@ -1,4 +1,4 @@
-# Windup Dashboard (Windham Watcher)
+# Windup Dashboard (formerly Windham Watcher)
 
 The team hub for FRC Team 3467, the Windham Windup. It started as **Windham Watcher**, an attendance
 bot that reads the team Google Calendar, posts events to Slack with **I will attend / I will not

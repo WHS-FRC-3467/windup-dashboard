@@ -31,7 +31,7 @@ function headers(env: Env): Record<string, string> {
   return {
     authorization: `Bearer ${env.GITHUB_TOKEN}`,
     accept: "application/vnd.github+json",
-    "user-agent": "windham-watcher",
+    "user-agent": "windup-dashboard",
     "x-github-api-version": "2022-11-28",
   };
 }
