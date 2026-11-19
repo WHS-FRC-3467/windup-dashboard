@@ -108,7 +108,7 @@ event_types:
     # Answers close at the start. Use after_start (e.g. 15m) instead to let people
     # change their answer for a little while after the meeting starts.
     response_lock:
-      before_start: 0m
+      after_start: 15m
     audience:
       usergroups:
         - S0CETT508CV
@@ -122,7 +122,7 @@ hub:
       enabled: true
     # Windup Purchases: part requests, approvals, vendor carts, tracking, spending.
     purchases:
-      enabled: false
+      enabled: true
 
 # Windup Transport: how students get to and from events.
 transport:
