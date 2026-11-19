@@ -130,3 +130,47 @@ export async function recheck(
     return null;
   }
 }
+
+/** Letters and digits only, lowercase: "MK5n Swerve Module" -> "mk5nswervemodule". */
+const squash = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "");
+
+/** A search hit is the same product as an item only when the names match (or the SKU does). */
+export function sameProduct(itemName: string, hitName: string): boolean {
+  const a = squash(itemName);
+  const b = squash(hitName);
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const [short, long] = a.length <= b.length ? [a, b] : [b, a];
+  return short.length >= 8 && long.startsWith(short);
+}
+
+/**
+ * The vendor's photo (and product link) for an item that has none, e.g. one recorded from an
+ * order email. Supported vendors only; cache-first through the polite fetcher. Never guesses:
+ * returns null unless the link, handle, SKU or an exact-enough name identifies the product.
+ */
+export async function findProductPhoto(
+  env: Env,
+  cfg: AppConfig | undefined,
+  item: { vendor_key: string; handle: string | null; sku: string | null; url: string | null; name: string },
+): Promise<{ imageUrl: string; url: string | null; handle: string | null } | null> {
+  const v = vendorByKey(item.vendor_key);
+  if (!v) return null;
+  const pick = (p: ProductDto | null) => (p?.imageUrl ? { imageUrl: p.imageUrl, url: p.url, handle: p.handle } : null);
+  if (item.handle || item.url || (v.platform === "rev" && item.sku)) {
+    const p = await productFor(env, cfg, v.key, { handle: item.handle, sku: item.sku, url: item.url });
+    if (p) return pick(p);
+  }
+  for (const q of [item.sku, item.name].filter((x): x is string => !!x && x.trim().length >= 2)) {
+    const res = await searchVendor(env, cfg, v.key, q);
+    // Busy or down (searchVendor never throws): leave it for a later try instead of giving up.
+    if (!res.results.length && res.stale) throw new Error(res.note ?? `${v.name} unavailable`);
+    const bySku = item.sku ? res.results.find((h) => h.sku?.toLowerCase() === item.sku!.toLowerCase() || h.product?.variants.some((x) => x.sku?.toLowerCase() === item.sku!.toLowerCase())) : undefined;
+    const hit = bySku ?? res.results.find((h) => sameProduct(item.name, h.name));
+    if (!hit) continue;
+    if (hit.imageUrl) return { imageUrl: hit.imageUrl, url: hit.url, handle: hit.handle };
+    if (hit.handle) return pick(await productFor(env, cfg, v.key, { handle: hit.handle }));
+  }
+  return null;
+}
+

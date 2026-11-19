@@ -74,18 +74,34 @@ export function parseTrackInfo(entry: any): TrackInfo {
 }
 
 /** Register (if needed) and read the latest status of some shipments. Updates rows. */
-export async function refreshShipments(env: Env, ships: ShipmentRow[], now = Date.now()): Promise<number> {
+export async function refreshShipments(env: Env, shipments: ShipmentRow[], now = Date.now()): Promise<number> {
+  let ships = shipments;
   if (!trackingAuto(env) || !ships.length) return 0;
   const unregistered = ships.filter((s) => !s.registered);
+  const notTrackable = new Set<string>();
   if (unregistered.length) {
     try {
-      const data = await call(env, "register", unregistered.map((s) => ({ number: s.tracking_no })));
-      const ok = new Set<string>([...(data?.accepted ?? []).map((a: any) => a.number), ...(data?.rejected ?? []).filter((r: any) => r?.error?.code === -18019901).map((r: any) => r.number)]);
+      // Tell 17TRACK the carrier when we know it: it can't tell e.g. a 12-digit FedEx number on its own.
+      const data = await call(env, "register", unregistered.map((s) => (carrierCode(s.carrier) ? { number: s.tracking_no, carrier: carrierCode(s.carrier) } : { number: s.tracking_no })));
+      const ok = new Set<string>([...(data?.accepted ?? []).map((a: any) => a.number), ...(data?.rejected ?? []).filter((r: any) => r?.error?.code === ALREADY_REGISTERED).map((r: any) => r.number)]);
       for (const s of unregistered) if (ok.has(s.tracking_no)) await env.DB.prepare("UPDATE purchase_shipments SET registered = 1 WHERE id = ?1").bind(s.id).run();
+      for (const r of data?.rejected ?? []) {
+        if (r?.error?.code === ALREADY_REGISTERED) continue;
+        const s = unregistered.find((x) => x.tracking_no === r?.number);
+        if (!s) continue;
+        notTrackable.add(s.id);
+        const why = String(r?.error?.message ?? "rejected").slice(0, 200);
+        console.warn(`purchases: 17TRACK rejected ${s.tracking_no} (${r?.error?.code}): ${why}`);
+        // Show why on the dashboard, and wait for the next 2-hour poll instead of retrying every tick.
+        await env.DB.prepare("UPDATE purchase_shipments SET last_event = ?2, checked_at = ?3 WHERE id = ?1")
+          .bind(s.id, `Automatic tracking couldn't start: ${why}${s.carrier ? "" : " Set the carrier and refresh."}`, now)
+          .run();
+      }
     } catch (e) {
       console.warn("purchases: 17TRACK register failed", (e as Error).message);
     }
   }
+  ships = ships.filter((s) => !notTrackable.has(s.id));
   let updated = 0;
   for (let i = 0; i < ships.length; i += 40) {
     const batch = ships.slice(i, i + 40);
@@ -113,9 +129,22 @@ export async function refreshShipments(env: Env, ships: ShipmentRow[], now = Dat
   return updated;
 }
 
-/** 17TRACK numeric carrier codes for the big US carriers. */
+/** 17TRACK error code: the number is already registered (fine, keep going). */
+const ALREADY_REGISTERED = -18019901;
+
+/**
+ * 17TRACK carrier codes (https://res.17track.net/asset/carrier/info/apicarrier.all.json).
+ * Amazon is left to 17TRACK's own detection (its TBA numbers are unambiguous).
+ */
+const CARRIER_CODES: Record<string, number> = { ups: 100002, usps: 21051, fedex: 100003, dhl: 100001 };
+
+export function carrierCode(carrier: string | null | undefined): number | undefined {
+  return carrier ? CARRIER_CODES[carrier.toLowerCase()] : undefined;
+}
+
+/** Our carrier name for a 17TRACK carrier code. */
 function carrierName(code: unknown): string | null {
-  const m: Record<number, string> = { 100002: "ups", 21051: "usps", 100003: "fedex", 100001: "dhl", 100143: "amazon" };
+  const m: Record<number, string> = { 100002: "ups", 21051: "usps", 100003: "fedex", 100001: "dhl", 100308: "amazon", 101392: "amazon" };
   return typeof code === "number" ? (m[code] ?? null) : null;
 }
 

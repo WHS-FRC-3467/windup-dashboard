@@ -1,5 +1,5 @@
 /** Small pieces shared by the Windup Purchases pages. */
-import { useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import type {
   ItemDto,
@@ -152,9 +152,12 @@ export function HistoryLink({ url }: { url: string | null | undefined }) {
   );
 }
 
+/** A product photo. Nothing at all (no empty box) when there's no photo or it fails to load. */
 export function Thumb({ src, size = 44 }: { src: string | null | undefined; size?: number }) {
-  if (!src || !/^https?:\/\//i.test(src)) return <span className="pu-thumb pu-thumb-empty" style={{ width: size, height: size }} aria-hidden="true" />;
-  return <img className="pu-thumb" src={src} alt="" width={size} height={size} loading="lazy" referrerPolicy="no-referrer" />;
+  const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [src]);
+  if (!src || !/^https?:\/\//i.test(src) || failed) return null;
+  return <img className="pu-thumb" src={src} alt="" width={size} height={size} loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} />;
 }
 
 export function FileLinks({ files }: { files: Array<{ id: string; driveFileId: string; name: string; at: number }> }) {

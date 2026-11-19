@@ -2160,9 +2160,26 @@ input[type="color"] {
   border-radius: 6px;
   border: 1px solid var(--border);
 }
-.pu-thumb-empty {
-  display: inline-block;
-  background: var(--surface-2);
+/* Needs review: "2 × name … $10.00 each" on one row (wraps on phones). */
+.pu-review-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 6px 0;
+}
+.pu-review-qty {
+  flex: none;
+  min-width: 2.5em;
+  font-weight: 700;
+}
+.pu-review-line .pu-item-name {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+.pu-review-each {
+  flex: none;
+  margin-left: auto;
 }
 .pu-item-name {
   display: flex;

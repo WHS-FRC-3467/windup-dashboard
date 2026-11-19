@@ -600,7 +600,9 @@ export async function updateShipment(
       .bind(id, patch.status, patch.status === "delivered" ? (s.delivered_at ?? now) : null, now)
       .run();
   }
-  if (patch.carrier !== undefined) await env.DB.prepare("UPDATE purchase_shipments SET carrier = ?2 WHERE id = ?1").bind(id, clip(patch.carrier, 20)?.toLowerCase() ?? null).run();
+  // A new carrier means registering with 17TRACK again (it needs the carrier for some numbers).
+  if (patch.carrier !== undefined)
+    await env.DB.prepare("UPDATE purchase_shipments SET carrier = ?2, registered = 0, checked_at = NULL WHERE id = ?1").bind(id, clip(patch.carrier, 20)?.toLowerCase() ?? null).run();
   if (patch.trackingNo !== undefined) {
     const n = patch.trackingNo.replace(/\s+/g, "").slice(0, 60);
     if (n.length < 5) throw new ApiError(400, "bad_request", "That tracking number looks too short.");
