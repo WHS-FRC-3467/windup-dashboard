@@ -124,6 +124,11 @@ and `npm run build`; these are exactly what the deploy workflow runs.
 - **Pull before you push.** The dashboard commits config changes to `main` on its own
   (`config: update from dashboard by …`). Always `git fetch` and `git pull --rebase` before
   pushing, and keep both sides' edits when `config/config.yaml` conflicts.
+- **`main` is protected by two GitHub rulesets.** Nobody can force-push to it or delete it. Changes go
+  in through a pull request whose CI `check` job (`.github/workflows/ci.yml`) passes; no approval is
+  required. Repo admins can bypass the PR rule, which is what lets the dashboard's config commits
+  (fine-grained PAT `GITHUB_TOKEN`, owned by an admin) reach `main`. If that token is ever replaced,
+  it must belong to a repo admin, or Settings saves will stop committing. Work on a branch and open a PR.
 - **Config changes start in the schema.** New setting → add it to `src/config/schema.ts` with a
   default (so existing YAML stays valid), document it in `config/config.yaml`, expose it on the
   Settings page (`dashboard/src/pages/Settings.tsx` or `dashboard/src/settings/EventTypeEditor.tsx`,
