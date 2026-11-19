@@ -174,14 +174,26 @@ transport:
 # See docs/PURCHASES_PLAN.md.
 purchases:
   # Slack DMs/posts from Purchases. The Slack request modal works either way.
-  send_messages: false
+  send_messages: true
   budget:
-    season_total: 5000      # dollars, one budget for the whole season
-    season_start: "06-01"   # MM-DD; a season runs from this day for a year
+    season_total: 5000 # dollars, one budget for the whole season
+    season_start: "06-01" # MM-DD; a season runs from this day for a year
   # Starter tags. Requesters can also type new ones; those are kept in the database.
-  tags: [Drivetrain, Mechanisms, Electrical, Pneumatics, Tools, Raw stock, Outreach, Competition, Shop supplies, Other]
+  tags:
+    [
+      Drivetrain,
+      Mechanisms,
+      Electrical,
+      Pneumatics,
+      Tools,
+      Raw stock,
+      Outreach,
+      Competition,
+      Shop supplies,
+      Other
+    ]
   # Stores offered for "Other store" requests (anyone can also type a store name).
-  other_stores: [Amazon, Home Depot, "Lowe's", McMaster-Carr, DigiKey, Mouser]
+  other_stores: [ Amazon, Home Depot, "Lowe's", McMaster-Carr, DigiKey, Mouser ]
   # Shared Drive folder id for receipts. Empty = receipt uploads off. The service account
   # needs Content manager access to the Shared Drive.
   drive_folder_id: ""
