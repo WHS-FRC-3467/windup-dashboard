@@ -164,6 +164,7 @@ All need Purchases switched on. Read tools: any staff member. Write tools: admin
 | `purchases_spending` | none | Season budget, spent, committed, by tag | `spendingFor` |
 | `purchases_search_parts` | `vendorKey`, `query` | Live part search. **Goes through `vendorFetch()`** with its rate limits and cache | `searchVendor` |
 | `purchases_place_cart_order` | `orderId`, `vendorOrderNo`, `orderedOn`, totals | Email confirms an order placed **from one of our carts** | `placeOrder` |
+| `purchases_create_request` | write | A part request (vendor parts found with `purchases_search_parts`, or any store by link), tagged; waits under Approvals. The same parts from the same person within a day are not requested twice | `createRequest` |
 | `purchases_record_order` | `PastOrderInput` (+ `sourceRef`) | Email is an order **not placed through Windup** | `createPastOrder` |
 | `purchases_add_tracking` | `orderId`, `trackingNo`, `carrier?` | Shipping email → tracking (17TRACK polls it after) | `addShipment` |
 | `purchases_attach_invoice` | `orderId`, `fileName`, `mimeType`, `base64` (≤ 10 MB, PDF/image) | Invoice from the email → the order's Drive folder | `files.ts` + `addFile` |

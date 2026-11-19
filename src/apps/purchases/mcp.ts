@@ -3,20 +3,21 @@
  * same functions as the dashboard API (./api.ts) and checks input with the same schemas
  * (./schemas.ts). The MCP server checks who may call what (read: staff; write: admins with
  * mcp writes on) before `run`. Not offered: approve/deny, cancel, receive, reimbursements, editing
- * tags, deletes (tags can be read with purchases_list_tags and set when recording an order). Vendor sites are only reached through searchVendor → vendorFetch().
+ * tags, deletes (tags can be read with purchases_list_tags and set when recording an order or
+ * making a request). Requests made here wait for approval like any other. Vendor sites are only reached through searchVendor → vendorFetch().
  */
 import { z } from "zod";
 import { ApiError } from "../../api/http";
 import { isoDate } from "../../lib/time";
 import { defineTool, type McpTool, type McpToolContext } from "../../mcp/types";
-import { findOrders, getOrderDto, listOrders, listRequestRows, listTags, localDateMs, requestDtos, type Actor, type ShipmentRow } from "./db";
-import { addShipment, placeImportedOrder, recordImportedOrder } from "./ops";
+import { findOrders, getOrderDto, getRequestDto, listOrders, listRequestRows, listTags, localDateMs, requestDtos, type Actor, type ShipmentRow } from "./db";
+import { addShipment, createRequest, placeImportedOrder, recordImportedOrder } from "./ops";
 import { attachOrderFile, receiptsEnabled } from "./files";
 import { refreshShipments } from "./tracking";
 import { spendingFor } from "./spending";
 import { searchVendor, vendorList } from "./vendors/index";
 import { vendorByKey } from "./vendors/sites";
-import { DateStr, PastZ, PlaceZ } from "./schemas";
+import { Cents, DateStr, OptText, PastZ, PlaceZ, TagsZ } from "./schemas";
 import type { OrderDto, RequestDto } from "./types";
 
 /** Max decoded size of an attached invoice. */
@@ -265,6 +266,81 @@ const placeCartOrder = defineTool({
   },
 });
 
+const RequestItemZ = z.object({
+  vendorKey: z.string().max(40).optional().describe('Vendor key from purchases_list_vendors (e.g. "wcp"). Leave out for any other store and set storeName.'),
+  storeName: z.string().max(60).optional().describe('Store name for parts not from a listed vendor, e.g. "Amazon" or "Home Depot".'),
+  handle: OptText(200).describe("The part's handle from purchases_search_parts (lets Windup read the current price and stock)."),
+  sku: OptText(80).describe("Vendor part number / SKU, if known."),
+  name: z.string().min(1).max(200).describe("Part name."),
+  variantLabel: OptText(120).describe("Which option, e.g. size, length or color (optional)."),
+  url: OptText(1000).describe("Product link (http/https), especially for other stores."),
+  unitPriceCents: Cents.describe("Unit price in integer cents, from purchases_search_parts or the product page. Never guess; for listed vendors Windup re-reads the current price."),
+  qty: z.number().int().min(1).max(10_000).describe("How many."),
+  notes: OptText(500).describe("Short note about this part (optional)."),
+});
+
+/** Same requester, same parts and quantities, in the last day, not withdrawn: treat as a repeat. */
+async function findDuplicateRequest(ctx: McpToolContext, actorId: string, items: Array<{ vendorKey?: string; storeName?: string; name: string; qty: number }>): Promise<string | null> {
+  const key = (vendor: string, name: string, qty: number) => `${vendor.trim().toLowerCase()}|${name.trim().toLowerCase()}|${qty}`;
+  const want = items
+    .map((i) => key(vendorByKey(i.vendorKey)?.name ?? i.storeName ?? "", i.name, i.qty))
+    .sort()
+    .join("\n");
+  const { results } = await ctx.env.DB.prepare(
+    `SELECT r.id, group_concat(lower(trim(i.vendor_name)) || '|' || lower(trim(i.name)) || '|' || i.qty, char(10)) AS sig
+     FROM purchase_requests r JOIN purchase_items i ON i.request_id = r.id
+     WHERE r.requester_kind = 'google' AND lower(r.requester_id) = lower(?1) AND r.created_at > ?2 AND r.withdrawn_at IS NULL AND r.source != 'past_order'
+     GROUP BY r.id`,
+  )
+    .bind(actorId, Date.now() - 86_400_000)
+    .all<{ id: string; sig: string }>();
+  return results.find((r) => r.sig.split("\n").sort().join("\n") === want)?.id ?? null;
+}
+
+const createRequestTool = defineTool({
+  name: "purchases_create_request",
+  title: "Request parts",
+  description:
+    "Make a part request, the same as the dashboard's Request page: it waits under Approvals for an admin to approve it, then goes into that vendor's cart. " +
+    "For parts from a listed vendor, find them with purchases_search_parts first and pass vendorKey, handle, sku and price from the results. " +
+    "For other stores pass storeName, the product link and the price shown there. Say what the parts are for in reason. " +
+    "The same parts and quantities requested by you in the last day are not requested twice ({duplicate: true}). " +
+    TAGGING_GUIDE,
+  input: z.object({
+    title: OptText(120).describe('Short title, e.g. "Swerve spares" (optional).'),
+    reason: z.string().min(1).max(2000).describe("What the parts are for."),
+    requestedFor: OptText(80).describe('Who it is for if not you, e.g. a subteam ("Build team") or a student\'s name. Shown as "For".'),
+    neededBy: DateStr.nullable().optional().describe("Date needed by, YYYY-MM-DD (optional)."),
+    priority: z.enum(["normal", "urgent"]).optional(),
+    ...TagsZ,
+    items: z.array(RequestItemZ).min(1).max(50),
+  }),
+  access: "write",
+  async run(ctx, { requestedFor, items, ...rest }) {
+    for (const [n, i] of items.entries()) {
+      if (!vendorByKey(i.vendorKey) && !i.storeName?.trim()) throw new ApiError(400, "bad_request", `Item ${n + 1}: set vendorKey (from purchases_list_vendors) or storeName.`);
+    }
+    const actor = mcpActor(ctx);
+    const dup = await findDuplicateRequest(ctx, actor.id, items);
+    if (dup) return { duplicate: true, requestId: dup, message: "You already requested these parts today; nothing was written." };
+    const id = await createRequest(ctx.env, ctx.cfg, actor, {
+      ...rest,
+      items: items.map((i) => {
+        const vendor = !!vendorByKey(i.vendorKey);
+        return {
+          ...i,
+          vendorKey: vendor ? i.vendorKey : "other",
+          source: vendor && (i.handle || i.sku) ? ("vendor" as const) : i.url ? ("link" as const) : ("manual" as const),
+        };
+      }),
+    });
+    const name = requestedFor?.trim();
+    if (name) await ctx.env.DB.prepare("UPDATE purchase_requests SET requester_name = ?2 WHERE id = ?1").bind(id, name.slice(0, 80)).run();
+    const r = await getRequestDto(ctx.env, id);
+    return { duplicate: false, requestId: id, request: r ? requestSummary(ctx, r) : null };
+  },
+});
+
 const recordOrder = defineTool({
   name: "purchases_record_order",
   title: "Record an order",
@@ -351,6 +427,7 @@ export const purchasesMcpTools: McpTool[] = [
   spending,
   searchParts,
   placeCartOrder,
+  createRequestTool,
   recordOrder,
   addTracking,
   attachInvoice,

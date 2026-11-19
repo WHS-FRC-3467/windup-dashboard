@@ -89,11 +89,12 @@ describe("purchases MCP tools", () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  it("every tool is named purchases_* and only the four import tools write", () => {
+  it("every tool is named purchases_* and only the import tools and part requests write", () => {
     expect(purchasesMcpTools.every((t) => t.name.startsWith("purchases_"))).toBe(true);
     expect(purchasesMcpTools.filter((t) => t.access === "write").map((t) => t.name).sort()).toEqual([
       "purchases_add_tracking",
       "purchases_attach_invoice",
+      "purchases_create_request",
       "purchases_place_cart_order",
       "purchases_record_order",
     ]);
@@ -191,6 +192,44 @@ describe("purchases MCP tools", () => {
     });
     const tags = r.order.items?.[0]?.tags ?? (await run("purchases_get_order", { orderId: r.orderId })).items[0].tags;
     expect(tags).toEqual(expect.arrayContaining(["Drivetrain", "from-email"]));
+  });
+
+  it("makes part requests that wait for approval, tagged, without duplicates", async () => {
+    const tags = (await run("purchases_list_tags", {})).tags;
+    const drive = tags.find((x: any) => x.name === "Drivetrain");
+    const args = {
+      title: "Swerve spares",
+      reason: "Spare motors for the practice bot",
+      requestedFor: "Build team",
+      tagIds: [drive.id],
+      items: [
+        { vendorKey: "wcp", handle: "wcp-0940", sku: "WCP-0940", name: "Kraken X60 Powered by TalonFX", unitPriceCents: 21799, qty: 2 },
+        { storeName: "Home Depot", name: "Zip ties", url: "https://www.homedepot.com/p/1", unitPriceCents: 999, qty: 1 },
+      ],
+    };
+    const r = await run("purchases_create_request", args);
+    expect(r.duplicate).toBe(false);
+    expect(r.request).toMatchObject({ title: "Swerve spares", requesterName: "Build team", status: "pending", tags: ["Drivetrain"] });
+    expect(r.request.items.map((i: any) => [i.vendorKey, i.qty])).toEqual([
+      ["wcp", 2],
+      ["store:home-depot", 1],
+    ]);
+    // It shows under Approvals (pending requests) like a dashboard request.
+    const pending = await run("purchases_list_requests", { status: "pending" });
+    expect(pending.requests.map((x: any) => x.id)).toContain(r.requestId);
+    // Asking again for the same parts doesn't make a second request.
+    const again = await run("purchases_create_request", { ...args, title: "Swerve spares again" });
+    expect(again).toMatchObject({ duplicate: true, requestId: r.requestId });
+    // A different quantity is a new request.
+    const more = await run("purchases_create_request", { ...args, items: [{ ...args.items[0], qty: 4 }] });
+    expect(more.duplicate).toBe(false);
+    // Each item needs a listed vendor or a store name.
+    await expect(run("purchases_create_request", { reason: "x", items: [{ name: "Mystery part", unitPriceCents: 100, qty: 1 }] })).rejects.toThrow(/vendorKey .* or storeName/);
+    // Written as the signed-in mentor "via Claude"; no Slack messages.
+    const log = await env.DB.prepare("SELECT actor FROM purchase_log WHERE entity = 'request' AND entity_id = ?1").bind(r.requestId).first();
+    expect(log.actor).toMatch(/via Claude$/);
+    expect(tool("purchases_create_request").access).toBe("write");
+    expect(tool("purchases_create_request").description).toContain("purchases_list_tags");
   });
 
   it("read tools: vendors, requests, spending", async () => {
