@@ -197,6 +197,8 @@ describe("sign-in", () => {
     expect(body.url).toBe(`${BASE}/mcp`);
     expect(body.connections).toHaveLength(1);
     expect(body.connections[0].clientName).toBe("Claude");
+    // Times are ms (the library stores seconds): within a minute of now.
+    expect(Math.abs(body.connections[0].createdAt - Date.now())).toBeLessThan(60_000);
 
     const viewer = await session("viewer@team3467.org", "Vic");
     const forbidden = await req(`/api/mcp/connections/${encodeURIComponent("admin@team3467.org")}/${body.connections[0].id}`, { method: "DELETE", headers: { cookie: viewer, origin: BASE } });
