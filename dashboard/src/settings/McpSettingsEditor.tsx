@@ -156,7 +156,7 @@ export function McpSettingsEditor(props: { apps: readonly { id: string; name: st
                 )}
                 <td>{c.clientName ?? "Unnamed app"}</td>
                 <td>{fmtDateTime(c.createdAt)}</td>
-                <td>{c.expiresAt ? fmtDateTime(c.expiresAt * (c.expiresAt < 1e12 ? 1000 : 1)) : "—"}</td>
+                <td>{c.expiresAt ? fmtDateTime(c.expiresAt) : "—"}</td>
                 <td>
                   <button type="button" className="btn btn-small" disabled={busy === c.id} onClick={() => disconnect(c)}>
                     Disconnect

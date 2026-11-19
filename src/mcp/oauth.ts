@@ -214,7 +214,10 @@ export interface McpConnection {
   expiresAt: number | null;
 }
 
-/** Every grant held by these people (lowercased emails). */
+/** Seconds or ms since epoch → ms. */
+const toMs = (t: number) => (t < 1e12 ? t * 1000 : t);
+
+/** Every grant held by these people (lowercased emails). Times in ms. */
 export async function listConnections(env: Env, emails: string[]): Promise<McpConnection[]> {
   const oauth = oauthServers(env).auth.getOAuthApi(env);
   const out: McpConnection[] = [];
@@ -223,7 +226,8 @@ export async function listConnections(env: Env, emails: string[]): Promise<McpCo
     do {
       const page = await oauth.listUserGrants(email, { cursor, limit: 100 });
       for (const g of page.items as GrantSummary[]) {
-        out.push({ id: g.id, email, clientName: g.metadata?.clientName ?? null, createdAt: g.createdAt, expiresAt: g.expiresAt ?? null });
+        // The library keeps grant times in seconds; the dashboard uses ms.
+        out.push({ id: g.id, email, clientName: g.metadata?.clientName ?? null, createdAt: toMs(g.createdAt), expiresAt: g.expiresAt ? toMs(g.expiresAt) : null });
       }
       cursor = page.cursor;
     } while (cursor);
