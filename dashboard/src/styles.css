@@ -141,6 +141,7 @@ code,
   flex-wrap: wrap;
 }
 .brand {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -165,10 +166,65 @@ code,
   height: 120px;
   margin: 0 auto 12px;
 }
+/* One row of tabs; ones that don't fit go into "More" (MainNav in App.tsx). */
 .mainnav {
   display: flex;
+  align-items: center;
   gap: 4px;
-  flex-wrap: wrap;
+  flex: 1 1 0;
+  min-width: 0;
+  flex-wrap: nowrap;
+  position: relative;
+}
+.mainnav > a {
+  white-space: nowrap;
+}
+.mainnav-measure {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  gap: 4px;
+  visibility: hidden;
+  pointer-events: none;
+  height: 0;
+  overflow: hidden;
+}
+.mainnav-tab {
+  display: inline-block;
+  padding: 6px 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.nav-more {
+  position: relative;
+  flex: none;
+}
+.nav-more > summary {
+  list-style: none;
+  padding: 6px 12px;
+  border-radius: 8px;
+  color: var(--fg);
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+}
+.nav-more > summary::-webkit-details-marker {
+  display: none;
+}
+.nav-more > summary:hover,
+.nav-more[open] > summary {
+  background: var(--surface-2);
+  color: var(--accent);
+}
+.nav-more > summary.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+.nav-more-menu {
+  min-width: 180px;
 }
 .mainnav a {
   padding: 6px 12px;
@@ -327,6 +383,7 @@ code,
 }
 .userbox {
   margin-left: auto;
+  flex: none;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -335,6 +392,62 @@ code,
 .user-email {
   color: var(--muted);
   overflow-wrap: anywhere;
+}
+/* Account menu (App.tsx AccountMenu): initial + role; email and Sign out inside. */
+.account-menu {
+  position: relative;
+}
+.account-menu > summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--fg);
+  cursor: pointer;
+  user-select: none;
+}
+.account-menu > summary::-webkit-details-marker {
+  display: none;
+}
+.account-menu > summary:hover,
+.account-menu[open] > summary {
+  border-color: var(--accent);
+}
+.account-menu .role-tag {
+  margin-left: 0;
+}
+.account-avatar {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #000;
+  font-weight: 900;
+}
+.account-menu-panel {
+  left: auto;
+  right: 0;
+  min-width: 240px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+}
+.account-who {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+@media (max-width: 1100px) {
+  .brand-text {
+    display: none;
+  }
 }
 .role-tag {
   margin-left: 6px;
@@ -1305,10 +1418,26 @@ legend {
 }
 
 @media (max-width: 640px) {
+  .topbar-inner {
+    gap: 10px;
+  }
+  .mainnav {
+    flex-basis: 100%;
+    order: 3;
+  }
+  .account-menu > summary .role-tag {
+    display: none;
+  }
+  /* The More menu spans the tab row instead of hanging off the button. */
+  .nav-more {
+    position: static;
+  }
+  .nav-more-menu {
+    left: 0;
+    right: 0;
+  }
   .userbox {
-    margin-left: 0;
-    width: 100%;
-    justify-content: space-between;
+    margin-left: auto;
   }
   .table th,
   .table td {

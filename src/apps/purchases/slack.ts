@@ -127,12 +127,22 @@ export function money(cents: number | null | undefined): string {
 
 const stockMark = (inStock: boolean | null | undefined) => (inStock === true ? "✅" : inStock === false ? "❌" : "❔");
 
-/** Option text for a search hit, ≤ 75 characters: `Kraken X60 · WCP-0940 · $217.99 · ✅`. */
+/** Heading shown at the top of the part and variant dropdowns (≤ 75 characters). */
+export const STOCK_KEY = "✅ In stock   ❌ Out of stock   ❔ Unknown";
+
+/** Put options under a heading that explains the stock marks. */
+const withStockKey = (options: object[]) => [{ label: pt(STOCK_KEY), options }];
+
+/**
+ * Option text for a search hit, ≤ 75 characters. Stock and price come first, so a long name is
+ * what gets cut off: `✅ $217.99 · Kraken X60 · WCP-0940`.
+ */
 export function hitText(h: SearchHit): string {
   const price = h.priceCents === null ? "price ?" : h.priceMaxCents && h.priceMaxCents > h.priceCents ? `${money(h.priceCents)}+` : money(h.priceCents);
-  const suffix = [h.sku, price, stockMark(h.inStock)].filter(Boolean).join(" · ");
-  const room = 75 - Array.from(suffix).length - 3;
-  return `${clip(h.name, Math.max(10, room))} · ${suffix}`;
+  const head = `${stockMark(h.inStock)} ${price} · `;
+  const tail = h.sku ? ` · ${h.sku}` : "";
+  const room = 75 - Array.from(head).length - Array.from(tail).length;
+  return `${head}${clip(h.name, Math.max(10, room))}${room >= 10 ? tail : ""}`;
 }
 
 /** Option value for a search hit (≤ 150 characters), or null when it can't be encoded. */
@@ -146,8 +156,10 @@ function partBy(ref: string): { handle?: string; sku?: string; url?: string } {
   return kind === "h:" ? { handle: rest } : kind === "s:" ? { sku: rest } : kind === "u:" ? { url: rest } : {};
 }
 
+/** `✅ $94.49 · Wired - Comes with wires…` (≤ 75 characters, stock and price first). */
 function variantText(v: VariantDto): string {
-  return `${clip(v.label ?? v.sku ?? "Standard", 50)} · ${money(v.priceCents)} · ${stockMark(v.inStock)}`;
+  const head = `${stockMark(v.inStock)} ${money(v.priceCents)} · `;
+  return `${head}${clip(v.label ?? v.sku ?? "Standard", 75 - Array.from(head).length)}`;
 }
 
 /** Option value for a variant: its Shopify id, else its position. */
@@ -238,7 +250,7 @@ export function requestModal(env: Env, st: ModalState, product?: ProductDto | nu
               block_id: `variant_${r}`,
               optional: true,
               label: pt("Variant"),
-              element: { type: "static_select", action_id: ACTION_VARIANT, placeholder: pt("Pick one"), options: opts },
+              element: { type: "static_select", action_id: ACTION_VARIANT, placeholder: pt("Pick one"), option_groups: withStockKey(opts) },
             });
             if (product.variants.length > 100) blocks.push({ type: "context", elements: [md("Showing the first 100 variants. For another one, use the dashboard.")] });
           } else if (product.variants.length === 1) {
@@ -565,7 +577,7 @@ const partOptions: SlackOptionsHandler = async ({ env, cfg, payload }) => {
     if (options.length >= 100) break;
   }
   if (!options.length) return { options: [opt(res.note ?? "No parts found. Try other words, or paste a link under Other store.", NONE)] };
-  return { options };
+  return { option_groups: withStockKey(options) };
 };
 
 const tagOptions: SlackOptionsHandler = async ({ env, cfg, payload }) => {
