@@ -9,6 +9,17 @@ features:
   bot_user:
     display_name: Windham Watcher
     always_online: true
+  # Windup Purchases: request parts from Slack.
+  slash_commands:
+    - command: /purchase
+      url: https://windham-watcher.team3467.workers.dev/slack/commands
+      description: Request parts for the team (Windup Purchases)
+      should_escape: false
+  shortcuts:
+    - name: Request parts
+      type: global
+      callback_id: purchases:request
+      description: Ask for parts from an FRC vendor or any store
 oauth_config:
   redirect_urls:
     - https://windham-watcher.team3467.workers.dev/checkin/auth/slack/callback
@@ -23,6 +34,7 @@ oauth_config:
       - files:read          # download permission slip photos uploaded in the modal
       - channels:read       # channel picker on the Settings page
       - groups:read         # private channels in the picker (only ones the bot is in)
+      - commands            # /purchase and the "Request parts" shortcut (Windup Purchases)
     user:
       - openid              # "Sign in with Slack" for QR check-in
       - profile
@@ -30,6 +42,8 @@ settings:
   interactivity:
     is_enabled: true
     request_url: https://windham-watcher.team3467.workers.dev/slack/interactions
+    # Typeahead dropdowns (Purchases part and tag search).
+    message_menu_options_url: https://windham-watcher.team3467.workers.dev/slack/options
   org_deploy_enabled: false
   socket_mode_enabled: false
   token_rotation_enabled: false

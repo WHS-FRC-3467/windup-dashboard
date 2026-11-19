@@ -48,6 +48,10 @@ describe("app registry", () => {
     expect(() => checkRegistry([a, { id: "b", name: "B", slack: { views: { v: async () => {} } } }, { id: "c", name: "C", slack: { views: { v: async () => {} } } }])).toThrow(/callback_id/);
     expect(() => checkRegistry([a, { id: "b", name: "B", jobs: [{ name: "a-job", run: async () => {} }] }])).toThrow(/job name/);
     expect(() => checkRegistry([{ id: "b", name: "B", jobs: [{ name: CORE_JOB_NAMES[1], run: async () => {} }] }])).toThrow(/job name/);
+    const opts = async () => ({ options: [] });
+    expect(() => checkRegistry([{ id: "b", name: "B", slack: { commands: { "/x": async () => {} } } }, { id: "c", name: "C", slack: { commands: { "/x": async () => {} } } }])).toThrow(/Slack command/);
+    expect(() => checkRegistry([{ id: "b", name: "B", slack: { shortcuts: { s: async () => {} } } }, { id: "c", name: "C", slack: { shortcuts: { s: async () => {} } } }])).toThrow(/shortcut/);
+    expect(() => checkRegistry([{ id: "b", name: "B", slack: { options: { o: opts } } }, { id: "c", name: "C", slack: { options: { o: opts } } }])).toThrow(/options/);
   });
 });
 

@@ -1,0 +1,547 @@
+/**
+ * Windup Purchases dashboard API, mounted by the hub at /api/purchases. Endpoints and DTOs: ./types.ts.
+ * "member" routes take a mentor (Google, on the access list) or a student (Slack); "staff" routes
+ * need a mentor; admin routes need an admin. Students only ever see their own requests and
+ * reimbursements, and never spending.
+ */
+import { Hono, type Context, type MiddlewareHandler } from "hono";
+import { z } from "zod";
+import type { AppEnv, Env } from "../../env";
+import { roleForEmail, type AppConfig } from "../../config/schema";
+import { getConfig } from "../../config/load";
+import { audit, getSession } from "../../auth/session";
+import { ApiError, jsonBody, jsonErrorHandler, notFound, sameOriginOnly } from "../../api/http";
+import { csvResponse } from "../../api/csv";
+import { isoDate } from "../../lib/time";
+import type { NewRequest, OrderDto, PurchasesMeta, ReimbursementDto, RequestDto } from "./types";
+import {
+  actorLabel,
+  boardItems,
+  getItemRow,
+  getOrderDto,
+  getReimbursementDto,
+  getReimbursementRow,
+  getRequestDto,
+  getRequestRow,
+  isStaff,
+  listOrders,
+  listTags,
+  ensureTag,
+  reimbursementDtos,
+  requestDtos,
+  seasonFor,
+  type Actor,
+  type ItemRow,
+  type ReimbursementRow,
+  type RequestRow,
+  type ShipmentRow,
+} from "./db";
+import {
+  addFile,
+  addShipment,
+  applyRecheck,
+  cancelItem,
+  createPastOrder,
+  createReimbursement,
+  createRequest,
+  decideItem,
+  decideReimbursement,
+  decideRequest,
+  deletePastOrder,
+  deleteShipment,
+  editOrder,
+  markReimbursementPaid,
+  mergeTag,
+  patchTag,
+  placeOrder,
+  receive,
+  SHIPMENT_STATUSES,
+  unapproveItem,
+  updateRequest,
+  updateShipment,
+  withdrawRequest,
+} from "./ops";
+import { lookupUrl, productFor, recheck, searchVendor, vendorList } from "./vendors/index";
+import { vendorByKey } from "./vendors/sites";
+import { spendingFor } from "./spending";
+import { readUpload, receiptsEnabled, uploadReceipt } from "./files";
+import { refreshShipments, trackingAuto } from "./tracking";
+
+type PEnv = { Bindings: Env; Variables: AppEnv["Variables"] & { actor: Actor; cfg: AppConfig } };
+type C = Context<PEnv>;
+
+export const purchasesApi = new Hono<PEnv>();
+purchasesApi.onError(jsonErrorHandler as any);
+purchasesApi.use("*", sameOriginOnly as any);
+purchasesApi.use("*", async (c, next) => {
+  await next();
+  c.res.headers.set("cache-control", "no-store");
+});
+
+/** Who is signed in: a mentor on the access list (Google) first, else a student (Slack). */
+export async function currentActor(c: Context<any>, cfg: AppConfig): Promise<Actor | null> {
+  const g = await getSession(c, "google");
+  const role = g ? roleForEmail(cfg, g.subject) : null;
+  if (g && role) return { kind: "google", id: g.subject, name: g.name, role };
+  const s = await getSession(c, "slack");
+  if (s) return { kind: "slack", id: s.subject, name: s.name, role: "student" };
+  if (g) throw new ApiError(403, "forbidden", "Your account is not on the dashboard allowlist.");
+  return null;
+}
+
+purchasesApi.use("*", async (c, next) => {
+  const cfg = await getConfig(c.env);
+  const actor = await currentActor(c, cfg);
+  if (!actor) return c.json({ error: "unauthenticated" }, 401);
+  c.set("cfg", cfg);
+  c.set("actor", actor);
+  await next();
+});
+
+const staffOnly: MiddlewareHandler<PEnv> = async (c, next) => {
+  if (!isStaff(c.get("actor"))) return c.json({ error: "forbidden", message: "Mentors only." }, 403);
+  await next();
+};
+const adminOnly: MiddlewareHandler<PEnv> = async (c, next) => {
+  if (c.get("actor").role !== "admin") return c.json({ error: "forbidden", message: "Admins only." }, 403);
+  await next();
+};
+
+/** Run slow work after the response when possible. */
+async function later(c: C, work: Promise<unknown>): Promise<void> {
+  const p = work.catch((e) => console.error("purchases background work failed", e));
+  try {
+    c.executionCtx.waitUntil(p);
+  } catch {
+    await p; // no execution context (tests)
+  }
+}
+
+async function adminAudit(c: C, action: string, detail?: unknown) {
+  const a = c.get("actor");
+  await audit(c.env, a.id, `purchases.${action}`, detail);
+}
+
+// ---------------------------------------------------------------------------
+// Input schemas
+// ---------------------------------------------------------------------------
+
+const Cents = z.number().int().min(0).max(100_000_000);
+const OptCents = Cents.nullable().optional();
+const DateStr = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "YYYY-MM-DD");
+const OptText = (n: number) => z.string().max(n).nullable().optional();
+
+const ItemZ = z.object({
+  vendorKey: z.string().max(40).optional(),
+  storeName: z.string().max(60).optional(),
+  source: z.enum(["vendor", "link", "manual"]),
+  handle: OptText(200),
+  variantId: OptText(40),
+  sku: OptText(80),
+  name: z.string().min(1).max(200),
+  variantLabel: OptText(120),
+  url: OptText(1000),
+  imageUrl: OptText(1000),
+  unitPriceCents: Cents,
+  qty: z.number().int().min(1).max(10_000),
+  notes: OptText(500),
+});
+const TagsZ = { tagIds: z.array(z.number().int()).max(20).optional(), newTags: z.array(z.string().max(60)).max(10).optional() };
+const RequestZ = z.object({
+  title: OptText(120),
+  reason: OptText(2000),
+  ...TagsZ,
+  neededBy: DateStr.nullable().optional(),
+  priority: z.enum(["normal", "urgent"]).optional(),
+  items: z.array(ItemZ).min(1).max(50),
+});
+const DecideZ = z.object({ decision: z.enum(["approve", "deny"]), note: OptText(500), qty: z.number().int().min(1).max(10_000).optional() });
+const PlaceZ = z.object({
+  vendorOrderNo: OptText(80),
+  placedAt: z.number().int().positive().optional(),
+  subtotalCents: OptCents,
+  shippingCents: OptCents,
+  taxCents: OptCents,
+  totalCents: OptCents,
+  notes: OptText(2000),
+});
+const PastZ = z.object({
+  vendorKey: z.string().max(40).optional(),
+  storeName: z.string().max(60).optional(),
+  vendorOrderNo: OptText(80),
+  orderedOn: DateStr,
+  requesterName: OptText(80),
+  ...TagsZ,
+  notes: OptText(2000),
+  lines: z
+    .array(z.object({ sku: OptText(80), name: z.string().min(1).max(200), variantLabel: OptText(120), url: OptText(1000), unitPriceCents: Cents, qty: z.number().int().min(1).max(100_000) }))
+    .min(1)
+    .max(200),
+  subtotalCents: OptCents,
+  shippingCents: OptCents,
+  taxCents: OptCents,
+  totalCents: OptCents,
+  received: z.boolean(),
+  receivedOn: DateStr.nullable().optional(),
+  trackingNumbers: z.array(z.string().max(60)).max(20).optional(),
+});
+const ReimbZ = z.object({ store: z.string().min(1).max(60), purchasedOn: DateStr, amountCents: Cents, description: z.string().min(1).max(2000), ...TagsZ });
+
+// ---------------------------------------------------------------------------
+// Member routes
+// ---------------------------------------------------------------------------
+
+purchasesApi.get("/meta", async (c) => {
+  const cfg = c.get("cfg");
+  const a = c.get("actor");
+  const staff = isStaff(a);
+  const season = seasonFor(cfg);
+  const body: PurchasesMeta = {
+    vendors: await vendorList(c.env),
+    tags: await listTags(c.env, cfg, a.role === "admin"),
+    otherStores: cfg.purchases.other_stores,
+    me: { kind: staff ? "staff" : "student", id: a.id, name: a.name, role: a.role },
+    canApprove: a.role === "admin",
+    canSeeSpending: staff,
+    receiptsEnabled: receiptsEnabled(cfg),
+    trackingAuto: trackingAuto(c.env),
+    budget: staff
+      ? { seasonTotalCents: Math.round(cfg.purchases.budget.season_total * 100), seasonStart: cfg.purchases.budget.season_start, seasonLabel: season.label, seasonFrom: season.from, seasonTo: season.to }
+      : undefined,
+  };
+  return c.json(body);
+});
+
+purchasesApi.get("/search", async (c) => {
+  const vendor = c.req.query("vendor") ?? "";
+  const q = c.req.query("q") ?? "";
+  if (!vendorByKey(vendor)) throw new ApiError(400, "bad_request", "Unknown vendor.");
+  return c.json(await searchVendor(c.env, c.get("cfg"), vendor, q));
+});
+
+purchasesApi.get("/lookup", async (c) => {
+  const cfg = c.get("cfg");
+  const url = c.req.query("url");
+  if (url) {
+    const r = await lookupUrl(c.env, cfg, url);
+    if (r.kind === "invalid") throw new ApiError(400, "bad_request", r.message);
+    return c.json(r);
+  }
+  const vendor = c.req.query("vendor") ?? "";
+  if (!vendorByKey(vendor)) throw new ApiError(400, "bad_request", "Unknown vendor.");
+  try {
+    const p = await productFor(c.env, cfg, vendor, { handle: c.req.query("handle") ?? null, sku: c.req.query("sku") ?? null });
+    if (!p) throw notFound("That part wasn't found at the vendor.");
+    return c.json({ kind: "product", product: p });
+  } catch (e) {
+    if (e instanceof ApiError) throw e;
+    throw new ApiError(503, "vendor_unavailable", `${vendorByKey(vendor)!.name} isn't answering right now. Enter the part by hand or try again later.`);
+  }
+});
+
+purchasesApi.post("/tags", async (c) => {
+  const { name } = await jsonBody(c as any, z.object({ name: z.string().min(1).max(60) }));
+  const t = await ensureTag(c.env, name, actorLabel(c.get("actor")));
+  if (!t) throw new ApiError(400, "bad_request", "A tag needs a name.");
+  return c.json(t);
+});
+
+purchasesApi.post("/requests", async (c) => {
+  const input = (await jsonBody(c as any, RequestZ)) as NewRequest;
+  const id = await createRequest(c.env, c.get("cfg"), c.get("actor"), input);
+  return c.json(await getRequestDto(c.env, id, c.get("actor")));
+});
+
+purchasesApi.get("/my/requests", async (c) => {
+  const a = c.get("actor");
+  const { results } = await c.env.DB.prepare("SELECT * FROM purchase_requests WHERE requester_kind = ?1 AND lower(requester_id) = lower(?2) AND source != 'past_order' ORDER BY created_at DESC LIMIT 200")
+    .bind(a.kind, a.id)
+    .all<RequestRow>();
+  return c.json(await requestDtos(c.env, results, a));
+});
+
+function canSeeRequest(a: Actor, r: RequestRow): boolean {
+  return isStaff(a) || (a.kind === r.requester_kind && a.id.toLowerCase() === r.requester_id.toLowerCase());
+}
+
+purchasesApi.get("/requests/:id", async (c) => {
+  const r = await getRequestRow(c.env, c.req.param("id"));
+  if (!r || !canSeeRequest(c.get("actor"), r)) throw notFound("Request not found.");
+  return c.json((await requestDtos(c.env, [r], c.get("actor")))[0]);
+});
+
+purchasesApi.put("/requests/:id", async (c) => {
+  const input = (await jsonBody(c as any, RequestZ)) as NewRequest;
+  await updateRequest(c.env, c.get("cfg"), c.get("actor"), c.req.param("id"), input);
+  return c.json(await getRequestDto(c.env, c.req.param("id"), c.get("actor")));
+});
+
+purchasesApi.post("/requests/:id/withdraw", async (c) => {
+  await withdrawRequest(c.env, c.get("actor"), c.req.param("id"));
+  return c.json(await getRequestDto(c.env, c.req.param("id"), c.get("actor")));
+});
+
+purchasesApi.get("/my/reimbursements", async (c) => {
+  const a = c.get("actor");
+  const { results } = await c.env.DB.prepare("SELECT * FROM purchase_reimbursements WHERE submitter_kind = ?1 AND lower(submitter_id) = lower(?2) ORDER BY created_at DESC LIMIT 200")
+    .bind(a.kind, a.id)
+    .all<ReimbursementRow>();
+  return c.json(await reimbursementDtos(c.env, results));
+});
+
+purchasesApi.post("/reimbursements", async (c) => {
+  const input = await jsonBody(c as any, ReimbZ);
+  const id = await createReimbursement(c.env, c.get("actor"), input);
+  return c.json(await getReimbursementDto(c.env, id));
+});
+
+purchasesApi.post("/reimbursements/:id/receipt", async (c) => {
+  const a = c.get("actor");
+  const cfg = c.get("cfg");
+  const r = await getReimbursementRow(c.env, c.req.param("id"));
+  const own = r && a.kind === r.submitter_kind && a.id.toLowerCase() === r.submitter_id.toLowerCase();
+  if (!r || !(own || a.role === "admin")) throw notFound("Reimbursement not found.");
+  const file = await readUpload(c.req.raw);
+  const up = await uploadReceipt(c.env, cfg, "Reimbursements", `${r.purchased_on} ${r.store} ${r.submitter_name ?? ""} ${r.id}`, file);
+  await addFile(c.env, a, { reimbursementId: r.id }, up.id, up.name, file.type);
+  return c.json(await getReimbursementDto(c.env, r.id));
+});
+
+// ---------------------------------------------------------------------------
+// Staff routes
+// ---------------------------------------------------------------------------
+
+for (const p of ["/requests", "/board", "/orders", "/orders/*", "/spending", "/spending.csv", "/reimbursements"]) {
+  purchasesApi.on("GET", p, staffOnly);
+}
+
+purchasesApi.get("/requests", async (c) => {
+  const status = c.req.query("status") ?? "pending";
+  const sql =
+    status === "pending"
+      ? "SELECT r.* FROM purchase_requests r WHERE EXISTS (SELECT 1 FROM purchase_items i WHERE i.request_id = r.id AND i.status = 'pending') ORDER BY CASE r.priority WHEN 'urgent' THEN 0 ELSE 1 END, r.created_at"
+      : status === "open"
+        ? "SELECT r.* FROM purchase_requests r WHERE EXISTS (SELECT 1 FROM purchase_items i WHERE i.request_id = r.id AND i.status IN ('pending', 'in_cart', 'ordered')) ORDER BY r.created_at DESC"
+        : "SELECT * FROM purchase_requests WHERE source != 'past_order' ORDER BY created_at DESC LIMIT 500";
+  const { results } = await c.env.DB.prepare(sql).all<RequestRow>();
+  return c.json(await requestDtos(c.env, results, c.get("actor")));
+});
+
+purchasesApi.get("/board", async (c) => c.json(await boardItems(c.env)));
+
+purchasesApi.get("/orders", async (c) => {
+  const view = c.req.query("view") ?? "carts";
+  if (view !== "carts" && view !== "open" && view !== "history") throw new ApiError(400, "bad_request", "view must be carts, open or history.");
+  return c.json(await listOrders(c.env, view));
+});
+
+purchasesApi.get("/orders/:id", async (c) => {
+  const o = await getOrderDto(c.env, c.req.param("id"));
+  if (!o) throw notFound("Order not found.");
+  return c.json(o);
+});
+
+purchasesApi.get("/orders/:id/export.csv", async (c) => {
+  const o = await getOrderDto(c.env, c.req.param("id"));
+  if (!o) throw notFound("Order not found.");
+  const tz = c.get("cfg").timezone;
+  const rows = o.items.map((i) => [
+    o.vendorName,
+    i.sku,
+    i.name,
+    i.variantLabel,
+    i.qty,
+    (i.unitPriceCents / 100).toFixed(2),
+    (i.lineCents / 100).toFixed(2),
+    i.flags.join(" "),
+    i.requesterName,
+    i.tags.map((t) => t.name).join("; "),
+    i.url,
+    `${c.env.PUBLIC_BASE_URL}/purchases/my?request=${i.requestId}`,
+  ]);
+  const name = `${o.vendorName.replace(/[^A-Za-z0-9]+/g, "-")}-${o.status === "cart" ? "cart" : (o.vendorOrderNo ?? "order")}-${isoDate(tz, Date.now())}.csv`;
+  return csvResponse(name, ["Vendor", "SKU", "Name", "Variant", "Qty", "Unit price", "Line total", "Flags", "Requested by", "Tags", "Link", "Request"], rows);
+});
+
+purchasesApi.get("/spending", async (c) => {
+  const { lines: _lines, ...dto } = await spendingFor(c.env, c.get("cfg"));
+  return c.json(dto);
+});
+
+purchasesApi.get("/spending.csv", async (c) => {
+  const cfg = c.get("cfg");
+  const s = await spendingFor(c.env, cfg);
+  const rows = s.lines.map((l) => [isoDate(cfg.timezone, l.date), l.kind, l.vendor, l.orderNo, l.sku, l.name, l.qty, (l.cents / 100).toFixed(2), l.tags.join("; "), l.status]);
+  return csvResponse(`purchases-spending-${s.seasonLabel.replace(/[^0-9]+/g, "-")}.csv`, ["Date", "Kind", "Vendor / store", "Order # / ref", "SKU", "Item", "Qty", "Amount (incl. shipping & tax share)", "Tags", "Status"], rows);
+});
+
+purchasesApi.get("/reimbursements", async (c) => {
+  const { results } = await c.env.DB.prepare("SELECT * FROM purchase_reimbursements ORDER BY CASE status WHEN 'submitted' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END, created_at DESC LIMIT 500").all<ReimbursementRow>();
+  return c.json(await reimbursementDtos(c.env, results));
+});
+
+// ---------------------------------------------------------------------------
+// Admin routes
+// ---------------------------------------------------------------------------
+
+for (const p of ["/requests/:id/decide", "/items/*", "/orders/*", "/shipments/*", "/reimbursements/:id/decide", "/reimbursements/:id/paid", "/tags/:id", "/tags/:id/*"]) {
+  purchasesApi.on(["POST", "PATCH", "DELETE", "PUT"], p, adminOnly);
+}
+
+async function recheckItems(c: C, items: ItemRow[]): Promise<void> {
+  const cfg = c.get("cfg");
+  // One product lookup per distinct product (the cache dedupes the rest).
+  for (const i of items) await applyRecheck(c.env, i.id, await recheck(c.env, cfg, i));
+}
+
+const reqDto = async (c: C, id: string): Promise<RequestDto> => (await getRequestDto(c.env, id, c.get("actor")))!;
+const ordDto = async (c: C, id: string): Promise<OrderDto> => {
+  const o = await getOrderDto(c.env, id);
+  if (!o) throw notFound("Order not found.");
+  return o;
+};
+
+purchasesApi.post("/requests/:id/decide", async (c) => {
+  const { decision, note } = await jsonBody(c as any, DecideZ);
+  const ids = await decideRequest(c.env, c.get("actor"), c.req.param("id"), decision, note);
+  await adminAudit(c, `request.${decision}`, { request: c.req.param("id"), items: ids.length });
+  if (decision === "approve") {
+    const items = (await Promise.all(ids.map((id) => getItemRow(c.env, id)))).filter((x): x is ItemRow => !!x);
+    await later(c, recheckItems(c, items));
+  }
+  return c.json(await reqDto(c, c.req.param("id")));
+});
+
+purchasesApi.post("/items/:id/decide", async (c) => {
+  const { decision, note, qty } = await jsonBody(c as any, DecideZ);
+  const item = await decideItem(c.env, c.get("actor"), c.req.param("id"), decision, note, qty);
+  await adminAudit(c, `item.${decision}`, { item: item.id, request: item.request_id });
+  if (decision === "approve") await later(c, recheckItems(c, [item]));
+  return c.json(await reqDto(c, item.request_id));
+});
+
+purchasesApi.post("/items/:id/unapprove", async (c) => {
+  const item = await unapproveItem(c.env, c.get("actor"), c.req.param("id"));
+  return c.json(await reqDto(c, item.request_id));
+});
+
+purchasesApi.post("/items/:id/cancel", async (c) => {
+  const { note } = await jsonBody(c as any, z.object({ note: OptText(500) }));
+  const item = await cancelItem(c.env, c.get("actor"), c.req.param("id"), note);
+  await adminAudit(c, "item.cancel", { item: item.id });
+  return c.json(await reqDto(c, item.request_id));
+});
+
+purchasesApi.post("/items/:id/recheck", async (c) => {
+  const item = await getItemRow(c.env, c.req.param("id"));
+  if (!item) throw notFound("Item not found.");
+  await recheckItems(c, [item]);
+  return c.json(await reqDto(c, item.request_id));
+});
+
+purchasesApi.post("/orders/past", async (c) => {
+  const input = await jsonBody(c as any, PastZ);
+  const id = await createPastOrder(c.env, c.get("cfg"), c.get("actor"), input);
+  await adminAudit(c, "order.record_past", { order: id });
+  return c.json(await ordDto(c, id));
+});
+
+purchasesApi.post("/orders/:id/recheck", async (c) => {
+  const { results } = await c.env.DB.prepare("SELECT * FROM purchase_items WHERE order_id = ?1 AND status = 'in_cart'").bind(c.req.param("id")).all<ItemRow>();
+  await recheckItems(c, results);
+  return c.json(await ordDto(c, c.req.param("id")));
+});
+
+purchasesApi.post("/orders/:id/place", async (c) => {
+  const input = await jsonBody(c as any, PlaceZ);
+  await placeOrder(c.env, c.get("actor"), c.req.param("id"), input);
+  await adminAudit(c, "order.place", { order: c.req.param("id") });
+  return c.json(await ordDto(c, c.req.param("id")));
+});
+
+purchasesApi.patch("/orders/:id", async (c) => {
+  const input = await jsonBody(c as any, PlaceZ);
+  await editOrder(c.env, c.get("actor"), c.req.param("id"), input);
+  return c.json(await ordDto(c, c.req.param("id")));
+});
+
+purchasesApi.delete("/orders/:id", async (c) => {
+  await deletePastOrder(c.env, c.get("actor"), c.req.param("id"));
+  await adminAudit(c, "order.delete_past", { order: c.req.param("id") });
+  return c.json({ ok: true });
+});
+
+purchasesApi.post("/orders/:id/shipments", async (c) => {
+  const { tracking_no, carrier } = await jsonBody(c as any, z.object({ tracking_no: z.string().min(1).max(80), carrier: OptText(20) }));
+  const id = await addShipment(c.env, c.get("actor"), c.req.param("id"), tracking_no, carrier);
+  const row = await c.env.DB.prepare("SELECT * FROM purchase_shipments WHERE id = ?1").bind(id).first<ShipmentRow>();
+  if (row) await later(c, refreshShipments(c.env, [row]));
+  return c.json(await ordDto(c, c.req.param("id")));
+});
+
+purchasesApi.patch("/shipments/:id", async (c) => {
+  const p = await jsonBody(
+    c as any,
+    z.object({ status: z.enum(SHIPMENT_STATUSES as [string, ...string[]]).optional(), carrier: OptText(20), tracking_no: z.string().max(80).optional(), eta: OptText(40) }),
+  );
+  const orderId = await updateShipment(c.env, c.get("actor"), c.req.param("id"), { status: p.status as any, carrier: p.carrier, trackingNo: p.tracking_no, eta: p.eta });
+  return c.json(await ordDto(c, orderId));
+});
+
+purchasesApi.delete("/shipments/:id", async (c) => {
+  const orderId = await deleteShipment(c.env, c.get("actor"), c.req.param("id"));
+  return c.json(await ordDto(c, orderId));
+});
+
+purchasesApi.post("/shipments/:id/refresh", async (c) => {
+  const row = await c.env.DB.prepare("SELECT * FROM purchase_shipments WHERE id = ?1").bind(c.req.param("id")).first<ShipmentRow>();
+  if (!row) throw notFound("Shipment not found.");
+  if (!trackingAuto(c.env)) throw new ApiError(409, "tracking_off", "Automatic tracking is off (no 17TRACK key). Set the status by hand.");
+  await refreshShipments(c.env, [row]);
+  return c.json(await ordDto(c, row.order_id));
+});
+
+purchasesApi.post("/orders/:id/receive", async (c) => {
+  const input = await jsonBody(c as any, z.object({ items: z.array(z.object({ id: z.string(), qty: z.number().int().min(0).max(100_000) })).max(200).optional(), all: z.boolean().optional() }));
+  if (!input.all && !input.items?.length) throw new ApiError(400, "bad_request", "Say which items arrived.");
+  await receive(c.env, c.get("actor"), c.req.param("id"), input);
+  return c.json(await ordDto(c, c.req.param("id")));
+});
+
+purchasesApi.post("/orders/:id/files", async (c) => {
+  const o = await ordDto(c, c.req.param("id"));
+  const file = await readUpload(c.req.raw);
+  const date = isoDate(c.get("cfg").timezone, o.placedAt ?? Date.now());
+  const up = await uploadReceipt(c.env, c.get("cfg"), "Orders", `${date} ${o.vendorName} ${o.vendorOrderNo ?? o.id}`, file, o.placedAt ?? Date.now());
+  await addFile(c.env, c.get("actor"), { orderId: o.id }, up.id, up.name, file.type);
+  return c.json(await ordDto(c, o.id));
+});
+
+purchasesApi.post("/reimbursements/:id/decide", async (c) => {
+  const { decision, note } = await jsonBody(c as any, z.object({ decision: z.enum(["approve", "deny"]), note: OptText(500) }));
+  await decideReimbursement(c.env, c.get("actor"), c.req.param("id"), decision, note);
+  await adminAudit(c, `reimbursement.${decision}`, { id: c.req.param("id") });
+  return c.json((await getReimbursementDto(c.env, c.req.param("id"))) as ReimbursementDto);
+});
+
+purchasesApi.post("/reimbursements/:id/paid", async (c) => {
+  const { paid_on, paid_ref } = await jsonBody(c as any, z.object({ paid_on: DateStr, paid_ref: OptText(120) }));
+  await markReimbursementPaid(c.env, c.get("actor"), c.req.param("id"), paid_on, paid_ref);
+  await adminAudit(c, "reimbursement.paid", { id: c.req.param("id") });
+  return c.json((await getReimbursementDto(c.env, c.req.param("id"))) as ReimbursementDto);
+});
+
+purchasesApi.patch("/tags/:id", async (c) => {
+  const p = await jsonBody(c as any, z.object({ name: z.string().max(60).optional(), color: z.string().max(7).nullable().optional(), hidden: z.boolean().optional() }));
+  const id = Number(c.req.param("id"));
+  await patchTag(c.env, c.get("actor"), id, p);
+  const t = (await listTags(c.env, c.get("cfg"), true)).find((x) => x.id === id);
+  return c.json(t);
+});
+
+purchasesApi.post("/tags/:id/merge", async (c) => {
+  const { into } = await jsonBody(c as any, z.object({ into: z.number().int() }));
+  await mergeTag(c.env, c.get("actor"), Number(c.req.param("id")), into);
+  await adminAudit(c, "tag.merge", { from: c.req.param("id"), into });
+  return c.json({ ok: true });
+});

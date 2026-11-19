@@ -8,8 +8,10 @@ Shared Drive, and serves an admin/viewer dashboard. Product decisions and their 
 [docs/PLAN.md](docs/PLAN.md); setup of the external accounts is in [docs/SETUP.md](docs/SETUP.md).
 
 It is now **Windup Dashboard**, a hub of apps: **Windup Attendance** (the original product, pages
-under `/attendance/*`) and **Windup Transport** (`/transport/*`, parent pages at `/p/<token>`).
-See [docs/HUB_PLAN.md](docs/HUB_PLAN.md) and [docs/TRANSPORT_PLAN.md](docs/TRANSPORT_PLAN.md).
+under `/attendance/*`), **Windup Transport** (`/transport/*`, parent pages at `/p/<token>`).
+and **Windup Purchases** (`/purchases/*`: part requests, approvals, per-vendor carts, tracking,
+spending, reimbursements). See [docs/HUB_PLAN.md](docs/HUB_PLAN.md), [docs/TRANSPORT_PLAN.md](docs/TRANSPORT_PLAN.md)
+and [docs/PURCHASES_PLAN.md](docs/PURCHASES_PLAN.md).
 Mentors sign in with Google (access list); **students sign in with Slack** and see only their own
 data. Apps are switched on/off with `hub.apps.<id>.enabled` (Transport is off until switched on).
 **Transport never sends a Slack message while `transport.send_messages` is false** (the default):
@@ -17,6 +19,11 @@ data. Apps are switched on/off with `hub.apps.<id>.enabled` (Transport is off un
 are skipped. Keep any new Transport message going through `dm()`. "A ride implies attending"
 (`src/apps/transport/attend.ts`) also does nothing while messages are off, because recording an RSVP
 updates the Slack post and may DM a slip prompt.
+**Purchases talks to vendor websites only through `vendorFetch()`** in
+`src/apps/purchases/vendors/fetcher.ts` (honest user agent, per-host rate limit and daily cap,
+circuit breaker on 429/403/5xx/bot pages, 1 h cache). Never add another path to a vendor, never
+crawl a catalog (Shopify `/products.json` answers 429), and never fetch VendorDiff (we only link to it).
+Purchases is off by default (`APPS_OFF_BY_DEFAULT`); students never see spending.
 The Slack app's display name is still "Windham Watcher" until it's renamed in Slack.
 
 **Production:** https://windham-watcher.team3467.workers.dev (Cloudflare Worker + D1), repo
@@ -63,6 +70,7 @@ and `npm run build`; these are exactly what the deploy workflow runs.
 | `src/slips/` | Permission slip prompt/modal/upload/reminders/verified DM |
 | `src/api/` | Dashboard JSON API, Google + Slack sign-in (`auth.ts`), `/api/me` for both (`hub.ts`), student API `/api/student/*` (`student.ts`), CSV export, GitHub commit of config |
 | `src/auth/session.ts` | Sessions (cookies `att_dash` for mentors via Google, `att_student` for students via Slack: dashboard and check-in), `requireViewer` / `requireAdmin` / `requireStudent`, audit log |
+| `src/apps/purchases/` | Windup Purchases: `api.ts` (`/api/purchases`, contract in `types.ts`), `db.ts` (rows → DTOs), `ops.ts` (mutations), `spending.ts`, `files.ts` (Drive receipts), `tracking.ts` (17TRACK), `jobs.ts`, `slack.ts`, `vendors/` (Shopify stores, REV feed, other stores, polite fetcher) |
 | `dashboard/` | React + Vite SPA (dark/gold team theme in `dashboard/src/styles.css`). `App.tsx` is the shell; each app's pages, nav and routes are in `dashboard/src/apps/<id>/` (registry `dashboard/src/apps/index.ts`); hub-wide pages (Home, Settings, Help) stay in `dashboard/src/pages/`. Every app's pages live under its `base` path (e.g. `/attendance/...`); `legacyPrefixes` redirect old URLs |
 | `migrations/` | D1 schema, applied in order by the deploy workflow |
 | `config/config.yaml` | Bot settings (event types, channels, schedules, access lists) |

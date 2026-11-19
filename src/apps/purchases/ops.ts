@@ -1,0 +1,689 @@
+/**
+ * Windup Purchases mutations: requests, approvals, carts, orders, past orders, shipments,
+ * receiving, reimbursements and tags. Every change is logged in purchase_log.
+ * Callers check permissions (api.ts / slack.ts); these functions check state.
+ */
+import type { Env } from "../../env";
+import type { AppConfig } from "../../config/schema";
+import { ApiError, notFound } from "../../api/http";
+import type { NewItem, NewReimbursement, NewRequest, PastOrderInput, PlaceOrder, ShipmentStatus } from "./types";
+import {
+  actorLabel,
+  batch,
+  getItemRow,
+  getOrderRow,
+  getReimbursementRow,
+  getRequestRow,
+  guessCarrier,
+  localDateMs,
+  logPurchase,
+  newId,
+  resolveTagIds,
+  type Actor,
+  type ItemRow,
+  type OrderRow,
+} from "./db";
+import { resolveVendor, vendorByKey } from "./vendors/sites";
+import { productFor } from "./vendors/index";
+
+const MAX_ITEMS = 50;
+const MAX_CENTS = 100_000_000; // $1,000,000
+
+const clip = (s: string | null | undefined, n: number) => {
+  const t = (s ?? "").trim();
+  return t ? t.slice(0, n) : null;
+};
+
+function checkMoney(n: number | null | undefined, what: string): number | null {
+  if (n === null || n === undefined) return null;
+  if (!Number.isInteger(n) || n < 0 || n > MAX_CENTS) throw new ApiError(400, "bad_request", `${what} must be a whole number of cents between 0 and $1,000,000.`);
+  return n;
+}
+
+function safeUrl(u: string | null | undefined): string | null {
+  const t = clip(u, 1000);
+  if (!t) return null;
+  try {
+    const x = new URL(t);
+    return x.protocol === "https:" || x.protocol === "http:" ? x.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+const isDate = (s: string | null | undefined) => !!s && /^\d{4}-\d{2}-\d{2}$/.test(s);
+
+// ---------------------------------------------------------------------------
+// Requests
+// ---------------------------------------------------------------------------
+
+interface CleanItem {
+  vendor_key: string;
+  vendor_name: string;
+  source: NewItem["source"];
+  handle: string | null;
+  variant_id: string | null;
+  sku: string | null;
+  name: string;
+  variant_label: string | null;
+  url: string | null;
+  image_url: string | null;
+  unit_price_cents: number;
+  qty: number;
+  in_stock: number | null;
+  price_now: number | null;
+  notes: string | null;
+}
+
+/**
+ * Validate items; for supported vendors, re-read price and stock (cache-first, so a part the
+ * requester just looked at costs nothing) unless `verify` is false (Slack: the modal already did).
+ */
+async function cleanItems(env: Env, cfg: AppConfig, items: NewItem[], verify: boolean): Promise<CleanItem[]> {
+  if (!items.length) throw new ApiError(400, "bad_request", "Add at least one item.");
+  if (items.length > MAX_ITEMS) throw new ApiError(400, "bad_request", `At most ${MAX_ITEMS} items per request.`);
+  const out: CleanItem[] = [];
+  for (const [n, it] of items.entries()) {
+    const name = clip(it.name, 200);
+    if (!name) throw new ApiError(400, "bad_request", `Item ${n + 1} needs a name.`);
+    if (!Number.isInteger(it.qty) || it.qty < 1 || it.qty > 10_000) throw new ApiError(400, "bad_request", `Item ${n + 1}: quantity must be 1–10,000.`);
+    const price = checkMoney(it.unitPriceCents, `Item ${n + 1} price`) ?? 0;
+    const vendor = resolveVendor(it.vendorKey, it.storeName);
+    if (!vendor) throw new ApiError(400, "bad_request", `Item ${n + 1}: pick a vendor or type the store name.`);
+    const supported = !!vendorByKey(vendor.key);
+    const c: CleanItem = {
+      vendor_key: vendor.key,
+      vendor_name: vendor.name,
+      source: supported && it.source === "vendor" ? "vendor" : it.source === "manual" ? "manual" : "link",
+      handle: supported ? clip(it.handle, 200) : null,
+      variant_id: supported && it.variantId && /^\d+$/.test(it.variantId) ? it.variantId : null,
+      sku: clip(it.sku, 80),
+      name,
+      variant_label: clip(it.variantLabel, 120),
+      url: safeUrl(it.url),
+      image_url: safeUrl(it.imageUrl),
+      unit_price_cents: price,
+      qty: it.qty,
+      in_stock: null,
+      price_now: null,
+      notes: clip(it.notes, 500),
+    };
+    if (verify && supported && (c.handle || c.sku || c.url)) {
+      try {
+        const p = await productFor(env, cfg, vendor.key, { handle: c.handle, sku: c.sku, url: c.url });
+        const v =
+          p?.variants.find((x) => c.variant_id && x.variantId === c.variant_id) ??
+          p?.variants.find((x) => c.sku && x.sku?.toLowerCase() === c.sku.toLowerCase()) ??
+          (p?.variants.length === 1 ? p.variants[0] : undefined);
+        if (v) {
+          if (v.priceCents !== null) c.unit_price_cents = v.priceCents;
+          c.in_stock = v.inStock === null ? null : v.inStock ? 1 : 0;
+          c.sku ??= v.sku;
+          c.variant_id ??= v.variantId;
+        }
+      } catch {
+        /* keep what the requester sent */
+      }
+    }
+    out.push(c);
+  }
+  return out;
+}
+
+function insertItem(env: Env, requestId: string, c: CleanItem, now: number, status = "pending", orderId: string | null = null, received = 0, receivedBy: string | null = null, receivedAt: number | null = null): D1PreparedStatement {
+  return env.DB.prepare(
+    `INSERT INTO purchase_items (id, request_id, vendor_key, vendor_name, source, handle, variant_id, sku, name, variant_label, url, image_url,
+       unit_price_cents, qty, in_stock_at_request, in_stock_now, price_now_cents, checked_at, notes, status, order_id, received_qty, received_by, received_at, created_at, updated_at)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, NULL, NULL, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?23)`,
+  ).bind(
+    newId("pi"),
+    requestId,
+    c.vendor_key,
+    c.vendor_name,
+    c.source,
+    c.handle,
+    c.variant_id,
+    c.sku,
+    c.name,
+    c.variant_label,
+    c.url,
+    c.image_url,
+    c.unit_price_cents,
+    c.qty,
+    c.in_stock,
+    c.in_stock === null ? null : now,
+    c.notes,
+    status,
+    orderId,
+    received,
+    receivedBy,
+    receivedAt,
+    now,
+  );
+}
+
+function tagStmts(env: Env, requestId: string, tagIds: number[]): D1PreparedStatement[] {
+  return [
+    env.DB.prepare("DELETE FROM purchase_request_tags WHERE request_id = ?1").bind(requestId),
+    ...tagIds.map((t) => env.DB.prepare("INSERT OR IGNORE INTO purchase_request_tags (request_id, tag_id) VALUES (?1, ?2)").bind(requestId, t)),
+  ];
+}
+
+function cleanHeader(input: NewRequest) {
+  if (input.neededBy && !isDate(input.neededBy)) throw new ApiError(400, "bad_request", "Needed-by must be a date (YYYY-MM-DD).");
+  return {
+    title: clip(input.title, 120),
+    reason: clip(input.reason, 2000),
+    needed_by: input.neededBy || null,
+    priority: input.priority === "urgent" ? "urgent" : "normal",
+  };
+}
+
+export async function createRequest(env: Env, cfg: AppConfig, actor: Actor, input: NewRequest, opts: { source?: "dashboard" | "slack"; verifyPrices?: boolean } = {}): Promise<string> {
+  const h = cleanHeader(input);
+  const items = await cleanItems(env, cfg, input.items ?? [], opts.verifyPrices ?? true);
+  const tagIds = await resolveTagIds(env, actorLabel(actor), input.tagIds, input.newTags);
+  const id = newId("pr");
+  const now = Date.now();
+  await batch(env, [
+    env.DB.prepare(
+      `INSERT INTO purchase_requests (id, requester_kind, requester_id, requester_name, title, reason, needed_by, priority, source, created_at, updated_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10)`,
+    ).bind(id, actor.kind, actor.id, actor.name, h.title, h.reason, h.needed_by, h.priority, opts.source ?? "dashboard", now),
+    ...items.map((c) => insertItem(env, id, c, now)),
+    ...tagStmts(env, id, tagIds),
+  ]);
+  await logPurchase(env, actorLabel(actor), "request", id, "created", { items: items.length, source: opts.source ?? "dashboard" });
+  return id;
+}
+
+function ownsRequest(actor: Actor, r: { requester_kind: string; requester_id: string }): boolean {
+  return actor.kind === r.requester_kind && actor.id.toLowerCase() === r.requester_id.toLowerCase();
+}
+
+async function requireEditable(env: Env, actor: Actor, id: string) {
+  const r = await getRequestRow(env, id);
+  if (!r) throw notFound("Request not found.");
+  if (!ownsRequest(actor, r)) throw new ApiError(403, "forbidden", "Only the person who made a request can change it.");
+  const { results } = await env.DB.prepare("SELECT status FROM purchase_items WHERE request_id = ?1").bind(id).all<{ status: string }>();
+  return { r, statuses: results.map((x) => x.status) };
+}
+
+export async function updateRequest(env: Env, cfg: AppConfig, actor: Actor, id: string, input: NewRequest): Promise<void> {
+  const { statuses } = await requireEditable(env, actor, id);
+  if (!statuses.every((s) => s === "pending")) throw new ApiError(409, "conflict", "Part of this request was already decided, so it can't be edited. Withdraw it or make a new one.");
+  const h = cleanHeader(input);
+  const items = await cleanItems(env, cfg, input.items ?? [], true);
+  const tagIds = await resolveTagIds(env, actorLabel(actor), input.tagIds, input.newTags);
+  const now = Date.now();
+  await batch(env, [
+    env.DB.prepare("UPDATE purchase_requests SET title = ?2, reason = ?3, needed_by = ?4, priority = ?5, updated_at = ?6 WHERE id = ?1").bind(id, h.title, h.reason, h.needed_by, h.priority, now),
+    env.DB.prepare("DELETE FROM purchase_items WHERE request_id = ?1 AND status = 'pending'").bind(id),
+    ...items.map((c) => insertItem(env, id, c, now)),
+    ...tagStmts(env, id, tagIds),
+  ]);
+  await logPurchase(env, actorLabel(actor), "request", id, "edited", { items: items.length });
+}
+
+export async function withdrawRequest(env: Env, actor: Actor, id: string): Promise<void> {
+  const { statuses } = await requireEditable(env, actor, id);
+  if (!statuses.includes("pending")) throw new ApiError(409, "conflict", "Nothing left to withdraw: every item was already decided.");
+  const now = Date.now();
+  await batch(env, [
+    env.DB.prepare("UPDATE purchase_items SET status = 'withdrawn', updated_at = ?2 WHERE request_id = ?1 AND status = 'pending'").bind(id, now),
+    env.DB.prepare("UPDATE purchase_requests SET withdrawn_at = ?2, updated_at = ?2 WHERE id = ?1").bind(id, now),
+  ]);
+  await logPurchase(env, actorLabel(actor), "request", id, "withdrawn");
+}
+
+// ---------------------------------------------------------------------------
+// Approvals and carts
+// ---------------------------------------------------------------------------
+
+/** The vendor's open cart, created when needed. */
+export async function openCartFor(env: Env, vendorKey: string, vendorName: string): Promise<string> {
+  const now = Date.now();
+  await env.DB.prepare(
+    `INSERT INTO purchase_orders (id, vendor_key, vendor_name, status, origin, created_at, updated_at)
+     SELECT ?1, ?2, ?3, 'cart', 'cart', ?4, ?4
+     WHERE NOT EXISTS (SELECT 1 FROM purchase_orders WHERE vendor_key = ?2 AND status = 'cart')`,
+  )
+    .bind(newId("po"), vendorKey, vendorName, now)
+    .run();
+  const row = await env.DB.prepare("SELECT id FROM purchase_orders WHERE vendor_key = ?1 AND status = 'cart'").bind(vendorKey).first<{ id: string }>();
+  if (!row) throw new Error(`could not open a cart for ${vendorKey}`);
+  return row.id;
+}
+
+async function touchRequest(env: Env, requestId: string): Promise<void> {
+  await env.DB.prepare("UPDATE purchase_requests SET updated_at = ?2 WHERE id = ?1").bind(requestId, Date.now()).run();
+}
+
+async function pendingItem(env: Env, itemId: string): Promise<ItemRow> {
+  const i = await getItemRow(env, itemId);
+  if (!i) throw notFound("Item not found.");
+  if (i.status !== "pending") throw new ApiError(409, "conflict", `This item is already ${i.status.replace("_", " ")}.`);
+  return i;
+}
+
+export async function decideItem(env: Env, actor: Actor, itemId: string, decision: "approve" | "deny", note?: string | null, qty?: number): Promise<ItemRow> {
+  const i = await pendingItem(env, itemId);
+  const now = Date.now();
+  const n = clip(note, 500);
+  if (decision === "deny") {
+    await env.DB.prepare("UPDATE purchase_items SET status = 'denied', decided_by = ?2, decided_at = ?3, decision_note = ?4, updated_at = ?3 WHERE id = ?1")
+      .bind(itemId, actorLabel(actor), now, n)
+      .run();
+  } else {
+    if (qty !== undefined && (!Number.isInteger(qty) || qty < 1 || qty > 10_000)) throw new ApiError(400, "bad_request", "Quantity must be 1–10,000.");
+    const cart = await openCartFor(env, i.vendor_key, i.vendor_name);
+    await env.DB.prepare(
+      "UPDATE purchase_items SET status = 'in_cart', order_id = ?2, qty = ?3, decided_by = ?4, decided_at = ?5, decision_note = ?6, updated_at = ?5 WHERE id = ?1 AND status = 'pending'",
+    )
+      .bind(itemId, cart, qty ?? i.qty, actorLabel(actor), now, n)
+      .run();
+    await env.DB.prepare("UPDATE purchase_orders SET updated_at = ?2 WHERE id = ?1").bind(cart, now).run();
+  }
+  await touchRequest(env, i.request_id);
+  await logPurchase(env, actorLabel(actor), "item", itemId, decision === "approve" ? "approved" : "denied", { request: i.request_id, note: n, qty: qty ?? undefined });
+  return (await getItemRow(env, itemId))!;
+}
+
+/** Approve or deny every pending item of a request. Returns the ids decided. */
+export async function decideRequest(env: Env, actor: Actor, requestId: string, decision: "approve" | "deny", note?: string | null): Promise<string[]> {
+  const r = await getRequestRow(env, requestId);
+  if (!r) throw notFound("Request not found.");
+  const { results } = await env.DB.prepare("SELECT id FROM purchase_items WHERE request_id = ?1 AND status = 'pending'").bind(requestId).all<{ id: string }>();
+  if (!results.length) throw new ApiError(409, "conflict", "Nothing in this request is waiting for a decision.");
+  for (const x of results) await decideItem(env, actor, x.id, decision, note);
+  return results.map((x) => x.id);
+}
+
+/** Take an item back out of its cart (back to pending). */
+export async function unapproveItem(env: Env, actor: Actor, itemId: string): Promise<ItemRow> {
+  const i = await getItemRow(env, itemId);
+  if (!i) throw notFound("Item not found.");
+  if (i.status !== "in_cart") throw new ApiError(409, "conflict", "Only items still in a cart can be taken out.");
+  await env.DB.prepare("UPDATE purchase_items SET status = 'pending', order_id = NULL, decided_by = NULL, decided_at = NULL, updated_at = ?2 WHERE id = ?1")
+    .bind(itemId, Date.now())
+    .run();
+  await touchRequest(env, i.request_id);
+  await logPurchase(env, actorLabel(actor), "item", itemId, "removed_from_cart", { order: i.order_id });
+  return (await getItemRow(env, itemId))!;
+}
+
+/** Cancel an item that hasn't arrived (e.g. vendor cancelled it). */
+export async function cancelItem(env: Env, actor: Actor, itemId: string, note?: string | null): Promise<ItemRow> {
+  const i = await getItemRow(env, itemId);
+  if (!i) throw notFound("Item not found.");
+  if (!["pending", "in_cart", "ordered"].includes(i.status)) throw new ApiError(409, "conflict", `This item is already ${i.status}.`);
+  const now = Date.now();
+  await env.DB.prepare("UPDATE purchase_items SET status = 'cancelled', decided_by = ?2, decided_at = ?3, decision_note = ?4, updated_at = ?3 WHERE id = ?1")
+    .bind(itemId, actorLabel(actor), now, clip(note, 500))
+    .run();
+  await touchRequest(env, i.request_id);
+  if (i.order_id) await maybeCloseOrder(env, i.order_id);
+  await logPurchase(env, actorLabel(actor), "item", itemId, "cancelled", { note: clip(note, 500) });
+  return (await getItemRow(env, itemId))!;
+}
+
+/** Store a fresh price/stock reading on an item. */
+export async function applyRecheck(env: Env, itemId: string, r: { priceCents: number | null; inStock: boolean | null } | null): Promise<void> {
+  const now = Date.now();
+  if (!r) {
+    await env.DB.prepare("UPDATE purchase_items SET checked_at = ?2 WHERE id = ?1").bind(itemId, now).run();
+    return;
+  }
+  await env.DB.prepare("UPDATE purchase_items SET in_stock_now = ?2, price_now_cents = ?3, checked_at = ?4 WHERE id = ?1")
+    .bind(itemId, r.inStock === null ? null : r.inStock ? 1 : 0, r.priceCents, now)
+    .run();
+}
+
+// ---------------------------------------------------------------------------
+// Orders
+// ---------------------------------------------------------------------------
+
+function orderMoney(input: PlaceOrder) {
+  return {
+    subtotal: checkMoney(input.subtotalCents, "Subtotal"),
+    shipping: checkMoney(input.shippingCents, "Shipping"),
+    tax: checkMoney(input.taxCents, "Tax"),
+    total: checkMoney(input.totalCents, "Total"),
+  };
+}
+
+/** Mark a cart as ordered on the vendor's site. */
+export async function placeOrder(env: Env, actor: Actor, orderId: string, input: PlaceOrder): Promise<void> {
+  const o = await getOrderRow(env, orderId);
+  if (!o) throw notFound("Cart not found.");
+  if (o.status !== "cart") throw new ApiError(409, "conflict", "This cart was already ordered.");
+  const items = await env.DB.prepare("SELECT unit_price_cents, qty FROM purchase_items WHERE order_id = ?1 AND status = 'in_cart'").bind(orderId).all<{ unit_price_cents: number; qty: number }>();
+  if (!items.results.length) throw new ApiError(409, "conflict", "This cart is empty.");
+  const m = orderMoney(input);
+  const est = items.results.reduce((n, i) => n + i.unit_price_cents * i.qty, 0);
+  const subtotal = m.subtotal ?? est;
+  const total = m.total ?? subtotal + (m.shipping ?? 0) + (m.tax ?? 0);
+  const now = Date.now();
+  const placedAt = input.placedAt && Number.isFinite(input.placedAt) ? input.placedAt : now;
+  await batch(env, [
+    env.DB.prepare(
+      `UPDATE purchase_orders SET status = 'ordered', vendor_order_no = ?2, placed_by = ?3, placed_at = ?4, subtotal_cents = ?5, shipping_cents = ?6,
+         tax_cents = ?7, total_cents = ?8, notes = COALESCE(?9, notes), updated_at = ?10 WHERE id = ?1 AND status = 'cart'`,
+    ).bind(orderId, clip(input.vendorOrderNo, 80), actorLabel(actor), placedAt, subtotal, m.shipping, m.tax, total, clip(input.notes, 2000), now),
+    env.DB.prepare("UPDATE purchase_items SET status = 'ordered', updated_at = ?2 WHERE order_id = ?1 AND status = 'in_cart'").bind(orderId, now),
+  ]);
+  await logPurchase(env, actorLabel(actor), "order", orderId, "placed", { vendor: o.vendor_key, order_no: clip(input.vendorOrderNo, 80), total });
+}
+
+/** Edit an order's order #, date, actual amounts or notes (not a cart). */
+export async function editOrder(env: Env, actor: Actor, orderId: string, input: PlaceOrder): Promise<void> {
+  const o = await getOrderRow(env, orderId);
+  if (!o) throw notFound("Order not found.");
+  const m = orderMoney(input);
+  const set: string[] = [];
+  const vals: unknown[] = [];
+  const add = (col: string, v: unknown) => {
+    vals.push(v);
+    set.push(`${col} = ?${vals.length + 1}`);
+  };
+  if (input.vendorOrderNo !== undefined) add("vendor_order_no", clip(input.vendorOrderNo, 80));
+  if (input.placedAt !== undefined && o.status !== "cart") add("placed_at", input.placedAt);
+  if (input.subtotalCents !== undefined) add("subtotal_cents", m.subtotal);
+  if (input.shippingCents !== undefined) add("shipping_cents", m.shipping);
+  if (input.taxCents !== undefined) add("tax_cents", m.tax);
+  if (input.totalCents !== undefined) add("total_cents", m.total);
+  if (input.notes !== undefined) add("notes", clip(input.notes, 2000));
+  if (!set.length) return;
+  add("updated_at", Date.now());
+  await env.DB.prepare(`UPDATE purchase_orders SET ${set.join(", ")} WHERE id = ?1`)
+    .bind(orderId, ...vals)
+    .run();
+  await logPurchase(env, actorLabel(actor), "order", orderId, "edited", input);
+}
+
+/** Delete a recorded past order (with its request and items). Cart orders can't be deleted. */
+export async function deletePastOrder(env: Env, actor: Actor, orderId: string): Promise<void> {
+  const o = await getOrderRow(env, orderId);
+  if (!o) throw notFound("Order not found.");
+  if (o.origin !== "past_order") throw new ApiError(409, "conflict", "Only recorded past orders can be deleted. Cancel items instead.");
+  const { results } = await env.DB.prepare("SELECT DISTINCT request_id FROM purchase_items WHERE order_id = ?1").bind(orderId).all<{ request_id: string }>();
+  await batch(env, [
+    env.DB.prepare("DELETE FROM purchase_items WHERE order_id = ?1").bind(orderId),
+    ...results.map((r) => env.DB.prepare("DELETE FROM purchase_requests WHERE id = ?1 AND source = 'past_order'").bind(r.request_id)),
+    env.DB.prepare("DELETE FROM purchase_orders WHERE id = ?1").bind(orderId),
+  ]);
+  await logPurchase(env, actorLabel(actor), "order", orderId, "deleted_past_order", { vendor: o.vendor_name, order_no: o.vendor_order_no });
+}
+
+/** Record an order that was placed before this app (or outside it). Skips approval. */
+export async function createPastOrder(env: Env, cfg: AppConfig, actor: Actor, input: PastOrderInput): Promise<string> {
+  const vendor = resolveVendor(input.vendorKey, input.storeName);
+  if (!vendor) throw new ApiError(400, "bad_request", "Pick a vendor or type the store name.");
+  const placedAt = isDate(input.orderedOn) ? localDateMs(cfg.timezone, input.orderedOn) : null;
+  if (placedAt === null) throw new ApiError(400, "bad_request", "Order date must be a date (YYYY-MM-DD).");
+  if (!input.lines?.length) throw new ApiError(400, "bad_request", "Add at least one line.");
+  if (input.lines.length > 200) throw new ApiError(400, "bad_request", "At most 200 lines.");
+  let receivedAt: number | null = null;
+  if (input.received) {
+    receivedAt = input.receivedOn && isDate(input.receivedOn) ? localDateMs(cfg.timezone, input.receivedOn) : placedAt;
+    if (receivedAt === null) throw new ApiError(400, "bad_request", "Received date must be a date (YYYY-MM-DD).");
+  }
+  const lines = input.lines.map((l, n) => {
+    const name = clip(l.name, 200);
+    if (!name) throw new ApiError(400, "bad_request", `Line ${n + 1} needs a name.`);
+    if (!Number.isInteger(l.qty) || l.qty < 1 || l.qty > 100_000) throw new ApiError(400, "bad_request", `Line ${n + 1}: quantity must be 1–100,000.`);
+    return {
+      vendor_key: vendor.key,
+      vendor_name: vendor.name,
+      source: "manual" as const,
+      handle: null,
+      variant_id: null,
+      sku: clip(l.sku, 80),
+      name,
+      variant_label: clip(l.variantLabel, 120),
+      url: safeUrl(l.url),
+      image_url: null,
+      unit_price_cents: checkMoney(l.unitPriceCents, `Line ${n + 1} price`) ?? 0,
+      qty: l.qty,
+      in_stock: null,
+      price_now: null,
+      notes: null,
+    } satisfies CleanItem;
+  });
+  const m = orderMoney(input);
+  const est = lines.reduce((n, l) => n + l.unit_price_cents * l.qty, 0);
+  const subtotal = m.subtotal ?? est;
+  const total = m.total ?? subtotal + (m.shipping ?? 0) + (m.tax ?? 0);
+  const tagIds = await resolveTagIds(env, actorLabel(actor), input.tagIds, input.newTags);
+  const now = Date.now();
+  const reqId = newId("pr");
+  const orderId = newId("po");
+  const who = actorLabel(actor);
+  const status = input.received ? "received" : "ordered";
+  const tracking = (input.trackingNumbers ?? []).map((t) => t.trim()).filter(Boolean).slice(0, 20);
+  await batch(env, [
+    env.DB.prepare(
+      `INSERT INTO purchase_requests (id, requester_kind, requester_id, requester_name, title, reason, priority, source, created_at, updated_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'normal', 'past_order', ?7, ?8)`,
+    ).bind(reqId, actor.kind, actor.id, clip(input.requesterName, 80) ?? actor.name, `${vendor.name} order${input.vendorOrderNo ? ` ${clip(input.vendorOrderNo, 80)}` : ""}`, clip(input.notes, 2000), placedAt, now),
+    env.DB.prepare(
+      `INSERT INTO purchase_orders (id, vendor_key, vendor_name, status, origin, vendor_order_no, placed_by, placed_at, subtotal_cents, shipping_cents, tax_cents, total_cents, notes, received_at, created_at, updated_at)
+       VALUES (?1, ?2, ?3, ?4, 'past_order', ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?14)`,
+    ).bind(orderId, vendor.key, vendor.name, status, clip(input.vendorOrderNo, 80), who, placedAt, subtotal, m.shipping, m.tax, total, clip(input.notes, 2000), receivedAt, now),
+    ...lines.map((l) => insertItem(env, reqId, l, now, status, orderId, input.received ? l.qty : 0, input.received ? who : null, receivedAt)),
+    ...tagStmts(env, reqId, tagIds),
+    ...(input.received
+      ? []
+      : tracking.map((t) =>
+          env.DB.prepare("INSERT INTO purchase_shipments (id, order_id, carrier, tracking_no, created_at) VALUES (?1, ?2, ?3, ?4, ?5)").bind(newId("ps"), orderId, guessCarrier(t), t.slice(0, 60), now),
+        )),
+  ]);
+  // Items of a past order were never "decided": mark who recorded them.
+  await env.DB.prepare("UPDATE purchase_items SET decided_by = ?2, decided_at = ?3 WHERE request_id = ?1").bind(reqId, who, now).run();
+  await logPurchase(env, who, "order", orderId, "recorded_past_order", { vendor: vendor.name, lines: lines.length, total, received: input.received });
+  return orderId;
+}
+
+// ---------------------------------------------------------------------------
+// Shipments and receiving
+// ---------------------------------------------------------------------------
+
+export async function addShipment(env: Env, actor: Actor, orderId: string, trackingNo: string, carrier?: string | null): Promise<string> {
+  const o = await getOrderRow(env, orderId);
+  if (!o) throw notFound("Order not found.");
+  if (o.status === "cart") throw new ApiError(409, "conflict", "Mark the cart as ordered before adding tracking.");
+  const n = trackingNo.replace(/\s+/g, "").slice(0, 60);
+  if (n.length < 5) throw new ApiError(400, "bad_request", "That tracking number looks too short.");
+  const dup = await env.DB.prepare("SELECT id FROM purchase_shipments WHERE order_id = ?1 AND tracking_no = ?2").bind(orderId, n).first();
+  if (dup) throw new ApiError(409, "conflict", "That tracking number is already on this order.");
+  const id = newId("ps");
+  await env.DB.prepare("INSERT INTO purchase_shipments (id, order_id, carrier, tracking_no, created_at) VALUES (?1, ?2, ?3, ?4, ?5)")
+    .bind(id, orderId, clip(carrier, 20)?.toLowerCase() ?? guessCarrier(n), n, Date.now())
+    .run();
+  await logPurchase(env, actorLabel(actor), "shipment", id, "added", { order: orderId, tracking: n });
+  return id;
+}
+
+export const SHIPMENT_STATUSES: readonly ShipmentStatus[] = ["unknown", "info_received", "in_transit", "out_for_delivery", "delivered", "exception", "expired"];
+
+export async function updateShipment(
+  env: Env,
+  actor: Actor,
+  id: string,
+  patch: { status?: ShipmentStatus; carrier?: string | null; trackingNo?: string; eta?: string | null },
+): Promise<string> {
+  const s = await env.DB.prepare("SELECT * FROM purchase_shipments WHERE id = ?1").bind(id).first<{ order_id: string; status: string; delivered_at: number | null }>();
+  if (!s) throw notFound("Shipment not found.");
+  const now = Date.now();
+  if (patch.status !== undefined) {
+    if (!SHIPMENT_STATUSES.includes(patch.status)) throw new ApiError(400, "bad_request", "Unknown status.");
+    await env.DB.prepare("UPDATE purchase_shipments SET status = ?2, status_source = 'manual', delivered_at = ?3, checked_at = ?4 WHERE id = ?1")
+      .bind(id, patch.status, patch.status === "delivered" ? (s.delivered_at ?? now) : null, now)
+      .run();
+  }
+  if (patch.carrier !== undefined) await env.DB.prepare("UPDATE purchase_shipments SET carrier = ?2 WHERE id = ?1").bind(id, clip(patch.carrier, 20)?.toLowerCase() ?? null).run();
+  if (patch.trackingNo !== undefined) {
+    const n = patch.trackingNo.replace(/\s+/g, "").slice(0, 60);
+    if (n.length < 5) throw new ApiError(400, "bad_request", "That tracking number looks too short.");
+    await env.DB.prepare("UPDATE purchase_shipments SET tracking_no = ?2, registered = 0, status_source = 'manual' WHERE id = ?1").bind(id, n).run();
+  }
+  if (patch.eta !== undefined) await env.DB.prepare("UPDATE purchase_shipments SET eta = ?2 WHERE id = ?1").bind(id, clip(patch.eta, 40)).run();
+  await logPurchase(env, actorLabel(actor), "shipment", id, "edited", patch);
+  return s.order_id;
+}
+
+export async function deleteShipment(env: Env, actor: Actor, id: string): Promise<string> {
+  const s = await env.DB.prepare("SELECT order_id, tracking_no FROM purchase_shipments WHERE id = ?1").bind(id).first<{ order_id: string; tracking_no: string }>();
+  if (!s) throw notFound("Shipment not found.");
+  await env.DB.prepare("DELETE FROM purchase_shipments WHERE id = ?1").bind(id).run();
+  await logPurchase(env, actorLabel(actor), "shipment", id, "deleted", { order: s.order_id, tracking: s.tracking_no });
+  return s.order_id;
+}
+
+/** An order is received once every (non-cancelled) item is. */
+export async function maybeCloseOrder(env: Env, orderId: string): Promise<void> {
+  const o = await getOrderRow(env, orderId);
+  if (!o || o.status === "cart") return;
+  const { results } = await env.DB.prepare("SELECT status FROM purchase_items WHERE order_id = ?1 AND status != 'cancelled'").bind(orderId).all<{ status: string }>();
+  const now = Date.now();
+  if (results.length && results.every((r) => r.status === "received")) {
+    if (o.status !== "received") await env.DB.prepare("UPDATE purchase_orders SET status = 'received', received_at = ?2, updated_at = ?2 WHERE id = ?1").bind(orderId, now).run();
+  } else if (!results.length) {
+    await env.DB.prepare("UPDATE purchase_orders SET status = 'cancelled', updated_at = ?2 WHERE id = ?1").bind(orderId, now).run();
+  } else if (o.status === "received") {
+    await env.DB.prepare("UPDATE purchase_orders SET status = 'ordered', received_at = NULL, updated_at = ?2 WHERE id = ?1").bind(orderId, now).run();
+  }
+}
+
+/**
+ * Record what arrived. `items` sets each item's received quantity (absolute, 0..qty); `all`
+ * marks every item fully received.
+ */
+export async function receive(env: Env, actor: Actor, orderId: string, input: { items?: Array<{ id: string; qty: number }>; all?: boolean }): Promise<void> {
+  const o = await getOrderRow(env, orderId);
+  if (!o) throw notFound("Order not found.");
+  if (o.status === "cart") throw new ApiError(409, "conflict", "This cart hasn't been ordered yet.");
+  const { results: items } = await env.DB.prepare("SELECT * FROM purchase_items WHERE order_id = ?1 AND status IN ('ordered', 'received')").bind(orderId).all<ItemRow>();
+  const byId = new Map(items.map((i) => [i.id, i]));
+  const now = Date.now();
+  const who = actorLabel(actor);
+  const changes: Array<{ id: string; qty: number }> = input.all ? items.map((i) => ({ id: i.id, qty: i.qty })) : (input.items ?? []);
+  const stmts: D1PreparedStatement[] = [];
+  for (const ch of changes) {
+    const i = byId.get(ch.id);
+    if (!i) throw new ApiError(400, "bad_request", "An item isn't part of this order.");
+    if (!Number.isInteger(ch.qty) || ch.qty < 0) throw new ApiError(400, "bad_request", "Received quantity must be 0 or more.");
+    const q = Math.min(ch.qty, i.qty);
+    const full = q >= i.qty;
+    stmts.push(
+      env.DB.prepare("UPDATE purchase_items SET received_qty = ?2, status = ?3, received_by = ?4, received_at = ?5, updated_at = ?6 WHERE id = ?1").bind(
+        i.id,
+        q,
+        full ? "received" : "ordered",
+        q > 0 ? who : null,
+        q > 0 ? (i.received_at ?? now) : null,
+        now,
+      ),
+    );
+  }
+  await batch(env, stmts);
+  await maybeCloseOrder(env, orderId);
+  await logPurchase(env, who, "order", orderId, "received", { items: changes });
+}
+
+// ---------------------------------------------------------------------------
+// Files (receipts / invoices), stored in Drive by ./files.ts
+// ---------------------------------------------------------------------------
+
+export async function addFile(env: Env, actor: Actor, owner: { orderId?: string; reimbursementId?: string }, driveFileId: string, name: string, mime: string | null): Promise<void> {
+  await env.DB.prepare("INSERT INTO purchase_files (id, order_id, reimbursement_id, drive_file_id, name, mime, uploaded_by, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)")
+    .bind(newId("pf"), owner.orderId ?? null, owner.reimbursementId ?? null, driveFileId, name.slice(0, 200), mime, actorLabel(actor), Date.now())
+    .run();
+  await logPurchase(env, actorLabel(actor), owner.orderId ? "order" : "reimbursement", (owner.orderId ?? owner.reimbursementId)!, "file_uploaded", { name });
+}
+
+// ---------------------------------------------------------------------------
+// Reimbursements
+// ---------------------------------------------------------------------------
+
+export async function createReimbursement(env: Env, actor: Actor, input: NewReimbursement): Promise<string> {
+  const store = clip(input.store, 60);
+  const description = clip(input.description, 2000);
+  if (!store) throw new ApiError(400, "bad_request", "Which store?");
+  if (!description) throw new ApiError(400, "bad_request", "Say what it was for.");
+  if (!isDate(input.purchasedOn)) throw new ApiError(400, "bad_request", "Purchase date must be a date (YYYY-MM-DD).");
+  const amount = checkMoney(input.amountCents, "Amount");
+  if (!amount) throw new ApiError(400, "bad_request", "Amount must be more than $0.");
+  const tagIds = await resolveTagIds(env, actorLabel(actor), input.tagIds, input.newTags);
+  const id = newId("rb");
+  const now = Date.now();
+  await batch(env, [
+    env.DB.prepare(
+      `INSERT INTO purchase_reimbursements (id, submitter_kind, submitter_id, submitter_name, store, purchased_on, amount_cents, description, created_at, updated_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)`,
+    ).bind(id, actor.kind, actor.id, actor.name, store, input.purchasedOn, amount, description, now),
+    ...tagIds.map((t) => env.DB.prepare("INSERT OR IGNORE INTO purchase_reimbursement_tags (reimbursement_id, tag_id) VALUES (?1, ?2)").bind(id, t)),
+  ]);
+  await logPurchase(env, actorLabel(actor), "reimbursement", id, "submitted", { amount, store });
+  return id;
+}
+
+export async function decideReimbursement(env: Env, actor: Actor, id: string, decision: "approve" | "deny", note?: string | null): Promise<void> {
+  const r = await getReimbursementRow(env, id);
+  if (!r) throw notFound("Reimbursement not found.");
+  if (r.status === "paid") throw new ApiError(409, "conflict", "This reimbursement was already paid.");
+  const now = Date.now();
+  await env.DB.prepare("UPDATE purchase_reimbursements SET status = ?2, decided_by = ?3, decided_at = ?4, decision_note = ?5, updated_at = ?4 WHERE id = ?1")
+    .bind(id, decision === "approve" ? "approved" : "denied", actorLabel(actor), now, clip(note, 500))
+    .run();
+  await logPurchase(env, actorLabel(actor), "reimbursement", id, decision === "approve" ? "approved" : "denied", { note: clip(note, 500) });
+}
+
+export async function markReimbursementPaid(env: Env, actor: Actor, id: string, paidOn: string, paidRef?: string | null): Promise<void> {
+  const r = await getReimbursementRow(env, id);
+  if (!r) throw notFound("Reimbursement not found.");
+  if (r.status !== "approved" && r.status !== "paid") throw new ApiError(409, "conflict", "Approve the reimbursement before marking it paid.");
+  if (!isDate(paidOn)) throw new ApiError(400, "bad_request", "Paid date must be a date (YYYY-MM-DD).");
+  await env.DB.prepare("UPDATE purchase_reimbursements SET status = 'paid', paid_on = ?2, paid_ref = ?3, updated_at = ?4 WHERE id = ?1")
+    .bind(id, paidOn, clip(paidRef, 120), Date.now())
+    .run();
+  await logPurchase(env, actorLabel(actor), "reimbursement", id, "paid", { paid_on: paidOn });
+}
+
+// ---------------------------------------------------------------------------
+// Tags (admin)
+// ---------------------------------------------------------------------------
+
+export async function patchTag(env: Env, actor: Actor, id: number, patch: { name?: string; color?: string | null; hidden?: boolean }): Promise<void> {
+  const t = await env.DB.prepare("SELECT id FROM purchase_tags WHERE id = ?1").bind(id).first();
+  if (!t) throw notFound("Tag not found.");
+  if (patch.name !== undefined) {
+    const n = patch.name.replace(/\s+/g, " ").trim().slice(0, 40);
+    if (!n) throw new ApiError(400, "bad_request", "A tag needs a name.");
+    const clash = await env.DB.prepare("SELECT id FROM purchase_tags WHERE name = ?1 COLLATE NOCASE AND id != ?2").bind(n, id).first();
+    if (clash) throw new ApiError(409, "conflict", "Another tag already has that name. Merge them instead.");
+    await env.DB.prepare("UPDATE purchase_tags SET name = ?2 WHERE id = ?1").bind(id, n).run();
+  }
+  if (patch.color !== undefined) {
+    if (patch.color !== null && !/^#[0-9a-fA-F]{6}$/.test(patch.color)) throw new ApiError(400, "bad_request", "Color must look like #4f9dff.");
+    await env.DB.prepare("UPDATE purchase_tags SET color = ?2 WHERE id = ?1").bind(id, patch.color).run();
+  }
+  if (patch.hidden !== undefined) await env.DB.prepare("UPDATE purchase_tags SET hidden = ?2 WHERE id = ?1").bind(id, patch.hidden ? 1 : 0).run();
+  await logPurchase(env, actorLabel(actor), "tag", String(id), "edited", patch);
+}
+
+/** Move every use of tag `from` to tag `into`, then delete `from`. */
+export async function mergeTag(env: Env, actor: Actor, from: number, into: number): Promise<void> {
+  if (from === into) throw new ApiError(400, "bad_request", "Pick a different tag to merge into.");
+  const a = await env.DB.prepare("SELECT name FROM purchase_tags WHERE id = ?1").bind(from).first<{ name: string }>();
+  const b = await env.DB.prepare("SELECT name FROM purchase_tags WHERE id = ?1").bind(into).first<{ name: string }>();
+  if (!a || !b) throw notFound("Tag not found.");
+  await batch(env, [
+    env.DB.prepare("INSERT OR IGNORE INTO purchase_request_tags (request_id, tag_id) SELECT request_id, ?2 FROM purchase_request_tags WHERE tag_id = ?1").bind(from, into),
+    env.DB.prepare("INSERT OR IGNORE INTO purchase_reimbursement_tags (reimbursement_id, tag_id) SELECT reimbursement_id, ?2 FROM purchase_reimbursement_tags WHERE tag_id = ?1").bind(from, into),
+    env.DB.prepare("DELETE FROM purchase_tags WHERE id = ?1").bind(from),
+  ]);
+  await logPurchase(env, actorLabel(actor), "tag", String(from), "merged", { from: a.name, into: b.name });
+}
+
+export type { OrderRow };

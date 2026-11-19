@@ -1,0 +1,169 @@
+/**
+ * Season spending (docs/PURCHASES_PLAN.md §5): spent = placed orders' actual totals (shipping and
+ * tax included) + paid reimbursements; committed = items in carts + approved, unpaid
+ * reimbursements; pending = items awaiting approval + submitted reimbursements.
+ * An order's actual total is split over its items in proportion to their estimated cost; a
+ * request with two tags counts toward both tags.
+ */
+import { DateTime } from "luxon";
+import type { Env } from "../../env";
+import type { AppConfig } from "../../config/schema";
+import type { SpendingDto, SpendingRow } from "./types";
+import { seasonFor, type ItemRow, type OrderRow, type ReimbursementRow } from "./db";
+
+const UNTAGGED = "Untagged";
+
+/** Actual total of a placed order. */
+export function orderActual(o: Pick<OrderRow, "total_cents" | "subtotal_cents" | "shipping_cents" | "tax_cents">, estimate: number): number {
+  if (o.total_cents !== null) return o.total_cents;
+  return (o.subtotal_cents ?? estimate) + (o.shipping_cents ?? 0) + (o.tax_cents ?? 0);
+}
+
+/** Split `total` over weights (largest-remainder, so the parts add up exactly). */
+export function allocate(total: number, weights: number[]): number[] {
+  if (!weights.length) return [];
+  const sum = weights.reduce((a, b) => a + b, 0);
+  const w = sum > 0 ? weights : weights.map(() => 1);
+  const s = sum > 0 ? sum : weights.length;
+  const raw = w.map((x) => (total * x) / s);
+  const out = raw.map(Math.floor);
+  let left = total - out.reduce((a, b) => a + b, 0);
+  const order = raw.map((x, i) => ({ i, r: x - Math.floor(x) })).sort((a, b) => b.r - a.r);
+  for (let k = 0; left > 0 && k < order.length; k++, left--) out[order[k].i]++;
+  return out;
+}
+
+type Bucket = "spentCents" | "committedCents" | "pendingCents";
+
+class Rows {
+  private m = new Map<string, SpendingRow>();
+  add(key: string, label: string, bucket: Bucket, cents: number) {
+    if (!cents) return;
+    const r = this.m.get(key) ?? { key, label, spentCents: 0, committedCents: 0, pendingCents: 0 };
+    r[bucket] += cents;
+    this.m.set(key, r);
+  }
+  list(): SpendingRow[] {
+    return [...this.m.values()].sort((a, b) => b.spentCents + b.committedCents + b.pendingCents - (a.spentCents + a.committedCents + a.pendingCents));
+  }
+}
+
+export async function spendingFor(env: Env, cfg: AppConfig, now = Date.now()): Promise<SpendingDto & { lines: SpendLine[] }> {
+  const season = seasonFor(cfg, now);
+  const tz = cfg.timezone;
+
+  const { results: orders } = await env.DB.prepare("SELECT * FROM purchase_orders WHERE status IN ('ordered', 'received') AND placed_at >= ?1 AND placed_at < ?2")
+    .bind(season.from, season.to)
+    .all<OrderRow>();
+  const { results: items } = await env.DB.prepare(
+    `SELECT i.* FROM purchase_items i
+     LEFT JOIN purchase_orders o ON o.id = i.order_id
+     WHERE i.status IN ('pending', 'in_cart')
+        OR (i.status IN ('ordered', 'received') AND o.status IN ('ordered', 'received') AND o.placed_at >= ?1 AND o.placed_at < ?2)`,
+  )
+    .bind(season.from, season.to)
+    .all<ItemRow>();
+  const { results: tagRows } = await env.DB.prepare(
+    "SELECT x.request_id AS owner, t.name FROM purchase_request_tags x JOIN purchase_tags t ON t.id = x.tag_id",
+  ).all<{ owner: string; name: string }>();
+  const { results: reimbs } = await env.DB.prepare(
+    "SELECT * FROM purchase_reimbursements WHERE status IN ('submitted', 'approved') OR (status = 'paid' AND purchased_on >= ?1 AND purchased_on < ?2)",
+  )
+    .bind(DateTime.fromMillis(season.from, { zone: tz }).toISODate(), DateTime.fromMillis(season.to, { zone: tz }).toISODate())
+    .all<ReimbursementRow>();
+  const { results: reimbTags } = await env.DB.prepare(
+    "SELECT x.reimbursement_id AS owner, t.name FROM purchase_reimbursement_tags x JOIN purchase_tags t ON t.id = x.tag_id",
+  ).all<{ owner: string; name: string }>();
+
+  const tagsOf = new Map<string, string[]>();
+  for (const r of tagRows) tagsOf.set(r.owner, [...(tagsOf.get(r.owner) ?? []), r.name]);
+  const rTagsOf = new Map<string, string[]>();
+  for (const r of reimbTags) rTagsOf.set(r.owner, [...(rTagsOf.get(r.owner) ?? []), r.name]);
+
+  const byTag = new Rows();
+  const byVendor = new Rows();
+  const byMonth = new Map<string, number>();
+  const lines: SpendLine[] = [];
+  let spent = 0;
+  let committed = 0;
+  let pending = 0;
+
+  const credit = (tags: string[], vendorKey: string, vendorLabel: string, bucket: Bucket, cents: number) => {
+    for (const t of tags.length ? tags : [UNTAGGED]) byTag.add(`tag:${t.toLowerCase()}`, t, bucket, cents);
+    byVendor.add(vendorKey, vendorLabel, bucket, cents);
+  };
+
+  // Placed orders: actual totals, split over their items.
+  const itemsByOrder = new Map<string, ItemRow[]>();
+  for (const i of items) if (i.order_id && (i.status === "ordered" || i.status === "received")) itemsByOrder.set(i.order_id, [...(itemsByOrder.get(i.order_id) ?? []), i]);
+  for (const o of orders) {
+    const its = itemsByOrder.get(o.id) ?? [];
+    const est = its.reduce((n, i) => n + i.unit_price_cents * i.qty, 0);
+    const actual = orderActual(o, est);
+    spent += actual;
+    const month = DateTime.fromMillis(o.placed_at!, { zone: tz }).toFormat("yyyy-LL");
+    byMonth.set(month, (byMonth.get(month) ?? 0) + actual);
+    if (!its.length) {
+      credit([], o.vendor_key, o.vendor_name, "spentCents", actual);
+      continue;
+    }
+    const parts = allocate(actual, its.map((i) => i.unit_price_cents * i.qty));
+    its.forEach((i, k) => {
+      const tags = tagsOf.get(i.request_id) ?? [];
+      credit(tags, o.vendor_key, o.vendor_name, "spentCents", parts[k]);
+      lines.push({ kind: "order", date: o.placed_at!, vendor: o.vendor_name, orderNo: o.vendor_order_no, sku: i.sku, name: i.name, qty: i.qty, cents: parts[k], tags, status: i.status });
+    });
+  }
+
+  // Carts and pending requests: estimates.
+  for (const i of items) {
+    if (i.status !== "pending" && i.status !== "in_cart") continue;
+    const cents = i.unit_price_cents * i.qty;
+    const bucket: Bucket = i.status === "in_cart" ? "committedCents" : "pendingCents";
+    if (bucket === "committedCents") committed += cents;
+    else pending += cents;
+    credit(tagsOf.get(i.request_id) ?? [], i.vendor_key, i.vendor_name, bucket, cents);
+  }
+
+  // Reimbursements.
+  for (const r of reimbs) {
+    const bucket: Bucket = r.status === "paid" ? "spentCents" : r.status === "approved" ? "committedCents" : "pendingCents";
+    if (bucket === "spentCents") {
+      spent += r.amount_cents;
+      const month = r.purchased_on.slice(0, 7);
+      byMonth.set(month, (byMonth.get(month) ?? 0) + r.amount_cents);
+      lines.push({ kind: "reimbursement", date: Date.parse(`${r.purchased_on}T12:00:00Z`), vendor: r.store, orderNo: r.paid_ref, sku: null, name: r.description, qty: 1, cents: r.amount_cents, tags: rTagsOf.get(r.id) ?? [], status: r.status });
+    } else if (bucket === "committedCents") committed += r.amount_cents;
+    else pending += r.amount_cents;
+    credit(rTagsOf.get(r.id) ?? [], `reimb:${r.store.toLowerCase()}`, `${r.store} (reimbursed)`, bucket, r.amount_cents);
+  }
+
+  const budget = Math.round(cfg.purchases.budget.season_total * 100);
+  return {
+    seasonLabel: season.label,
+    seasonFrom: season.from,
+    seasonTo: season.to,
+    budgetCents: budget,
+    spentCents: spent,
+    committedCents: committed,
+    pendingCents: pending,
+    remainingCents: budget - spent - committed,
+    byTag: byTag.list(),
+    byVendor: byVendor.list(),
+    byMonth: [...byMonth].sort(([a], [b]) => a.localeCompare(b)).map(([month, spentCents]) => ({ month, spentCents })),
+    lines: lines.sort((a, b) => a.date - b.date),
+  };
+}
+
+export interface SpendLine {
+  kind: "order" | "reimbursement";
+  date: number;
+  vendor: string;
+  orderNo: string | null;
+  sku: string | null;
+  name: string;
+  qty: number;
+  cents: number;
+  tags: string[];
+  status: string;
+}

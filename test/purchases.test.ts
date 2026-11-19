@@ -1,0 +1,457 @@
+/** Windup Purchases (docs/PURCHASES_PLAN.md): vendor parsing, polite fetcher, request → cart → order → received, spending, past orders, permissions. */
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { Hono } from "hono";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { makeEnv } from "./helpers/d1";
+import { seedConfig, TEST_CONFIG_YAML, testConfig } from "./helpers/config";
+
+vi.mock("../src/google/auth", () => ({
+  SCOPES: { calendarRead: "x", drive: "https://www.googleapis.com/auth/drive" },
+  getGoogleAccessToken: vi.fn(async () => "test-token"),
+  googleFetch: vi.fn(async (_env: unknown, _scopes: string[], url: string, init?: RequestInit) => fetch(url, init)),
+}));
+
+import { purchasesApp } from "../src/apps/purchases/index";
+import { parseProduct, parseSuggest } from "../src/apps/purchases/vendors/shopify";
+import { parseRevFeed, revProducts, searchRevProducts, splitRevName } from "../src/apps/purchases/vendors/rev";
+import { parseProductPage, isPublicUrl, storeNameForHost } from "../src/apps/purchases/vendors/generic";
+import { cartPermalink, vendorByKey, vendorOfUrl, storeKey, historyUrl } from "../src/apps/purchases/vendors/sites";
+import { takeToken, vendorFetch, VendorBusy, VendorError, cached, looksLikeChallenge } from "../src/apps/purchases/vendors/fetcher";
+import { searchVendor } from "../src/apps/purchases/vendors/index";
+import { allocate } from "../src/apps/purchases/spending";
+import { requestStatus, seasonFor, guessCarrier } from "../src/apps/purchases/db";
+import { parseTrackInfo } from "../src/apps/purchases/tracking";
+import { runScheduledJobs } from "../src/jobs/index";
+import { appEnabled, parseConfigYaml } from "../src/config/schema";
+
+const fixture = (f: string) => JSON.parse(readFileSync(join(__dirname, "fixtures", "purchases", f), "utf8"));
+const WCP = vendorByKey("wcp")!;
+const AM = vendorByKey("andymark")!;
+// The test config's mentor accounts.
+const ADMIN = testConfig().access.admins[0];
+const VIEWER = testConfig().access.viewers[0];
+
+const PURCHASES_YAML = `${TEST_CONFIG_YAML}
+hub:
+  apps:
+    purchases: { enabled: true }
+purchases:
+  budget: { season_total: 5000, season_start: "06-01" }
+  tags: [Drivetrain, Electrical]
+`;
+
+function cfgOf(yaml: string) {
+  const r = parseConfigYaml(yaml);
+  if (!r.ok) throw new Error(r.errors.join("\n"));
+  return r.config;
+}
+
+const json = (b: unknown, status = 200, headers: Record<string, string> = {}) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json", ...headers } });
+
+describe("vendor parsing", () => {
+  it("parses Shopify search suggestions", () => {
+    const hits = parseSuggest(WCP, fixture("wcp-suggest.json"));
+    expect(hits.length).toBeGreaterThan(0);
+    const k = hits.find((h) => h.handle === "wcp-0940")!;
+    expect(k.name).toMatch(/Kraken X60/);
+    expect(k.priceCents).toBe(21799);
+    expect(k.inStock).toBe(true);
+    expect(k.url).toBe("https://wcproducts.com/products/wcp-0940");
+  });
+
+  it("parses a Storefront API product with variants", () => {
+    const p = parseProduct(AM, fixture("am-product.json"), 1000)!;
+    expect(p.name).toBe("Compliant Wheels");
+    expect(p.variants.length).toBeGreaterThan(1);
+    const v = p.variants[0];
+    expect(v.variantId).toMatch(/^\d+$/);
+    expect(v.sku).toMatch(/^am-/);
+    expect(typeof v.priceCents).toBe("number");
+    expect(v.label).not.toBe("Default Title");
+    expect(p.historyUrl).toContain("vendor=andymark");
+    expect(parseProduct(AM, { data: { product: null } }, 1)).toBeNull();
+  });
+
+  it("groups and searches REV's feed", () => {
+    const rows = parseRevFeed(fixture("rev-feed.json"));
+    const products = revProducts(rows, 1);
+    const multi = products.find((p) => p.name === "JST PH 4-pin Sensor Cables")!;
+    expect(multi.variants.length).toBe(3);
+    expect(multi.variants[0].label).toMatch(/30cm/);
+    expect(splitRevName("Plain name")).toEqual({ base: "Plain name", label: null });
+    expect(splitRevName("NEO Pinions (20DP NEO Pinion Gear - 8mm Keyed - 10T (REV-21-1998))")).toEqual({ base: "NEO Pinions", label: "20DP NEO Pinion Gear - 8mm Keyed - 10T" });
+    expect(searchRevProducts(products, "sensor cable 4-pin")[0].name).toBe("JST PH 4-pin Sensor Cables");
+    expect(searchRevProducts(products, "REV-31-1408-PK4")[0]).toBe(multi);
+  });
+
+  it("reads other stores' product tags and refuses private hosts", () => {
+    const html = `<html><head><meta property="og:title" content="Shop Vac &amp; Filter"><meta property="og:image" content="https://img/x.jpg">
+      <script type="application/ld+json">{"@type":"Product","name":"Shop Vac 5 gal","offers":{"price":"49.98"}}</script></head></html>`;
+    expect(parseProductPage(html)).toEqual({ name: "Shop Vac 5 gal", priceCents: 4998, imageUrl: "https://img/x.jpg" });
+    expect(isPublicUrl(new URL("http://127.0.0.1/x"))).toBe(false);
+    expect(isPublicUrl(new URL("http://localhost:8787/"))).toBe(false);
+    expect(isPublicUrl(new URL("https://www.homedepot.com/p/1"))).toBe(true);
+    expect(storeNameForHost("www.homedepot.com")).toBe("Home Depot");
+    expect(storeKey("Lowe's")).toBe("store:lowes");
+  });
+
+  it("knows vendor links, history links and cart permalinks", () => {
+    expect(vendorOfUrl(new URL("https://www.wcproducts.com/products/wcp-0940"))?.key).toBe("wcp");
+    expect(vendorOfUrl(new URL("https://store.ctr-electronics.com/products/x"))?.key).toBe("ctre");
+    expect(vendorOfUrl(new URL("https://amazon.com/x"))).toBeUndefined();
+    expect(historyUrl("wcp", "WCP-0940")).toBe("https://public-vendordiff.vercel.app/search?vendor=wcp&q=WCP-0940");
+    expect(cartPermalink("wcp", [{ variantId: "11", qty: 2 }, { variantId: "22", qty: 1 }, { variantId: "11", qty: 1 }])).toBe("https://wcproducts.com/cart/11:3,22:1");
+    expect(cartPermalink("wcp", [{ variantId: null, qty: 1 }])).toBeNull();
+    expect(cartPermalink("rev", [{ variantId: "1", qty: 1 }])).toBeNull();
+  });
+
+  it("detects bot-check pages", () => {
+    expect(looksLikeChallenge("text/html", "<!doctype html><title>Just a moment</title>", "json")).toBe(true);
+    expect(looksLikeChallenge("application/json", '{"ok":1}', "json")).toBe(false);
+    expect(looksLikeChallenge("text/html", "<html>please solve this captcha</html>", "html")).toBe(true);
+  });
+});
+
+describe("polite fetcher", () => {
+  let env: any;
+  beforeEach(async () => {
+    env = makeEnv();
+    await seedConfig(env, PURCHASES_YAML);
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("limits requests per host per minute and per day", async () => {
+    const c = cfgOf(PURCHASES_YAML.replace("  tags: [Drivetrain, Electrical]", "  tags: [Drivetrain]\n  vendor_limits: { per_minute: 3, per_day: 10 }"));
+    const t0 = 1_800_000_000_000;
+    for (let i = 0; i < 3; i++) await takeToken(env, c, "a.test", t0);
+    await expect(takeToken(env, c, "a.test", t0)).rejects.toBeInstanceOf(VendorBusy);
+    await takeToken(env, c, "a.test", t0 + 60_000); // refilled
+    await takeToken(env, c, "b.test", t0); // other hosts unaffected
+    const d = cfgOf(PURCHASES_YAML.replace("  tags: [Drivetrain, Electrical]", "  tags: [Drivetrain]\n  vendor_limits: { per_minute: 20, per_day: 10 }"));
+    for (let i = 0; i < 10; i++) await takeToken(env, d, "c.test", t0 + i * 60_000);
+    await expect(takeToken(env, d, "c.test", t0 + 11 * 60_000)).rejects.toMatchObject({ reason: "daily" });
+  });
+
+  it("backs off after a 429 (honouring Retry-After) and sends an honest user agent", async () => {
+    const seen: any[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_u: string, init: RequestInit) => {
+        seen.push(init.headers);
+        return new Response("slow down", { status: 429, headers: { "retry-after": "3600" } });
+      }),
+    );
+    const cfg = testConfig();
+    await expect(vendorFetch(env, cfg, "https://wcproducts.com/x", { expect: "json" })).rejects.toBeInstanceOf(VendorError);
+    expect((seen[0] as any)["User-Agent"]).toMatch(/^WindupDashboard\/1\.0 \(FRC Team 3467/);
+    const g = await env.DB.prepare("SELECT * FROM purchase_fetch_guard WHERE host = 'wcproducts.com'").first();
+    expect(g.breaker_level).toBe(1);
+    expect(g.breaker_until - Date.now()).toBeGreaterThan(59 * 60_000); // Retry-After 1 h beats the 15 min base
+    await expect(vendorFetch(env, cfg, "https://wcproducts.com/x", { expect: "json" })).rejects.toMatchObject({ reason: "breaker" });
+    expect(seen.length).toBe(1); // the second call never reached the vendor
+  });
+
+  it("serves fresh cache without asking, and stale cache when the vendor fails", async () => {
+    let calls = 0;
+    const load = async () => {
+      calls++;
+      if (calls > 1) throw new Error("down");
+      return { v: 1 };
+    };
+    const t = Date.now();
+    expect((await cached(env, "wcp", "k", load, { now: t }))!.stale).toBe(false);
+    expect((await cached(env, "wcp", "k", load, { now: t + 1000 }))!.value).toEqual({ v: 1 });
+    expect(calls).toBe(1);
+    const stale = await cached(env, "wcp", "k", load, { now: t + 2 * 3_600_000 });
+    expect(stale!.stale).toBe(true);
+    expect(calls).toBe(2);
+  });
+
+  it("search never errors: it explains when the vendor isn't answering", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("err", { status: 503 })));
+    const r = await searchVendor(env, testConfig(), "wcp", "kraken");
+    expect(r.results).toEqual([]);
+    expect(r.note).toMatch(/WCP isn't answering/);
+  });
+});
+
+describe("helpers", () => {
+  it("splits an order total over items exactly", () => {
+    expect(allocate(1000, [1, 1, 1])).toEqual([334, 333, 333]);
+    expect(allocate(1000, [0, 0])).toEqual([500, 500]);
+    expect(allocate(1099, [300, 700]).reduce((a, b) => a + b)).toBe(1099);
+  });
+  it("derives request status", () => {
+    expect(requestStatus([{ status: "pending" }, { status: "in_cart" }])).toBe("partly_approved");
+    expect(requestStatus([{ status: "denied" }, { status: "in_cart" }])).toBe("approved");
+    expect(requestStatus([{ status: "ordered" }, { status: "received" }])).toBe("ordered");
+    expect(requestStatus([{ status: "denied" }])).toBe("denied");
+  });
+  it("finds the season from season_start", () => {
+    const cfg = cfgOf(PURCHASES_YAML);
+    const s = seasonFor(cfg, Date.parse("2026-11-19T12:00:00Z"));
+    expect(s.label).toBe("2026–27");
+    expect(new Date(s.from).toISOString()).toBe("2026-06-01T04:00:00.000Z");
+    expect(seasonFor(cfg, Date.parse("2026-05-20T12:00:00Z")).label).toBe("2025–26");
+  });
+  it("guesses carriers and parses 17TRACK", () => {
+    expect(guessCarrier("1Z999AA10123456784")).toBe("ups");
+    expect(guessCarrier("9400111899223197428490")).toBe("usps");
+    expect(guessCarrier("TBA123456789000")).toBe("amazon");
+    const t = parseTrackInfo({
+      number: "1Z",
+      track_info: {
+        latest_status: { status: "Delivered" },
+        latest_event: { time_iso: "2026-11-18T15:00:00-05:00", description: "Delivered, front door", location: "Windham, ME" },
+        time_metrics: { estimated_delivery_date: { from: "2026-11-18T00:00:00", to: null } },
+      },
+    });
+    expect(t).toMatchObject({ status: "delivered", lastEvent: "Delivered, front door", lastLocation: "Windham, ME", eta: "2026-11-18" });
+    expect(t.deliveredAt).toBe(Date.parse("2026-11-18T15:00:00-05:00"));
+  });
+});
+
+// ---------------------------------------------------------------------------
+// API
+// ---------------------------------------------------------------------------
+
+describe("purchases API", () => {
+  let env: any;
+  const app = new Hono();
+  app.route("/api/purchases", purchasesApp.api as any);
+
+  async function session(kind: "google" | "slack", subject: string, name: string) {
+    const id = `${kind}-${subject}`;
+    await env.DB.prepare("INSERT OR REPLACE INTO sessions (id, kind, subject, name, created_at, expires_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)")
+      .bind(id, kind, subject, name, Date.now(), Date.now() + 86_400_000)
+      .run();
+    return `${kind === "google" ? "att_dash" : "att_student"}=${id}`;
+  }
+
+  async function call(method: string, path: string, cookie: string | null, body?: unknown) {
+    const headers: Record<string, string> = { "content-type": "application/json" };
+    if (cookie) headers.cookie = cookie;
+    const res = await app.request(`/api/purchases${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) }, env);
+    const text = await res.text();
+    let data: any = text;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      /* csv */
+    }
+    return { status: res.status, data };
+  }
+
+  let admin: string, viewer: string, student: string, other: string;
+
+  beforeEach(async () => {
+    env = makeEnv();
+    await seedConfig(env, PURCHASES_YAML);
+    admin = await session("google", ADMIN, "Ada Admin");
+    viewer = await session("google", VIEWER, "Vic Viewer");
+    student = await session("slack", "U01", "Sam Student");
+    other = await session("slack", "U02", "Olive Other");
+    // Vendors: every Storefront call answers WCP's wcp-0940 at $217.99, in stock.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (u: string) => {
+        if (String(u).includes("graphql.json"))
+          return json({
+            data: { product: { id: "gid://shopify/Product/1", title: "Kraken X60", handle: "wcp-0940", featuredImage: null, variants: { nodes: [{ id: "gid://shopify/ProductVariant/4397", title: "Default Title", sku: "WCP-0940", price: { amount: "217.99" }, availableForSale: true }] } } },
+          });
+        return json({}, 404);
+      }),
+    );
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  const kraken = { vendorKey: "wcp", source: "vendor", handle: "wcp-0940", variantId: "4397", sku: "WCP-0940", name: "Kraken X60", unitPriceCents: 1, qty: 2 };
+  const vac = { vendorKey: "other", storeName: "Home Depot", source: "link", name: "Shop vac", url: "https://www.homedepot.com/p/1", unitPriceCents: 4998, qty: 1 };
+
+  it("needs a sign-in; students see their own requests only and never spending", async () => {
+    expect((await call("GET", "/meta", null)).status).toBe(401);
+    const meta = (await call("GET", "/meta", student)).data;
+    expect(meta.me.kind).toBe("student");
+    expect(meta.canSeeSpending).toBe(false);
+    expect(meta.budget).toBeUndefined();
+    expect(meta.tags.map((t: any) => t.name)).toEqual(["Drivetrain", "Electrical"]);
+
+    const r = (await call("POST", "/requests", student, { reason: "new swerve", newTags: ["Shop cleaning supplies", "drivetrain"], items: [kraken, vac] })).data;
+    expect(r.items).toHaveLength(2);
+    expect(r.items[0].unitPriceCents).toBe(21799); // server re-read the price
+    expect(r.items[0].inStockAtRequest).toBe(true);
+    expect(r.items[1].vendorKey).toBe("store:home-depot");
+    expect(r.tags.map((t: any) => t.name).sort()).toEqual(["Drivetrain", "Shop cleaning supplies"]); // typed "drivetrain" folded in
+    expect(r.editable).toBe(true);
+
+    expect((await call("GET", `/requests/${r.id}`, other)).status).toBe(404);
+    expect((await call("GET", `/requests/${r.id}`, viewer)).status).toBe(200);
+    expect((await call("GET", "/spending", student)).status).toBe(403);
+    expect((await call("GET", "/requests", student)).status).toBe(403);
+    expect((await call("POST", `/items/${r.items[0].id}/decide`, viewer, { decision: "approve" })).status).toBe(403);
+    expect((await call("GET", "/spending", viewer)).status).toBe(200);
+    expect((await call("GET", "/my/requests", other)).data).toEqual([]);
+  });
+
+  it("request → approve into vendor cart → place → track → receive, with spending", async () => {
+    const r1 = (await call("POST", "/requests", student, { newTags: ["Drivetrain"], items: [kraken] })).data;
+    const r2 = (await call("POST", "/requests", other, { newTags: ["Electrical"], items: [{ ...kraken, qty: 1 }, vac] })).data;
+
+    // Approve r1 and the Kraken from r2: one WCP cart holds both.
+    await call("POST", `/requests/${r1.id}/decide`, admin, { decision: "approve" });
+    const d = (await call("POST", `/items/${r2.items[0].id}/decide`, admin, { decision: "approve", qty: 2 })).data;
+    expect(d.status).toBe("partly_approved");
+    expect((await call("PUT", `/requests/${r2.id}`, other, { items: [vac] })).status).toBe(409); // partly decided → no edits
+
+    const carts = (await call("GET", "/orders?view=carts", viewer)).data;
+    expect(carts).toHaveLength(1);
+    const cart = carts[0];
+    expect(cart.vendorName).toBe("WCP");
+    expect(cart.items).toHaveLength(2);
+    expect(cart.estimatedCents).toBe(21799 * 4);
+    expect(cart.cartUrl).toBe("https://wcproducts.com/cart/4397:4");
+    expect(cart.copyList).toBe("WCP-0940 2\nWCP-0940 2");
+
+    const csv = await call("GET", `/orders/${cart.id}/export.csv`, viewer);
+    expect(csv.status).toBe(200);
+    expect(String(csv.data)).toContain("WCP-0940");
+
+    let sp = (await call("GET", "/spending", viewer)).data;
+    expect(sp.budgetCents).toBe(500000);
+    expect(sp.committedCents).toBe(21799 * 4);
+    expect(sp.pendingCents).toBe(4998);
+
+    // Place the order with actuals; the vendor has no open cart afterwards.
+    const placed = (await call("POST", `/orders/${cart.id}/place`, admin, { vendorOrderNo: "W123", shippingCents: 1500, taxCents: 0 })).data;
+    expect(placed.status).toBe("ordered");
+    expect(placed.totalCents).toBe(21799 * 4 + 1500);
+    expect((await call("GET", "/orders?view=carts", viewer)).data).toEqual([]);
+
+    sp = (await call("GET", "/spending", viewer)).data;
+    expect(sp.spentCents).toBe(21799 * 4 + 1500);
+    expect(sp.committedCents).toBe(0);
+    const dt = sp.byTag.find((t: any) => t.label === "Drivetrain");
+    const el = sp.byTag.find((t: any) => t.label === "Electrical");
+    expect(dt.spentCents + el.spentCents).toBe(sp.spentCents); // split by item cost, shipping included
+
+    // Tracking (manual: no 17TRACK key) and receiving.
+    const withShip = (await call("POST", `/orders/${cart.id}/shipments`, admin, { tracking_no: "1Z999AA10123456784" })).data;
+    expect(withShip.shipments[0]).toMatchObject({ carrier: "ups", status: "unknown", statusSource: "manual" });
+    expect(withShip.shipments[0].trackingUrl).toContain("ups.com");
+    await call("PATCH", `/shipments/${withShip.shipments[0].id}`, admin, { status: "in_transit" });
+    const mine = (await call("GET", "/my/requests", student)).data;
+    expect(mine[0].items[0].shipping).toBe("in_transit");
+    expect((await call("GET", "/board", viewer)).data.filter((b: any) => b.column === "shipped")).toHaveLength(2);
+
+    const part = (await call("POST", `/orders/${cart.id}/receive`, admin, { items: [{ id: r1.items[0].id, qty: 1 }] })).data;
+    expect(part.status).toBe("ordered");
+    expect(part.items.find((i: any) => i.id === r1.items[0].id).receivedQty).toBe(1);
+    const done = (await call("POST", `/orders/${cart.id}/receive`, admin, { all: true })).data;
+    expect(done.status).toBe("received");
+    expect((await call("GET", "/orders?view=history", viewer)).data).toHaveLength(1);
+    expect((await call("GET", `/requests/${r1.id}`, student)).data.status).toBe("received");
+  });
+
+  it("deny, withdraw, unapprove and cancel", async () => {
+    const r = (await call("POST", "/requests", student, { items: [kraken, vac] })).data;
+    await call("POST", `/items/${r.items[1].id}/decide`, admin, { decision: "deny", note: "we have one" });
+    const after = (await call("GET", `/requests/${r.id}`, student)).data;
+    expect(after.items[1]).toMatchObject({ status: "denied", decisionNote: "we have one" });
+    expect(after.editable).toBe(false);
+    const w = (await call("POST", `/requests/${r.id}/withdraw`, student)).data;
+    expect(w.items[0].status).toBe("withdrawn");
+    expect(w.status).toBe("denied");
+
+    const r2 = (await call("POST", "/requests", student, { items: [kraken] })).data;
+    await call("POST", `/requests/${r2.id}/decide`, admin, { decision: "approve" });
+    const back = (await call("POST", `/items/${r2.items[0].id}/unapprove`, admin)).data;
+    expect(back.items[0].status).toBe("pending");
+    const cancelled = (await call("POST", `/items/${r2.items[0].id}/cancel`, admin, { note: "discontinued" })).data;
+    expect(cancelled.items[0].status).toBe("cancelled");
+    expect((await call("POST", `/requests/${r2.id}/withdraw`, other)).status).toBe(403);
+  });
+
+  it("records past orders that count toward history and spending, and deletes them", async () => {
+    const lines = [
+      { sku: "am-1234", name: "Bearing", qty: 10, unitPriceCents: 150 },
+      { sku: "am-5678", name: "Hex shaft", qty: 2, unitPriceCents: 1200 },
+    ];
+    expect((await call("POST", "/orders/past", viewer, { vendorKey: "andymark", orderedOn: "2026-09-10", lines, received: true })).status).toBe(403);
+    const o = (
+      await call("POST", "/orders/past", admin, {
+        vendorKey: "andymark",
+        vendorOrderNo: "AM-9",
+        orderedOn: "2026-09-10",
+        requesterName: "Build team",
+        newTags: ["Drivetrain"],
+        lines,
+        shippingCents: 800,
+        received: true,
+        receivedOn: "2026-09-15",
+      })
+    ).data;
+    expect(o).toMatchObject({ origin: "past_order", status: "received", vendorName: "AndyMark", totalCents: 1500 + 2400 + 800 });
+    expect(o.items.every((i: any) => i.status === "received" && i.receivedQty === i.qty)).toBe(true);
+    expect(o.items[0].requesterName).toBe("Build team");
+
+    const onTheWay = (await call("POST", "/orders/past", admin, { storeName: "Amazon", orderedOn: "2026-11-15", lines: [{ name: "Zip ties", qty: 1, unitPriceCents: 999 }], received: false, trackingNumbers: ["TBA123456789000"] })).data;
+    expect(onTheWay.status).toBe("ordered");
+    expect(onTheWay.shipments[0].carrier).toBe("amazon");
+    expect((await call("GET", "/orders?view=open", viewer)).data.map((x: any) => x.id)).toContain(onTheWay.id);
+
+    const sp = (await call("GET", "/spending", viewer)).data;
+    expect(sp.spentCents).toBe(4700 + 999);
+    expect(sp.byMonth).toEqual([
+      { month: "2026-09", spentCents: 4700 },
+      { month: "2026-11", spentCents: 999 },
+    ]);
+    // Past orders don't show up as anyone's "my requests".
+    expect((await call("GET", "/my/requests", admin)).data).toEqual([]);
+
+    expect((await call("DELETE", `/orders/${o.id}`, admin)).status).toBe(200);
+    expect((await call("GET", `/orders/${o.id}`, viewer)).status).toBe(404);
+    const cartReq = (await call("POST", "/requests", student, { items: [kraken] })).data;
+    await call("POST", `/requests/${cartReq.id}/decide`, admin, { decision: "approve" });
+    const cart = (await call("GET", "/orders?view=carts", viewer)).data[0];
+    expect((await call("DELETE", `/orders/${cart.id}`, admin)).status).toBe(409);
+  });
+
+  it("reimbursements: submit, receipt needed while uploads are off, approve, pay", async () => {
+    const r = (await call("POST", "/reimbursements", other, { store: "Home Depot", purchasedOn: "2026-11-01", amountCents: 2599, description: "Cleaning supplies", newTags: ["Shop supplies"] })).data;
+    expect(r).toMatchObject({ status: "submitted", receiptNeeded: true });
+    const form = new FormData();
+    form.append("file", new File([new Uint8Array([1, 2, 3])], "r.jpg", { type: "image/jpeg" }));
+    const up = await app.request(`/api/purchases/reimbursements/${r.id}/receipt`, { method: "POST", headers: { cookie: other }, body: form }, env);
+    expect(up.status).toBe(409); // drive_folder_id empty
+    expect((await call("GET", "/reimbursements", other)).status).toBe(403);
+    expect((await call("POST", `/reimbursements/${r.id}/paid`, admin, { paid_on: "2026-11-05" })).status).toBe(409);
+    await call("POST", `/reimbursements/${r.id}/decide`, admin, { decision: "approve" });
+    expect((await call("GET", "/spending", viewer)).data.committedCents).toBe(2599);
+    const paid = (await call("POST", `/reimbursements/${r.id}/paid`, admin, { paid_on: "2026-11-05", paid_ref: "check 1001" })).data;
+    expect(paid.status).toBe("paid");
+    const sp = (await call("GET", "/spending", viewer)).data;
+    expect(sp.spentCents).toBe(2599);
+    expect(sp.byTag.find((t: any) => t.label === "Shop supplies").spentCents).toBe(2599);
+  });
+
+  it("tags: admins rename, merge and hide", async () => {
+    const t = (await call("POST", "/tags", student, { name: "  shop   cleaning " })).data;
+    expect(t.name).toBe("shop cleaning");
+    const meta = (await call("GET", "/meta", admin)).data;
+    const dt = meta.tags.find((x: any) => x.name === "Drivetrain");
+    expect((await call("PATCH", `/tags/${t.id}`, admin, { name: "Drivetrain" })).status).toBe(409);
+    const r = (await call("POST", "/requests", student, { tagIds: [t.id], items: [vac] })).data;
+    await call("POST", `/tags/${t.id}/merge`, admin, { into: dt.id });
+    expect((await call("GET", `/requests/${r.id}`, student)).data.tags.map((x: any) => x.name)).toEqual(["Drivetrain"]);
+    await call("PATCH", `/tags/${dt.id}`, admin, { hidden: true });
+    expect((await call("GET", "/meta", student)).data.tags.map((x: any) => x.name)).toEqual(["Electrical"]);
+  });
+
+  it("is off by default and its jobs run quietly when on", async () => {
+    expect(appEnabled(testConfig(), "purchases")).toBe(false);
+    const summary = await runScheduledJobs(env, new Date(), [purchasesApp]);
+    // (The shared roster steps call Slack, which isn't stubbed here.)
+    expect(summary.errors.filter((e) => e.startsWith("purchases"))).toEqual([]);
+  });
+});
