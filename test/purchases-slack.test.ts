@@ -16,6 +16,7 @@ import {
   ACTION_VARIANT,
   ACTION_VENDOR,
   hitText,
+  STOCK_KEY,
   readState,
   requestModal,
   VIEW_REQUEST,
@@ -147,13 +148,16 @@ describe("typeahead", () => {
     const res = await slackRoutes.request("/options", await signedPayload({ type: "block_suggestion", action_id: ACTION_PART, value: "kraken", view, user: { id: "U1" } }), env, ctx);
     const body: any = await res.json();
     expect(vendor.some((u) => u.startsWith("https://wcproducts.com/search/suggest.json"))).toBe(true);
-    expect(body.options.length).toBeGreaterThan(0);
-    const first = body.options[0];
+    // One group whose heading explains the stock marks.
+    expect(body.option_groups).toHaveLength(1);
+    expect(body.option_groups[0].label.text).toBe(STOCK_KEY);
+    const opts = body.option_groups[0].options;
+    expect(opts.length).toBeGreaterThan(0);
+    const first = opts[0];
     expect(first.text.type).toBe("plain_text");
-    expect(first.text.text).toContain("Kraken X60");
-    expect(first.text.text).toContain("$217.99");
+    expect(first.text.text).toMatch(/^✅ \$217\.99 · Kraken X60/); // stock and price first, never cut off
     expect(first.value).toBe("h:wcp-0940");
-    for (const o of body.options) {
+    for (const o of opts) {
       expect(Array.from(o.text.text as string).length).toBeLessThanOrEqual(75);
       expect(o.value.length).toBeLessThanOrEqual(150);
     }
@@ -186,7 +190,7 @@ describe("typeahead", () => {
   it("formats hits within Slack's limits", () => {
     const text = hitText({ vendorKey: "wcp", handle: "x", name: "A".repeat(200), url: null, imageUrl: null, sku: "WCP-0940", priceCents: 1999, priceMaxCents: 2999, inStock: false });
     expect(Array.from(text).length).toBeLessThanOrEqual(75);
-    expect(text).toMatch(/WCP-0940 · \$19\.99\+ · ❌$/);
+    expect(text.startsWith("❌ $19.99+ · AAA")).toBe(true);
   });
 });
 
@@ -211,11 +215,14 @@ describe("request modal", () => {
     expect(upd.body.view_id).toBe("V1");
     expect(upd.body.hash).toBe("h1");
     const variantBlock = upd.body.view.blocks.find((b: any) => b.block_id === "variant_0");
-    expect(variantBlock.element.options.length).toBeGreaterThan(1);
+    expect(variantBlock.element.option_groups[0].label.text).toBe(STOCK_KEY);
+    const variantOpts = variantBlock.element.option_groups[0].options;
+    expect(variantOpts.length).toBeGreaterThan(1);
+    expect(variantOpts[0].text.text).toMatch(/^[✅❌❔] \$/);
     expect(readState(upd.body.view).p).toEqual({ ref: "h:compliant-wheels", n: "Compliant Wheels" });
 
     // Pick the second variant, qty 4, Add item.
-    const picked = variantBlock.element.options[1];
+    const picked = variantOpts[1];
     const view2 = {
       id: "V1",
       hash: "h2",

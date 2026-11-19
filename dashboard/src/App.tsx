@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import type { MeResponse } from "../../src/api/types";
 import { api, ApiError, AUTH_EVENT, signInUrl, signOut, slackSignInUrl, type AuthProblem } from "./api";
@@ -60,6 +60,126 @@ export function App() {
   );
 }
 
+/** Signed-in person: a small button (initial + role) that opens their email and Sign out. */
+function AccountMenu({ me }: { me: MeResponse }) {
+  const location = useLocation();
+  const who = me.email ?? me.name ?? "Signed in";
+  const initial = (me.name ?? me.email ?? "?").trim().charAt(0).toUpperCase() || "?";
+  return (
+    <details className="userbox account-menu" key={location.pathname}>
+      <summary aria-label={`Account: ${who} (${me.role})`} title={who}>
+        <span className="account-avatar" aria-hidden="true">
+          {initial}
+        </span>
+        <span className="role-tag">{me.role}</span>
+        <span className="app-switcher-caret" aria-hidden="true">
+          ▾
+        </span>
+      </summary>
+      <div className="app-switcher-menu account-menu-panel">
+        <div className="account-who">
+          {me.name && me.email ? <strong>{me.name}</strong> : null}
+          <span className="user-email">{who}</span>
+        </div>
+        <button type="button" className="btn btn-small btn-ghost" onClick={signOut}>
+          Sign out
+        </button>
+      </div>
+    </details>
+  );
+}
+
+interface NavItem {
+  to: string;
+  label: string;
+}
+
+/**
+ * The app's tabs on one row. Tabs that don't fit move into a "More" menu, so the top bar keeps
+ * the same height whatever app is open and however many tabs it has.
+ */
+function MainNav({ label, links }: { label: string; links: NavItem[] }) {
+  const location = useLocation();
+  const navRef = useRef<HTMLElement>(null);
+  const measureRef = useRef<HTMLDivElement>(null);
+  // Indexes of the tabs shown on the row (the rest go into "More").
+  const [shownIdx, setShownIdx] = useState<number[]>(() => links.map((_, i) => i));
+  const key = links.map((l) => `${l.to}|${l.label}`).join(",");
+  const isActive = (to: string) => location.pathname === to || location.pathname.startsWith(`${to}/`);
+  const activeIdx = links.findIndex((l) => isActive(l.to));
+
+  useLayoutEffect(() => {
+    const nav = navRef.current;
+    const meas = measureRef.current;
+    if (!nav || !meas) return;
+    const compute = () => {
+      const avail = nav.clientWidth;
+      const widths = [...meas.querySelectorAll<HTMLElement>("[data-tab]")].map((e) => e.offsetWidth);
+      const more = meas.querySelector<HTMLElement>("[data-more]")?.offsetWidth ?? 90;
+      const gap = parseFloat(getComputedStyle(nav).columnGap) || 4;
+      const all = widths.reduce((a, b) => a + b, 0) + gap * Math.max(0, widths.length - 1);
+      if (all <= avail + 0.5) return setShownIdx(widths.map((_, i) => i));
+      // The current page's tab always stays on the row; then tabs in order while they fit.
+      const keep = new Set<number>();
+      let used = more;
+      if (activeIdx >= 0) {
+        keep.add(activeIdx);
+        used += gap + widths[activeIdx];
+      }
+      for (let i = 0; i < widths.length; i++) {
+        if (keep.has(i)) continue;
+        if (used + gap + widths[i] > avail) break;
+        keep.add(i);
+        used += gap + widths[i];
+      }
+      setShownIdx([...keep].sort((a, b) => a - b));
+    };
+    compute();
+    const ro = new ResizeObserver(compute);
+    ro.observe(nav);
+    document.fonts?.ready.then(compute).catch(() => undefined);
+    return () => ro.disconnect();
+  }, [key, activeIdx]);
+
+  const shown = links.filter((_, i) => shownIdx.includes(i));
+  const extra = links.filter((_, i) => !shownIdx.includes(i));
+  return (
+    <nav ref={navRef} aria-label={label} className="mainnav">
+      {shown.map((n) => (
+        <NavLink key={n.to} to={n.to}>
+          {n.label}
+        </NavLink>
+      ))}
+      {extra.length > 0 && (
+        // Keyed by path so the menu closes after navigating.
+        <details className="nav-more" key={location.pathname}>
+          <summary>
+            More <span className="app-switcher-caret">▾</span>
+          </summary>
+          <ul className="app-switcher-menu nav-more-menu">
+            {extra.map((n) => (
+              <li key={n.to}>
+                <NavLink to={n.to}>{n.label}</NavLink>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+      {/* Invisible copy used to measure every tab's width. */}
+      <div ref={measureRef} className="mainnav-measure" aria-hidden="true">
+        {links.map((n) => (
+          <span key={n.to} data-tab className="mainnav-tab">
+            {n.label}
+          </span>
+        ))}
+        <span data-more className="mainnav-tab">
+          More <span className="app-switcher-caret">▾</span>
+        </span>
+      </div>
+    </nav>
+  );
+}
+
 function SignedIn({ me }: { me: MeResponse }) {
   const location = useLocation();
   const admin = me.role === "admin";
@@ -87,29 +207,18 @@ function SignedIn({ me }: { me: MeResponse }) {
         <div className="topbar-inner">
           <NavLink to="/" className="brand" end>
             <img className="brand-mark" src="/logo.png" alt="" width={40} height={40} />
-            <span>Windup Dashboard</span>
+            <span className="brand-text">Windup Dashboard</span>
           </NavLink>
           <AppSwitcher current={current} apps={apps} me={me} />
-          <nav aria-label={current ? current.name : "Main"} className="mainnav">
-            {(current?.nav ?? [])
-              .filter(routeOk)
-              .map((n) => (
-                <NavLink key={n.to} to={n.to}>
-                  {n.label}
-                </NavLink>
-              ))}
-            {admin && <NavLink to="/settings">Settings</NavLink>}
-            {staff && <NavLink to="/help">Help</NavLink>}
-          </nav>
-          <div className="userbox">
-            <span className="user-email">
-              {me.email ?? me.name}
-              <span className="role-tag">{me.role}</span>
-            </span>
-            <button type="button" className="btn btn-small btn-ghost" onClick={signOut}>
-              Sign out
-            </button>
-          </div>
+          <MainNav
+            label={current ? current.name : "Main"}
+            links={[
+              ...(current?.nav ?? []).filter(routeOk).map((n) => ({ to: n.to, label: n.label })),
+              ...(admin ? [{ to: "/settings", label: "Settings" }] : []),
+              ...(staff ? [{ to: "/help", label: "Help" }] : []),
+            ]}
+          />
+          <AccountMenu me={me} />
         </div>
       </header>
       <main id="main" className="container">
