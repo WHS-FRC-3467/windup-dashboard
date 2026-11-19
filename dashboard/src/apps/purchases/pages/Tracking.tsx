@@ -1,0 +1,320 @@
+import { useId, useState } from "react";
+import type { OrderDto, PurchasesMeta, ShipmentDto, ShipmentStatus } from "../../../../../src/apps/purchases/types";
+import { api, errorMessage } from "../../../api";
+import { Badge, ErrorBox, Loading, PageHeader, useApi, useFlash } from "../../../components";
+import { fmtDate, relative } from "../../../format";
+import { money, plural } from "../logic";
+import { API, ExtLink, FileLinks, ItemName, OrderStatusBadge, SHIP_LABEL, ShipmentBadge, TrackingSwitch, UploadButton, uploadFile, WithMeta } from "../shared";
+
+type Flash = (tone: "good" | "bad" | "warn", text: string) => void;
+
+/** Placed orders on their way: shipments, receiving, receipts. */
+export function PurchaseTrackingPage() {
+  const { data, error, loading, reload, setData } = useApi<OrderDto[]>(`${API}/orders?view=open`);
+  const flash = useFlash();
+  const replace = (o: OrderDto) => setData((cur) => (cur ?? []).map((x) => (x.id === o.id ? o : x)));
+  const orders = data ?? [];
+
+  return (
+    <>
+      <PageHeader title="Tracking">
+        <TrackingSwitch current="list" />
+        <button type="button" className="btn btn-small" onClick={reload} disabled={loading}>
+          Refresh
+        </button>
+      </PageHeader>
+      <WithMeta>
+        {(meta) => (
+          <>
+            <p className="muted small">
+              Orders placed and not fully received yet.{" "}
+              {meta.trackingAuto ? "Tracking numbers update on their own every couple of hours." : "Automatic tracking is off (no 17TRACK key), so set each shipment's status by hand."}
+            </p>
+            {flash.node}
+            {error && <ErrorBox message={error} onRetry={reload} />}
+            {loading && !data ? (
+              <Loading />
+            ) : orders.length === 0 && !error ? (
+              <div className="empty">Nothing on the way. Orders show up here after an admin marks a cart ordered.</div>
+            ) : (
+              orders.map((o) => <OrderCard key={o.id} o={o} meta={meta} onChange={replace} flash={flash.show} />)
+            )}
+          </>
+        )}
+      </WithMeta>
+    </>
+  );
+}
+
+const STEPS: ShipmentStatus[] = ["info_received", "in_transit", "out_for_delivery", "delivered"];
+
+function ShipmentSteps({ status }: { status: ShipmentStatus }) {
+  const at = STEPS.indexOf(status);
+  if (status === "exception" || status === "expired" || at < 0) return null;
+  return (
+    <ol className="pu-steps" aria-label="Shipment progress">
+      {STEPS.map((s, k) => (
+        <li key={s} className={k <= at ? "pu-step-on" : undefined} aria-current={k === at ? "step" : undefined}>
+          {SHIP_LABEL[s]}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+export function OrderCard({ o, meta, onChange, flash }: { o: OrderDto; meta: PurchasesMeta; onChange: (o: OrderDto) => void; flash: Flash }) {
+  const uid = useId();
+  const admin = meta.canApprove;
+  const id = encodeURIComponent(o.id);
+  const [busy, setBusy] = useState(false);
+
+  const call = async (path: string, method: string, body: unknown, ok: string) => {
+    setBusy(true);
+    try {
+      onChange(await api<OrderDto>(path, { method, body }));
+      flash("good", ok);
+      return true;
+    } catch (e) {
+      flash("bad", errorMessage(e));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <article className="card pu-order" aria-labelledby={`${uid}-h`}>
+      <div className="pu-cart-head">
+        <div>
+          <h2 id={`${uid}-h`}>
+            {o.vendorName}
+            {o.vendorOrderNo ? <span className="muted small"> · order #{o.vendorOrderNo}</span> : null}
+          </h2>
+          <p className="muted small">
+            {o.placedAt ? `Ordered ${fmtDate(o.placedAt)}` : "Not placed"}
+            {o.placedBy ? ` by ${o.placedBy}` : ""} · {plural(o.items.length, "item")} · total <span className="pu-money">{money(o.totalCents ?? o.estimatedCents)}</span>
+          </p>
+        </div>
+        <span className="badges">
+          {o.origin === "past_order" && <Badge tone="info">Recorded</Badge>}
+          <OrderStatusBadge status={o.status} />
+        </span>
+      </div>
+
+      <h3>Shipments</h3>
+      {o.shipments.length === 0 && <p className="muted small">No tracking numbers yet.</p>}
+      <ul className="pu-shipments">
+        {o.shipments.map((s) => (
+          <ShipmentRow key={s.id} s={s} admin={admin} trackingAuto={meta.trackingAuto} busy={busy} call={call} />
+        ))}
+      </ul>
+      {admin && <AddTracking disabled={busy} onAdd={(tracking_no, carrier) => call(`${API}/orders/${id}/shipments`, "POST", { tracking_no, carrier }, "Tracking number added.")} />}
+
+      <ReceivePanel o={o} admin={admin} busy={busy} call={call} />
+
+      <h3>Receipts and invoices</h3>
+      {o.files.length === 0 && <p className="muted small">None uploaded.</p>}
+      <FileLinks files={o.files} />
+      {admin &&
+        (meta.receiptsEnabled ? (
+          <UploadButton label="Upload receipt" onFile={async (f) => {
+            setBusy(true);
+            try {
+              onChange(await uploadFile<OrderDto>(`${API}/orders/${id}/files`, f));
+              flash("good", "Receipt uploaded to Drive.");
+            } catch (e) {
+              flash("bad", errorMessage(e));
+            } finally {
+              setBusy(false);
+            }
+          }} disabled={busy} />
+        ) : (
+          <p className="muted small">Receipt uploads are off. Set the receipts folder in Settings → Windup Purchases.</p>
+        ))}
+    </article>
+  );
+}
+
+function ShipmentRow({
+  s,
+  admin,
+  trackingAuto,
+  busy,
+  call,
+}: {
+  s: ShipmentDto;
+  admin: boolean;
+  trackingAuto: boolean;
+  busy: boolean;
+  call: (path: string, method: string, body: unknown, ok: string) => Promise<boolean>;
+}) {
+  const sid = encodeURIComponent(s.id);
+  const manual = s.statusSource === "manual" || !trackingAuto;
+  return (
+    <li className="pu-shipment">
+      <div className="pu-ship-head">
+        <span>
+          <strong>{s.carrier ?? "Carrier unknown"}</strong> <ExtLink href={s.trackingUrl}><span className="mono">{s.trackingNo}</span></ExtLink>
+        </span>
+        <ShipmentBadge status={s.status} />
+      </div>
+      <ShipmentSteps status={s.status} />
+      <p className="small pu-ship-info">
+        {s.lastEvent && <span className="block">{s.lastEvent}</span>}
+        <span className="muted">
+          {[s.lastLocation, s.eta && s.status !== "delivered" ? `expected ${s.eta}` : null, s.deliveredAt ? `delivered ${fmtDate(s.deliveredAt)}` : null, s.checkedAt ? `checked ${relative(s.checkedAt)}` : null]
+            .filter(Boolean)
+            .join(" · ")}
+        </span>
+      </p>
+      {admin && (
+        <div className="btn-row">
+          {manual && (
+            <label className="inline-field">
+              Status
+              <select value={s.status} disabled={busy} onChange={(e) => call(`${API}/shipments/${sid}`, "PATCH", { status: e.target.value }, "Status updated.")}>
+                {(Object.keys(SHIP_LABEL) as ShipmentStatus[]).map((k) => (
+                  <option key={k} value={k}>
+                    {SHIP_LABEL[k]}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {trackingAuto && (
+            <button type="button" className="btn btn-xs" disabled={busy} onClick={() => call(`${API}/shipments/${sid}/refresh`, "POST", {}, "Tracking refreshed.")}>
+              Refresh tracking
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn btn-xs btn-ghost danger"
+            disabled={busy}
+            onClick={() => confirm(`Remove tracking number ${s.trackingNo}?`) && call(`${API}/shipments/${sid}`, "DELETE", undefined, "Tracking number removed.")}
+          >
+            Remove
+          </button>
+        </div>
+      )}
+    </li>
+  );
+}
+
+function AddTracking({ disabled, onAdd }: { disabled: boolean; onAdd: (no: string, carrier: string | undefined) => Promise<boolean> }) {
+  const uid = useId();
+  const [no, setNo] = useState("");
+  const [carrier, setCarrier] = useState("");
+  return (
+    <form
+      className="pu-inline-form"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (!no.trim()) return;
+        if (await onAdd(no.trim(), carrier.trim() || undefined)) {
+          setNo("");
+          setCarrier("");
+        }
+      }}
+    >
+      <label className="inline-field" htmlFor={`${uid}-no`}>
+        Tracking number
+        <input id={`${uid}-no`} type="text" className="mono" value={no} onChange={(e) => setNo(e.target.value)} />
+      </label>
+      <label className="inline-field" htmlFor={`${uid}-c`}>
+        Carrier (optional)
+        <input id={`${uid}-c`} type="text" placeholder="Detected automatically" value={carrier} onChange={(e) => setCarrier(e.target.value)} />
+      </label>
+      <button type="submit" className="btn btn-small" disabled={disabled || !no.trim()}>
+        Add tracking
+      </button>
+    </form>
+  );
+}
+
+function ReceivePanel({ o, admin, busy, call }: { o: OrderDto; admin: boolean; busy: boolean; call: (path: string, method: string, body: unknown, ok: string) => Promise<boolean> }) {
+  const [counts, setCounts] = useState<Record<string, string>>({});
+  const id = encodeURIComponent(o.id);
+  const live = o.items.filter((i) => i.status !== "cancelled" && i.status !== "withdrawn" && i.status !== "denied");
+  const allIn = live.every((i) => i.receivedQty >= i.qty);
+  const changed = live
+    .map((i) => ({ i, v: counts[i.id] }))
+    .filter(({ i, v }) => v !== undefined && v !== "" && Number(v) !== i.receivedQty)
+    .map(({ i, v }) => ({ id: i.id, qty: Math.max(0, Math.min(i.qty, Math.floor(Number(v)))) }));
+
+  return (
+    <>
+      <h3>Items</h3>
+      <div className="table-wrap">
+        <table className="table pu-table">
+          <thead>
+            <tr>
+              <th scope="col">Part</th>
+              <th scope="col">For</th>
+              <th scope="col" className="num">
+                Ordered
+              </th>
+              <th scope="col" className="num">
+                Received
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {live.map((i) => (
+              <tr key={i.id} className={i.receivedQty >= i.qty ? "row-muted" : undefined}>
+                <td data-label="Part">
+                  <ItemName i={i} showVendor={false} />
+                </td>
+                <td data-label="For">{i.requesterName ?? "—"}</td>
+                <td data-label="Ordered" className="num">
+                  {i.qty}
+                </td>
+                <td data-label="Received" className="num">
+                  {admin ? (
+                    <input
+                      type="number"
+                      className="pu-qty"
+                      min={0}
+                      max={i.qty}
+                      step={1}
+                      aria-label={`Received quantity of ${i.name}`}
+                      value={counts[i.id] ?? String(i.receivedQty)}
+                      onChange={(e) => setCounts({ ...counts, [i.id]: e.target.value })}
+                    />
+                  ) : (
+                    `${i.receivedQty}/${i.qty}`
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {admin && (
+        <div className="btn-row">
+          <button
+            type="button"
+            className="btn btn-small"
+            disabled={busy || changed.length === 0}
+            onClick={async () => {
+              if (await call(`${API}/orders/${id}/receive`, "POST", { items: changed }, "Received quantities saved.")) setCounts({});
+            }}
+          >
+            Save received
+          </button>
+          {!allIn && (
+            <button
+              type="button"
+              className="btn btn-small btn-primary"
+              disabled={busy}
+              onClick={async () => {
+                if (confirm("Mark every item in this order received?") && (await call(`${API}/orders/${id}/receive`, "POST", { all: true }, "Whole order received."))) setCounts({});
+              }}
+            >
+              Received all
+            </button>
+          )}
+        </div>
+      )}
+    </>
+  );
+}

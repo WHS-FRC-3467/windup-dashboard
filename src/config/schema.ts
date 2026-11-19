@@ -197,6 +197,41 @@ export const TransportConfig = z.object({
 });
 export type TransportConfig = z.infer<typeof TransportConfig>;
 
+/** Windup Purchases (docs/PURCHASES_PLAN.md). Everything has a default so existing YAML stays valid. */
+export const PurchasesConfig = z.object({
+  /** Send Slack DMs/posts. Off by default; the Slack request modal works either way. */
+  send_messages: z.boolean().default(false),
+  budget: z
+    .object({
+      /** Season budget in dollars. */
+      season_total: z.number().min(0).max(10_000_000).default(5000),
+      /** First day of a season, "MM-DD" in cfg.timezone. */
+      season_start: z
+        .string()
+        .regex(/^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/, "MM-DD")
+        .default("06-01"),
+    })
+    .default({}),
+  /** Starter tags offered to requesters. People can add more (stored in D1, not here). */
+  tags: z
+    .array(z.string().trim().min(1).max(40))
+    .default(["Drivetrain", "Mechanisms", "Electrical", "Pneumatics", "Tools", "Raw stock", "Outreach", "Competition", "Shop supplies", "Other"]),
+  /** Store names offered for "Other store" requests. */
+  other_stores: z.array(z.string().trim().min(1).max(60)).default(["Amazon", "Home Depot", "Lowe's", "McMaster-Carr", "DigiKey", "Mouser"]),
+  /** Shared Drive folder id for receipts. Empty = receipt uploads are off. */
+  drive_folder_id: z.string().trim().default(""),
+  /** Re-check price/stock of items in open carts once a day. */
+  stock_recheck: z.boolean().default(true),
+  /** Polite-client limits for vendor sites, per host. */
+  vendor_limits: z
+    .object({
+      per_minute: z.number().int().min(1).max(120).default(20),
+      per_day: z.number().int().min(10).max(10_000).default(500),
+    })
+    .default({}),
+});
+export type PurchasesConfig = z.infer<typeof PurchasesConfig>;
+
 export const AppConfig = z
   .object({
     timezone: z.string().default("America/New_York"),
@@ -242,6 +277,8 @@ export const AppConfig = z
       .default({}),
     /** Windup Transport settings. */
     transport: TransportConfig.default({}),
+    /** Windup Purchases settings. */
+    purchases: PurchasesConfig.default({}),
     /**
      * Edit Google Calendar when an admin cancels or reinstates an event on the dashboard: the title
      * gets a "❌ CANCELLED: " prefix and the reason goes at the top of the description. Needs
@@ -333,7 +370,7 @@ export function eventTypeById(cfg: AppConfig, id: string): EventType | undefined
 }
 
 /** Apps that stay off until switched on in hub.apps (so a deploy never starts DMing students by itself). */
-export const APPS_OFF_BY_DEFAULT: ReadonlySet<string> = new Set(["transport"]);
+export const APPS_OFF_BY_DEFAULT: ReadonlySet<string> = new Set(["transport", "purchases"]);
 
 /** Whether a hub app is switched on. */
 export function appEnabled(cfg: AppConfig, appId: string): boolean {

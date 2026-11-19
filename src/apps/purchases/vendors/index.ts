@@ -1,0 +1,132 @@
+/**
+ * Vendor lookups for Purchases: search one vendor, read one product, read a pasted link, and
+ * re-check price/stock. Everything goes through ./fetcher.ts (guard + cache). Used by the
+ * dashboard API, the Slack modal (typeahead) and the daily stock re-check.
+ */
+import type { Env } from "../../../env";
+import type { AppConfig } from "../../../config/schema";
+import type { LookupResponse, ProductDto, SearchHit, SearchResponse, VendorInfo } from "../types";
+import { apiHost, REV_FEED_HOST, vendorByKey, vendorInfo, vendorOfUrl, VENDORS, type VendorSite } from "./sites";
+import { cached, hostAvailable, VendorBusy } from "./fetcher";
+import { handleOfUrl, productShopify, resolveShortLink, searchShopify } from "./shopify";
+import { findRevProduct, revFeed, revHit, revProducts, searchRevProducts } from "./rev";
+import { isPublicUrl, readOtherStore, storeNameForHost } from "./generic";
+
+export { VENDORS, vendorByKey, vendorOfUrl, historyUrl, cartPermalink, resolveVendor, storeKey } from "./sites";
+
+const HOUR = 3_600_000;
+
+export async function vendorList(env: Env): Promise<VendorInfo[]> {
+  const now = Date.now();
+  return Promise.all(VENDORS.map(async (v) => vendorInfo(v, await hostAvailable(env, v.platform === "rev" ? REV_FEED_HOST : apiHost(v), now))));
+}
+
+export const normalizeQuery = (q: string) => q.toLowerCase().replace(/\s+/g, " ").trim().slice(0, 80);
+
+function ageNote(v: VendorSite, fetchedAt: number, now: number): string {
+  const h = Math.max(1, Math.round((now - fetchedAt) / HOUR));
+  return `${v.name} isn't answering right now; showing results from ${h} h ago.`;
+}
+
+/**
+ * Search one vendor. Cache-first (1 h per normalized query). Over budget or backing off:
+ * cached results with a note, or an empty list with a note (never an error).
+ */
+export async function searchVendor(env: Env, cfg: AppConfig | undefined, vendorKey: string, query: string, opts: { timeoutMs?: number } = {}): Promise<SearchResponse> {
+  const v = vendorByKey(vendorKey);
+  const q = normalizeQuery(query);
+  if (!v || q.length < 2) return { results: [], stale: false, note: null };
+  const now = Date.now();
+  try {
+    if (v.platform === "rev") {
+      const feed = await revFeed(env, cfg, opts.timeoutMs);
+      const results = searchRevProducts(revProducts(feed.value, feed.fetchedAt, feed.stale), q).map(revHit);
+      return { results, stale: feed.stale, note: feed.stale ? ageNote(v, feed.fetchedAt, now) : null };
+    }
+    const r = await cached<SearchHit[]>(env, v.key, `search:${q}`, () => searchShopify(env, cfg, v, q, opts.timeoutMs));
+    const results = r?.value ?? [];
+    return { results, stale: !!r?.stale, note: r?.stale ? ageNote(v, r.fetchedAt, now) : null };
+  } catch (e) {
+    const busy = e instanceof VendorBusy;
+    console.warn(`purchases: search ${v.key} failed`, (e as Error)?.message);
+    return { results: [], stale: true, note: busy ? `${v.name} has had a lot of searches from us; try again in a minute, or paste a link.` : `${v.name} isn't answering right now. Paste a link or enter the part by hand.` };
+  }
+}
+
+/** One product by vendor + handle (Shopify) or SKU/URL (REV). Cache-first (1 h). */
+export async function productFor(
+  env: Env,
+  cfg: AppConfig | undefined,
+  vendorKey: string,
+  by: { handle?: string | null; sku?: string | null; url?: string | null },
+  opts: { fresh?: boolean; timeoutMs?: number } = {},
+): Promise<ProductDto | null> {
+  const v = vendorByKey(vendorKey);
+  if (!v) return null;
+  if (v.platform === "rev") {
+    const feed = await revFeed(env, cfg, opts.timeoutMs);
+    const p = findRevProduct(revProducts(feed.value, feed.fetchedAt, feed.stale), { sku: by.sku ?? undefined, url: by.url ?? undefined });
+    return p;
+  }
+  const handle = by.handle ?? (by.url ? handleOfUrl(new URL(by.url)) : null);
+  if (!handle) return null;
+  const r = await cached<ProductDto>(env, v.key, `product:${handle}`, () => productShopify(env, cfg, v, handle, opts.timeoutMs), { ttlMs: opts.fresh ? 5 * 60_000 : HOUR });
+  if (!r) return null;
+  return { ...r.value, fetchedAt: r.fetchedAt, stale: r.stale };
+}
+
+/** What a pasted link is: a supported vendor's product, or an other-store page we read best-effort. */
+export async function lookupUrl(env: Env, cfg: AppConfig | undefined, raw: string): Promise<LookupResponse | { kind: "invalid"; message: string }> {
+  let url: URL;
+  try {
+    url = new URL(raw.trim());
+  } catch {
+    return { kind: "invalid", message: "That doesn't look like a link." };
+  }
+  if (!isPublicUrl(url)) return { kind: "invalid", message: "Only public http(s) links work." };
+  const v = vendorOfUrl(url);
+  if (v) {
+    try {
+      let target = url;
+      if (v.platform === "shopify" && !handleOfUrl(url)) target = (await resolveShortLink(env, cfg, url)) ?? url;
+      const p = await productFor(env, cfg, v.key, { url: target.toString() });
+      if (p) return { kind: "product", product: p };
+    } catch (e) {
+      console.warn(`purchases: lookup ${v.key} failed`, (e as Error)?.message);
+    }
+    return { kind: "manual", vendorKey: v.key, vendorName: v.name, url: url.toString(), name: null, priceCents: null, imageUrl: null, note: `Couldn't read that ${v.name} page right now. Fill in the part by hand.` };
+  }
+  const store = storeNameForHost(url.hostname);
+  const page = await readOtherStore(env, cfg, url);
+  return {
+    kind: "manual",
+    vendorKey: "",
+    vendorName: store,
+    url: url.toString(),
+    name: page?.name ?? null,
+    priceCents: page?.priceCents ?? null,
+    imageUrl: page?.imageUrl ?? null,
+    note: page?.name ? `Filled in from the ${store} page. Check the name and price.` : `${store} doesn't let us read its pages. Type the name and price.`,
+  };
+}
+
+/** Fresh price/stock for one item (re-check). Null when it can't be read. */
+export async function recheck(
+  env: Env,
+  cfg: AppConfig | undefined,
+  item: { vendor_key: string; handle: string | null; variant_id: string | null; sku: string | null; url: string | null },
+): Promise<{ priceCents: number | null; inStock: boolean | null } | null> {
+  const v = vendorByKey(item.vendor_key);
+  if (!v) return null;
+  try {
+    const p = await productFor(env, cfg, v.key, { handle: item.handle, sku: item.sku, url: item.url }, { fresh: true });
+    if (!p) return null;
+    const variant =
+      p.variants.find((x) => item.variant_id && x.variantId === item.variant_id) ??
+      p.variants.find((x) => item.sku && x.sku?.toLowerCase() === item.sku.toLowerCase()) ??
+      (p.variants.length === 1 ? p.variants[0] : undefined);
+    return variant ? { priceCents: variant.priceCents, inStock: variant.inStock } : null;
+  } catch {
+    return null;
+  }
+}

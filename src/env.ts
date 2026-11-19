@@ -24,6 +24,8 @@ export interface Env {
   SESSION_SECRET: string;
   /** Fine-grained PAT with contents:write on GITHUB_REPO (dashboard config commits). */
   GITHUB_TOKEN: string;
+  /** Optional: 17TRACK API key for automatic shipment tracking in Windup Purchases. */
+  SEVENTEENTRACK_API_KEY?: string;
 }
 
 /** Variables stored on the Hono context by auth middleware. */

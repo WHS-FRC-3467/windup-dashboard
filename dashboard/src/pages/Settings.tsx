@@ -10,6 +10,7 @@ import { EventTypeEditor } from "../settings/EventTypeEditor";
 import { HubAppsEditor } from "../settings/HubAppsEditor";
 import { SettingsNav, type NavNode } from "../settings/SettingsNav";
 import { TransportSettingsEditor, transportNavNodes } from "../settings/TransportSettingsEditor";
+import { PurchasesSettingsEditor, purchasesNavNodes } from "../settings/PurchasesSettingsEditor";
 import { rawAppEnabled } from "../settings/transportDefaults";
 import { APPS } from "../apps/index";
 
@@ -83,6 +84,7 @@ export function SettingsPage() {
   const types: any[] = Array.isArray(r.event_types) ? r.event_types : [];
   const calendars: string[] = Array.isArray(r.calendars) ? r.calendars : [];
   const transportOff = !rawAppEnabled(r, "transport", APPS_OFF_BY_DEFAULT);
+  const purchasesOff = !rawAppEnabled(r, "purchases", APPS_OFF_BY_DEFAULT);
   const navTree: NavNode[] = [
     {
       id: "s-general",
@@ -106,6 +108,7 @@ export function SettingsPage() {
       ],
     },
     { id: "s-transport", label: "Windup Transport", note: transportOff ? "off" : undefined, children: transportNavNodes(r.transport) },
+    { id: "s-purchases", label: "Windup Purchases", note: purchasesOff ? "off" : undefined, children: purchasesNavNodes() },
     { id: "s-save", label: "Save" },
     { id: "s-history", label: "History" },
   ];
@@ -280,6 +283,8 @@ export function SettingsPage() {
           <Preview yaml={yaml} valid={validation.ok} id="s-attendance-preview" />
 
           <TransportSettingsEditor yaml={yaml ?? undefined} t={r.transport} appOff={!rawAppEnabled(r, "transport", APPS_OFF_BY_DEFAULT)} set={set} edit={edit} />
+
+          <PurchasesSettingsEditor p={r.purchases} appOff={purchasesOff} set={set} />
           </div>
         </div>
       )}

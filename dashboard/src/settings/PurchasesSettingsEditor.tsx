@@ -1,0 +1,287 @@
+import { useState } from "react";
+import type { PurchasesMeta, TagDto } from "../../../src/apps/purchases/types";
+import { api, errorMessage } from "../api";
+import { Badge, ErrorBox, Loading, useApi } from "../components";
+import { Checkbox, ListInput, NumberInput, TextInput } from "./fields";
+import type { Path } from "./yamlDoc";
+import type { NavNode } from "./SettingsNav";
+
+export interface PurchasesSettingsProps {
+  p: any;
+  /** The purchases app's hub switch is off (settings still save, nothing runs). */
+  appOff: boolean;
+  set: (path: Path, value: unknown) => void;
+}
+
+export function purchasesNavNodes(): NavNode[] {
+  return [
+    { id: "s-pu-messages", label: "Slack messages" },
+    { id: "s-pu-budget", label: "Budget" },
+    { id: "s-pu-lists", label: "Tags and stores" },
+    { id: "s-pu-receipts", label: "Receipts folder" },
+    { id: "s-pu-vendors", label: "Vendor sites" },
+    { id: "s-pu-tags", label: "Manage tags" },
+  ];
+}
+
+const MMDD = /^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
+
+/** Editor for the `purchases:` block (Windup Purchases). */
+export function PurchasesSettingsEditor({ p, appOff, set }: PurchasesSettingsProps) {
+  const path = (...rest: Path): Path => ["purchases", ...rest];
+  const start: string | undefined = p?.budget?.season_start;
+  return (
+    <>
+      <h2 className="settings-group" id="s-purchases">
+        Windup Purchases
+      </h2>
+      {appOff && <p className="muted small">Purchases is switched off in Hub apps (under General). You can set it up here first; nothing runs until it's switched on.</p>}
+
+      <section className="card" id="s-pu-messages">
+        <h3>Slack messages</h3>
+        <Checkbox
+          label="Send Slack messages from Purchases"
+          checked={!!p?.send_messages}
+          onChange={(v) => set(path("send_messages"), v)}
+          hint="Off: the dashboard and the Slack request form (/purchase) work, but the app never DMs or posts to anyone."
+        />
+      </section>
+
+      <section className="card" id="s-pu-budget">
+        <h3>Budget</h3>
+        <div className="grid-2">
+          <NumberInput
+            label="Season budget (dollars)"
+            value={p?.budget?.season_total}
+            onChange={(v) => set(path("budget", "season_total"), v)}
+            placeholder="5000"
+            min={0}
+            step={100}
+            hint="One total for the season. Tags are for reporting only."
+          />
+          <TextInput
+            label="Season starts on (MM-DD)"
+            mono
+            value={start}
+            onChange={(v) => set(path("budget", "season_start"), v || undefined)}
+            placeholder="06-01"
+            hint={start && !MMDD.test(start) ? <span className="error-text">Use month-day, e.g. 06-01 for June 1.</span> : "A season runs a year from this day. Default June 1."}
+          />
+        </div>
+      </section>
+
+      <section className="card" id="s-pu-lists">
+        <h3>Tags and stores</h3>
+        <div className="grid-2">
+          <ListInput
+            label="Starter tags"
+            lines
+            value={p?.tags}
+            onChange={(v) => set(path("tags"), v)}
+            hint="One per line. People can also type new tags when they request; those are kept in the database (see Manage tags below)."
+          />
+          <ListInput
+            label="Other stores offered"
+            lines
+            value={p?.other_stores}
+            onChange={(v) => set(path("other_stores"), v)}
+            hint="Suggested for “Other store” items and reimbursements. Anyone can still type a store name."
+          />
+        </div>
+      </section>
+
+      <section className="card" id="s-pu-receipts">
+        <h3>Receipts folder</h3>
+        <TextInput
+          label="Shared Drive folder id"
+          mono
+          value={p?.drive_folder_id}
+          onChange={(v) => set(path("drive_folder_id"), v)}
+          placeholder="1AbC…"
+          hint="The id at the end of the folder's Drive link (…/folders/<id>). The bot's service account needs Content manager access to that Shared Drive. Empty = receipt uploads are off: reimbursements are marked “receipt needed” until it's set."
+        />
+        {!p?.drive_folder_id && <p className="alert alert-warn">Receipt uploads are off until a folder is set.</p>}
+      </section>
+
+      <section className="card" id="s-pu-vendors">
+        <h3>Vendor sites</h3>
+        <Checkbox
+          label="Re-check price and stock of items in carts once a day"
+          checked={p?.stock_recheck !== false}
+          onChange={(v) => set(path("stock_recheck"), v)}
+          hint="Out-of-stock and changed-price items are flagged in the cart."
+        />
+        <div className="grid-2">
+          <NumberInput
+            label="Most requests per minute, per vendor site"
+            value={p?.vendor_limits?.per_minute}
+            onChange={(v) => set(path("vendor_limits", "per_minute"), v)}
+            placeholder="20"
+            min={1}
+            max={120}
+            step={1}
+          />
+          <NumberInput
+            label="Most requests per day, per vendor site"
+            value={p?.vendor_limits?.per_day}
+            onChange={(v) => set(path("vendor_limits", "per_day"), v)}
+            placeholder="500"
+            min={10}
+            max={10000}
+            step={10}
+            hint="Over a limit, people see saved results instead. Keeps us a polite visitor to the stores."
+          />
+        </div>
+      </section>
+
+      <TagManager appOff={appOff} />
+    </>
+  );
+}
+
+/** Rename, recolor, hide or merge tags (stored in D1, applies immediately, not part of Save). */
+function TagManager({ appOff }: { appOff: boolean }) {
+  const meta = useApi<PurchasesMeta>(appOff ? null : "/api/purchases/meta");
+  const [problem, setProblem] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const patch = async (t: TagDto, body: Partial<Pick<TagDto, "name" | "color" | "hidden">>) => {
+    setBusy(true);
+    setProblem(null);
+    try {
+      await api<TagDto>(`/api/purchases/tags/${t.id}`, { method: "PATCH", body });
+      meta.reload();
+    } catch (e) {
+      setProblem(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const merge = async (t: TagDto, into: number) => {
+    const target = meta.data?.tags.find((x) => x.id === into);
+    if (!target || !confirm(`Merge “${t.name}” into “${target.name}”? Past requests tagged “${t.name}” move to “${target.name}”.`)) return;
+    setBusy(true);
+    setProblem(null);
+    try {
+      await api<{ ok: boolean }>(`/api/purchases/tags/${t.id}/merge`, { method: "POST", body: { into } });
+      meta.reload();
+    } catch (e) {
+      setProblem(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="card" id="s-pu-tags">
+      <h3>Manage tags</h3>
+      <p className="muted small">Changes here apply right away (they don't need Save). Hidden tags stay on old requests but aren't offered anymore.</p>
+      {appOff ? (
+        <p className="muted small">Switch Purchases on to manage tags.</p>
+      ) : meta.loading && !meta.data ? (
+        <Loading />
+      ) : meta.error ? (
+        <ErrorBox message={meta.error} onRetry={meta.reload} />
+      ) : !meta.data?.canApprove ? (
+        <p className="muted small">Only admins can manage tags.</p>
+      ) : (
+        <>
+          {problem && <ErrorBox message={problem} />}
+          <div className="table-wrap">
+            <table className="table pu-table">
+              <thead>
+                <tr>
+                  <th scope="col">Name</th>
+                  <th scope="col">Color</th>
+                  <th scope="col">Shown</th>
+                  <th scope="col">Merge into</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(meta.data?.tags ?? []).map((t) => (
+                  <TagRow key={`${t.id}-${t.name}-${t.color}-${t.hidden}`} t={t} all={meta.data?.tags ?? []} busy={busy} patch={patch} merge={merge} />
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
+function TagRow({
+  t,
+  all,
+  busy,
+  patch,
+  merge,
+}: {
+  t: TagDto;
+  all: TagDto[];
+  busy: boolean;
+  patch: (t: TagDto, body: Partial<Pick<TagDto, "name" | "color" | "hidden">>) => void;
+  merge: (t: TagDto, into: number) => void;
+}) {
+  const [name, setName] = useState(t.name);
+  return (
+    <tr className={t.hidden ? "row-muted" : undefined}>
+      <td data-label="Name">
+        <input
+          type="text"
+          aria-label={`Name of tag ${t.name}`}
+          value={name}
+          maxLength={40}
+          disabled={busy}
+          onChange={(e) => setName(e.target.value)}
+          onBlur={() => name.trim() && name.trim() !== t.name && patch(t, { name: name.trim() })}
+          onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+        />
+      </td>
+      <td data-label="Color">
+        <span className="input-row">
+          <input
+            type="color"
+            className="pu-color"
+            aria-label={`Color of tag ${t.name}`}
+            value={t.color && /^#[0-9a-f]{6}$/i.test(t.color) ? t.color : "#ffc000"}
+            disabled={busy}
+            onChange={(e) => patch(t, { color: e.target.value })}
+          />
+          {t.color ? (
+            <button type="button" className="btn-link small" disabled={busy} onClick={() => patch(t, { color: null })}>
+              Reset
+            </button>
+          ) : (
+            <Badge>default</Badge>
+          )}
+        </span>
+      </td>
+      <td data-label="Shown">
+        <label className="checkbox">
+          <input type="checkbox" checked={!t.hidden} disabled={busy} onChange={(e) => patch(t, { hidden: !e.target.checked })} /> {t.hidden ? "Hidden" : "Shown"}
+        </label>
+      </td>
+      <td data-label="Merge into">
+        <select
+          value=""
+          aria-label={`Merge tag ${t.name} into`}
+          disabled={busy}
+          onChange={(e) => {
+            const v = Number(e.target.value);
+            if (v) merge(t, v);
+          }}
+        >
+          <option value="">—</option>
+          {all
+            .filter((x) => x.id !== t.id)
+            .map((x) => (
+              <option key={x.id} value={x.id}>
+                {x.name}
+              </option>
+            ))}
+        </select>
+      </td>
+    </tr>
+  );
+}

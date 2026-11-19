@@ -5,16 +5,20 @@
 import type { Env } from "../env";
 import type { AppConfig } from "../config/schema";
 import { appEnabled } from "../config/schema";
-import type { HubApp, RsvpChange, SlackActionHandler, SlackViewHandler } from "./types";
+import type { HubApp, RsvpChange, SlackActionHandler, SlackCommandHandler, SlackOptionsHandler, SlackShortcutHandler, SlackViewHandler } from "./types";
 import { attendanceApp } from "./attendance/index";
 import { transportApp } from "./transport/index";
+import { purchasesApp } from "./purchases/index";
 
-export const APPS: readonly HubApp[] = [attendanceApp, transportApp];
+export const APPS: readonly HubApp[] = [attendanceApp, transportApp, purchasesApp];
 
 /** Step names used by the shared cron steps in src/jobs/index.ts; apps can't reuse them. */
 export const CORE_JOB_NAMES = ["config", "sync", "roster-bootstrap", "roster", "purge-sessions", "unexpected"] as const;
 
-/** Throws if two apps claim the same id, Slack action_id, modal callback_id or job name. */
+/**
+ * Throws if two apps claim the same id, Slack action_id, modal callback_id, slash command,
+ * shortcut callback_id, options action_id or job name.
+ */
 export function checkRegistry(apps: readonly HubApp[]): void {
   const seen = (what: string) => {
     const s = new Set<string>();
@@ -26,12 +30,18 @@ export function checkRegistry(apps: readonly HubApp[]): void {
   const ids = seen("app id");
   const actions = seen("Slack action_id");
   const views = seen("Slack callback_id");
+  const commands = seen("Slack command");
+  const shortcuts = seen("Slack shortcut callback_id");
+  const options = seen("Slack options action_id");
   const jobs = seen("job name");
   for (const name of CORE_JOB_NAMES) jobs(name, "core");
   for (const app of apps) {
     ids(app.id, app.id);
     for (const k of Object.keys(app.slack?.actions ?? {})) actions(k, app.id);
     for (const k of Object.keys(app.slack?.views ?? {})) views(k, app.id);
+    for (const k of Object.keys(app.slack?.commands ?? {})) commands(k, app.id);
+    for (const k of Object.keys(app.slack?.shortcuts ?? {})) shortcuts(k, app.id);
+    for (const k of Object.keys(app.slack?.options ?? {})) options(k, app.id);
     for (const j of app.jobs ?? []) jobs(j.name, app.id);
   }
 }
@@ -45,6 +55,17 @@ const viewIndex = new Map<string, { app: HubApp; handler: SlackViewHandler }>(
   APPS.flatMap((app) => Object.entries(app.slack?.views ?? {}).map(([k, handler]) => [k, { app, handler }] as const)),
 );
 
+function indexOf<H>(pick: (app: HubApp) => Record<string, H> | undefined): Map<string, { app: HubApp; handler: H }> {
+  return new Map(APPS.flatMap((app) => Object.entries(pick(app) ?? {}).map(([k, handler]) => [k, { app, handler }] as const)));
+}
+const commandIndex = indexOf((a) => a.slack?.commands);
+const shortcutIndex = indexOf((a) => a.slack?.shortcuts);
+const optionsIndex = indexOf((a) => a.slack?.options);
+
+function enabledHit<H>(hit: { app: HubApp; handler: H } | undefined, cfg?: AppConfig): H | undefined {
+  return hit && (!cfg || appEnabled(cfg, hit.app.id)) ? hit.handler : undefined;
+}
+
 /** Handler for a Slack action_id, or undefined. Pass cfg to ignore apps that are switched off. */
 export function slackActionHandler(actionId: string, cfg?: AppConfig): SlackActionHandler | undefined {
   const hit = actionIndex.get(actionId);
@@ -55,6 +76,21 @@ export function slackActionHandler(actionId: string, cfg?: AppConfig): SlackActi
 export function slackViewHandler(callbackId: string, cfg?: AppConfig): SlackViewHandler | undefined {
   const hit = viewIndex.get(callbackId);
   return hit && (!cfg || appEnabled(cfg, hit.app.id)) ? hit.handler : undefined;
+}
+
+/** Handler for a slash command ("/purchase"), or undefined. Pass cfg to ignore apps that are switched off. */
+export function slackCommandHandler(command: string, cfg?: AppConfig): SlackCommandHandler | undefined {
+  return enabledHit(commandIndex.get(command.trim().toLowerCase()), cfg);
+}
+
+/** Handler for a global shortcut callback_id, or undefined. Pass cfg to ignore apps that are switched off. */
+export function slackShortcutHandler(callbackId: string, cfg?: AppConfig): SlackShortcutHandler | undefined {
+  return enabledHit(shortcutIndex.get(callbackId), cfg);
+}
+
+/** Options handler for an external select's action_id, or undefined. Pass cfg to ignore apps that are switched off. */
+export function slackOptionsHandler(actionId: string, cfg?: AppConfig): SlackOptionsHandler | undefined {
+  return enabledHit(optionsIndex.get(actionId), cfg);
 }
 
 /** Apps switched on in this config. */

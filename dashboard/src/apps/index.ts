@@ -2,5 +2,6 @@
 import type { DashboardApp } from "./types";
 import { attendanceApp } from "./attendance/index";
 import { transportApp } from "./transport/index";
+import { purchasesApp } from "./purchases/index";
 
-export const APPS: readonly DashboardApp[] = [attendanceApp, transportApp];
+export const APPS: readonly DashboardApp[] = [attendanceApp, transportApp, purchasesApp];

@@ -81,6 +81,36 @@ Who may sign in is controlled by the dashboard's access lists (Settings → Dash
 4. For **private** channels, invite the bot: `/invite @Windham Watcher`. Public channels work without an invite.
 5. Make sure the roster user groups exist (e.g. `@students`). Their ids (`S…`) are chosen on the Settings page, or found in Slack → People → User groups → the group → ⋮ → *Copy group ID*.
 
+### Windup Purchases in Slack
+
+Students request parts with `/purchase` or a "Request parts" shortcut, which open a form that searches
+vendor stores as they type. This needs a few more settings in the Slack app (<https://api.slack.com/apps> → the app):
+
+1. **Slash Commands** → *Create New Command*: command `/purchase`, request URL
+   `https://windham-watcher.team3467.workers.dev/slack/commands`, short description "Request parts".
+2. **Interactivity & Shortcuts**:
+   - *Shortcuts* → *Create New Shortcut* → **Global**: name "Request parts", callback ID `purchases:request`.
+   - *Select Menus* → **Options Load URL**: `https://windham-watcher.team3467.workers.dev/slack/options`
+     (the part and tag search boxes ask this URL for choices).
+   - Leave the interactivity request URL as it is (`…/slack/interactions`).
+3. **OAuth & Permissions** → *Bot Token Scopes*: add `commands`.
+4. Slack then asks you to **reinstall the app** to the workspace; do it (the bot token stays the same).
+
+The form only works while Windup Purchases is switched on (`hub.apps.purchases.enabled`); otherwise
+`/purchase` answers "That command isn't available." It sends no messages; approvals happen on the dashboard.
+
+### Windup Purchases: receipts and tracking (optional)
+
+- **Receipts folder.** Make a folder in the Shared Drive (the service account must be a Content
+  manager of that Shared Drive, as for permission slips), copy its id from the URL
+  (`drive.google.com/drive/folders/<id>`), and paste it into Settings → Windup Purchases → Receipts
+  folder. Until then, receipt uploads are off and reimbursements are marked "receipt needed".
+- **Automatic tracking.** Create a 17TRACK API account (<https://api.17track.net>; the free plan
+  covers a limited number of new tracking numbers a month), then
+  `npx wrangler secret put SEVENTEENTRACK_API_KEY`. Without it, tracking numbers link to the
+  carrier and mentors set the status by hand.
+- **Switching it on.** Settings → Apps → Windup Purchases (`hub.apps.purchases.enabled`).
+
 ## 5. GitHub token (lets Settings saves commit to the repo)
 
 GitHub → Settings → Developer settings → **Fine-grained tokens** → *Generate new token*:

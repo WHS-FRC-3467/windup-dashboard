@@ -22,6 +22,23 @@ export type SlackActionHandler = (args: {
 /** A modal view_submission. Awaited before the ack; may return a response body (e.g. errors). */
 export type SlackViewHandler = (args: { env: Env; ctx: ExecutionContext; payload: any }) => Promise<object | null | undefined | void>;
 
+/**
+ * A slash command (POST /slack/commands, form-encoded). Awaited before the ack, so it must
+ * answer within Slack's 3 seconds: open modals with trigger_id right away and defer slow work
+ * (c.executionCtx.waitUntil). Return a string (plain text reply, only the caller sees it), an
+ * object (JSON response body, e.g. {response_type, text, blocks}) or nothing (empty 200).
+ */
+export type SlackCommandHandler = (args: { c: Context<AppEnv>; env: Env; form: URLSearchParams }) => Promise<string | object | null | undefined | void>;
+
+/** A global shortcut (payload.type "shortcut"). Started at once (trigger_id), finished after the 200 ack. */
+export type SlackShortcutHandler = (args: { c: Context<AppEnv>; env: Env; payload: any; userId: string }) => Promise<unknown>;
+
+/**
+ * Options for an external select (block_suggestion, POST /slack/options). Awaited: must answer
+ * within 3 seconds with {options: [...]} or {option_groups: [...]}.
+ */
+export type SlackOptionsHandler = (args: { c: Context<AppEnv>; env: Env; cfg: AppConfig; payload: any }) => Promise<{ options: object[] } | { option_groups: object[] }>;
+
 /** Result of one cron run. Apps record their own results in the fields they own. */
 export interface JobSummary {
   sync: SyncSummary | null;
@@ -73,6 +90,12 @@ export interface HubApp {
     actions?: Record<string, SlackActionHandler>;
     /** Modal callback_id -> handler. Same prefix rule. */
     views?: Record<string, SlackViewHandler>;
+    /** Slash command ("/purchase") -> handler. Each command must also be added in the Slack app config. */
+    commands?: Record<string, SlackCommandHandler>;
+    /** Global shortcut callback_id -> handler. Same prefix rule as actions. */
+    shortcuts?: Record<string, SlackShortcutHandler>;
+    /** External select action_id -> options handler (block_suggestion). Same prefix rule. */
+    options?: Record<string, SlackOptionsHandler>;
   };
   /** Run every cron tick, in order, after the shared calendar sync and roster bootstrap. */
   jobs?: AppJob[];

@@ -120,6 +120,9 @@ hub:
   apps:
     transport:
       enabled: true
+    # Windup Purchases: part requests, approvals, vendor carts, tracking, spending.
+    purchases:
+      enabled: false
 
 # Windup Transport: how students get to and from events.
 transport:
@@ -166,3 +169,25 @@ transport:
         drive_self: true
         student_driver: true
         carpool: true
+
+# Windup Purchases: part requests, approvals, per-vendor carts, order tracking, spending.
+# See docs/PURCHASES_PLAN.md.
+purchases:
+  # Slack DMs/posts from Purchases. The Slack request modal works either way.
+  send_messages: false
+  budget:
+    season_total: 5000      # dollars, one budget for the whole season
+    season_start: "06-01"   # MM-DD; a season runs from this day for a year
+  # Starter tags. Requesters can also type new ones; those are kept in the database.
+  tags: [Drivetrain, Mechanisms, Electrical, Pneumatics, Tools, Raw stock, Outreach, Competition, Shop supplies, Other]
+  # Stores offered for "Other store" requests (anyone can also type a store name).
+  other_stores: [Amazon, Home Depot, "Lowe's", McMaster-Carr, DigiKey, Mouser]
+  # Shared Drive folder id for receipts. Empty = receipt uploads off. The service account
+  # needs Content manager access to the Shared Drive.
+  drive_folder_id: ""
+  # Re-check price and stock of items in open carts once a day.
+  stock_recheck: true
+  # Limits on requests to each vendor's website (we're a polite client).
+  vendor_limits:
+    per_minute: 20
+    per_day: 500
