@@ -19,6 +19,7 @@
     "db:seed:local": "node scripts/seed-demo.mjs"
   },
   "dependencies": {
+    "@cloudflare/workers-oauth-provider": "^1.2.4",
     "hono": "^4.6.14",
     "luxon": "^3.5.0",
     "yaml": "^2.6.1",

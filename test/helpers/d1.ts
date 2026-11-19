@@ -3,6 +3,7 @@
  * Supports the subset of the D1 API this project uses: prepare/bind/first/all/run/raw, batch, exec.
  */
 import { DatabaseSync } from "node:sqlite";
+import { TestKV } from "./kv";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -73,6 +74,7 @@ export class TestD1 {
 export function makeEnv(overrides: Record<string, unknown> = {}): any {
   return {
     DB: new TestD1(),
+    OAUTH_KV: new TestKV(),
     ASSETS: { fetch: async () => new Response("asset") },
     PUBLIC_BASE_URL: "https://ww.test",
     GITHUB_REPO: "WHS-FRC-3467/windup-dashboard",

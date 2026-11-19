@@ -4,6 +4,7 @@ import { api, errorMessage } from "../../../api";
 import { Badge, ErrorBox, Loading, PageHeader, useApi, useFlash } from "../../../components";
 import { fmtDate, relative } from "../../../format";
 import { money, plural } from "../logic";
+import { NeedsReview } from "../NeedsReview";
 import { API, ExtLink, FileLinks, ItemName, OrderStatusBadge, SHIP_LABEL, ShipmentBadge, TrackingSwitch, UploadButton, uploadFile, WithMeta } from "../shared";
 
 type Flash = (tone: "good" | "bad" | "warn", text: string) => void;
@@ -31,6 +32,7 @@ export function PurchaseTrackingPage() {
               {meta.trackingAuto ? "Tracking numbers update on their own every couple of hours." : "Automatic tracking is off (no 17TRACK key), so set each shipment's status by hand."}
             </p>
             {flash.node}
+            <NeedsReview meta={meta} flash={flash.show} onChange={reload} />
             {error && <ErrorBox message={error} onRetry={reload} />}
             {loading && !data ? (
               <Loading />

@@ -160,6 +160,25 @@ Then on **Settings → Preview matching events** check that meetings and competi
 3. On a competition that needs a slip, the bot DMs an **Upload permission slip** button → upload a photo → it appears in the event's Drive folder and on the event page.
 4. During an event's check-in window, **Show check-in QR** → scan with a phone → sign in with Slack → ✅.
 
+## 9. Claude connector (optional)
+
+Lets mentors use Windup Dashboard from Claude ([docs/MCP_PLAN.md](MCP_PLAN.md)).
+
+1. Create the KV namespace that holds the connector's sign-in grants, once:
+   ```bash
+   npx wrangler kv namespace create OAUTH_KV
+   ```
+   Put the printed `id` into `wrangler.toml` (`[[kv_namespaces]]`, binding `OAUTH_KV`) and commit. Deploys fail
+   until this is done. (Already done for this repo.) (The "Edit Cloudflare Workers" API token template already covers KV.)
+2. Dashboard → Settings → General → **Claude connector**: turn it on, choose which apps' tools are offered, save.
+3. A Claude organization owner: claude.ai admin settings → **Connectors** → **Add custom connector**,
+   name "Windup Dashboard", URL `https://windham-watcher.team3467.workers.dev/mcp`.
+4. Each mentor: claude.ai → Settings → Connectors → **Windup Dashboard** → **Connect** → sign in with Google →
+   **Allow**. Connections are listed (and can be disconnected) in the same Settings section.
+
+Locally, `npm run dev` serves the connector at `http://localhost:8787/mcp`; try it with
+`npx @modelcontextprotocol/inspector` after switching it on in Settings.
+
 ## Local development
 
 ```bash

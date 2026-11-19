@@ -1,0 +1,338 @@
+/**
+ * Windup Purchases tools for the Claude connector (/mcp, docs/MCP_PLAN.md §6). Each tool calls the
+ * same functions as the dashboard API (./api.ts) and checks input with the same schemas
+ * (./schemas.ts). The MCP server checks who may call what (read: staff; write: admins with
+ * mcp writes on) before `run`. Not offered: approve/deny, cancel, receive, reimbursements, tags,
+ * deletes. Vendor sites are only reached through searchVendor → vendorFetch().
+ */
+import { z } from "zod";
+import { ApiError } from "../../api/http";
+import { isoDate } from "../../lib/time";
+import { defineTool, type McpTool, type McpToolContext } from "../../mcp/types";
+import { findOrders, getOrderDto, listOrders, listRequestRows, localDateMs, requestDtos, type Actor, type ShipmentRow } from "./db";
+import { addShipment, placeImportedOrder, recordImportedOrder } from "./ops";
+import { attachOrderFile, receiptsEnabled } from "./files";
+import { refreshShipments } from "./tracking";
+import { spendingFor } from "./spending";
+import { searchVendor, vendorList } from "./vendors/index";
+import { vendorByKey } from "./vendors/sites";
+import { DateStr, PastZ, PlaceZ } from "./schemas";
+import type { OrderDto, RequestDto } from "./types";
+
+/** Max decoded size of an attached invoice. */
+export const MAX_INVOICE_BYTES = 10 * 1024 * 1024;
+
+/** The caller as a Purchases actor; the log shows "<name> via Claude". */
+export function mcpActor(ctx: McpToolContext): Actor {
+  const c = ctx.caller;
+  return { kind: "google", id: c.email, name: `${c.name ?? c.email} via Claude`, role: c.role };
+}
+
+const day = (ctx: McpToolContext, ms: number | null) => (ms === null ? null : isoDate(ctx.cfg.timezone, ms));
+
+/** An order without the dashboard-only fields (cart links, copy lists, images). */
+function orderSummary(ctx: McpToolContext, o: OrderDto) {
+  return {
+    id: o.id,
+    vendorKey: o.vendorKey,
+    vendorName: o.vendorName,
+    status: o.status,
+    origin: o.origin,
+    vendorOrderNo: o.vendorOrderNo,
+    placedOn: day(ctx, o.placedAt),
+    placedBy: o.placedBy,
+    receivedOn: day(ctx, o.receivedAt),
+    estimatedCents: o.estimatedCents,
+    subtotalCents: o.subtotalCents,
+    shippingCents: o.shippingCents,
+    taxCents: o.taxCents,
+    totalCents: o.totalCents,
+    needsReview: o.needsReview,
+    sourceRef: o.sourceRef,
+    notes: o.notes,
+    items: o.items.map((i) => ({
+      id: i.id,
+      sku: i.sku,
+      name: i.name,
+      variantLabel: i.variantLabel,
+      qty: i.qty,
+      unitPriceCents: i.unitPriceCents,
+      status: i.status,
+      receivedQty: i.receivedQty,
+      requesterName: i.requesterName,
+      tags: i.tags.map((t) => t.name),
+    })),
+    shipments: o.shipments.map((s) => ({ trackingNo: s.trackingNo, carrier: s.carrier, status: s.status, eta: s.eta })),
+    files: o.files.map((f) => f.name),
+  };
+}
+
+function requestSummary(ctx: McpToolContext, r: RequestDto) {
+  return {
+    id: r.id,
+    title: r.title,
+    reason: r.reason,
+    requesterName: r.requester.name,
+    status: r.status,
+    priority: r.priority,
+    neededBy: r.neededBy,
+    createdOn: day(ctx, r.createdAt),
+    tags: r.tags.map((t) => t.name),
+    estimatedCents: r.estimatedCents,
+    items: r.items.map((i) => ({
+      id: i.id,
+      vendorKey: i.vendorKey,
+      vendorName: i.vendorName,
+      sku: i.sku,
+      name: i.name,
+      variantLabel: i.variantLabel,
+      qty: i.qty,
+      unitPriceCents: i.unitPriceCents,
+      status: i.status,
+      orderId: i.orderId,
+    })),
+  };
+}
+
+async function orderOr404(ctx: McpToolContext, id: string): Promise<OrderDto> {
+  const o = await getOrderDto(ctx.env, id);
+  if (!o) throw new ApiError(404, "not_found", `No order with id ${id}. Use purchases_find_orders to look it up.`);
+  return o;
+}
+
+const OrderId = z.string().min(1).max(40).describe('Windup order id (starts with "po_"), from purchases_find_orders or purchases_open_carts.');
+
+// ---------------------------------------------------------------------------
+// Read tools
+// ---------------------------------------------------------------------------
+
+const listVendors = defineTool({
+  name: "purchases_list_vendors",
+  title: "List vendors",
+  description:
+    "The FRC vendors Windup Purchases knows (key, name, store URL) and the other stores the team uses. Every listed vendor supports live part search (purchases_search_parts). Use the key as vendorKey in other tools; for any other store, pass storeName instead.",
+  input: z.object({}),
+  access: "read",
+  async run(ctx) {
+    const vendors = await vendorList(ctx.env);
+    return {
+      vendors: vendors.map((v) => ({ key: v.key, name: v.name, url: v.url, liveSearch: true, answeringNow: v.available })),
+      otherStores: ctx.cfg.purchases.other_stores,
+    };
+  },
+});
+
+const findOrdersTool = defineTool({
+  name: "purchases_find_orders",
+  title: "Find orders",
+  description:
+    "Find orders and carts, newest first (at most 100). Always call this before recording, placing or adding to an order, to see whether it is already in Windup: search by the vendor's order number first. Dates filter on the day the order was placed.",
+  input: z.object({
+    vendorOrderNo: z.string().max(80).optional().describe('The vendor\'s order number, or part of it (any case, a leading "#" is ignored).'),
+    vendorKey: z.string().max(40).optional().describe("Vendor key from purchases_list_vendors, or a store key like \"store:amazon\"."),
+    from: DateStr.optional().describe("Placed on or after this date, YYYY-MM-DD."),
+    to: DateStr.optional().describe("Placed on or before this date, YYYY-MM-DD."),
+    status: z.enum(["cart", "ordered", "received", "cancelled"]).optional().describe("cart = approved parts not ordered yet; ordered = on the way; received; cancelled."),
+    needsReview: z.boolean().optional().describe("Only orders imported through Claude that a mentor hasn't checked yet (true), or only checked ones (false)."),
+  }),
+  access: "read",
+  async run(ctx, input) {
+    const orders = await findOrders(ctx.env, ctx.cfg, { ...input, limit: 100 });
+    return { count: orders.length, orders: orders.map((o) => orderSummary(ctx, o)) };
+  },
+});
+
+const getOrder = defineTool({
+  name: "purchases_get_order",
+  title: "Get an order",
+  description: "One order or cart in full: lines, totals (integer cents), shipments with tracking, attached files.",
+  input: z.object({ orderId: OrderId }),
+  access: "read",
+  async run(ctx, { orderId }) {
+    const o = await orderOr404(ctx, orderId);
+    return { ...orderSummary(ctx, o), shipments: o.shipments, files: o.files.map((f) => ({ name: f.name, uploadedBy: f.uploadedBy, on: day(ctx, f.at) })) };
+  },
+});
+
+const openCarts = defineTool({
+  name: "purchases_open_carts",
+  title: "Open carts",
+  description:
+    "Approved parts waiting to be ordered, one cart per vendor, with each cart's order id. When an order confirmation email matches a cart (same vendor, same parts), record it with purchases_place_cart_order on that cart instead of purchases_record_order.",
+  input: z.object({}),
+  access: "read",
+  async run(ctx) {
+    const carts = await listOrders(ctx.env, "carts");
+    return {
+      carts: carts.map((o) => {
+        const s = orderSummary(ctx, o);
+        return { id: s.id, vendorKey: s.vendorKey, vendorName: s.vendorName, estimatedCents: s.estimatedCents, items: s.items.filter((i) => i.status === "in_cart") };
+      }),
+    };
+  },
+});
+
+const listRequests = defineTool({
+  name: "purchases_list_requests",
+  title: "List part requests",
+  description: "Part requests from students and mentors with their items (at most 100). pending = waiting for approval; open = anything not yet received; all = newest requests.",
+  input: z.object({
+    status: z.enum(["pending", "open", "all"]).optional().describe("Which requests (default pending)."),
+    from: DateStr.optional().describe("Only requests made on or after this date, YYYY-MM-DD."),
+  }),
+  access: "read",
+  async run(ctx, { status, from }) {
+    let rows = await listRequestRows(ctx.env, status ?? "pending");
+    const since = from ? localDateMs(ctx.cfg.timezone, from) : null;
+    if (since !== null) rows = rows.filter((r) => r.created_at >= since);
+    const total = rows.length;
+    const dtos = await requestDtos(ctx.env, rows.slice(0, 100));
+    return { count: total, shown: dtos.length, requests: dtos.map((r) => requestSummary(ctx, r)) };
+  },
+});
+
+const spending = defineTool({
+  name: "purchases_spending",
+  title: "Season spending",
+  description:
+    "This season's budget and spending in integer cents: spent (placed orders + paid reimbursements), committed (carts + approved reimbursements), pending approval, remaining, and breakdowns by tag, vendor and month.",
+  input: z.object({}),
+  access: "read",
+  async run(ctx) {
+    const { lines: _lines, ...dto } = await spendingFor(ctx.env, ctx.cfg);
+    return dto;
+  },
+});
+
+const searchParts = defineTool({
+  name: "purchases_search_parts",
+  title: "Search a vendor's parts",
+  description:
+    "Live part search at one supported vendor (prices in integer cents, stock). Results are cached for an hour and vendors are rate-limited, so search for specific parts rather than browsing; if a vendor is busy you get a note and maybe older results.",
+  input: z.object({
+    vendorKey: z.string().max(40).describe("Vendor key from purchases_list_vendors, e.g. \"wcp\" or \"rev\"."),
+    query: z.string().min(2).max(80).describe("Part name or SKU, e.g. \"Kraken X60\" or \"WCP-0940\"."),
+  }),
+  access: "read",
+  async run(ctx, { vendorKey, query }) {
+    if (!vendorByKey(vendorKey)) throw new ApiError(400, "bad_request", `Unknown vendor "${vendorKey}". Use a key from purchases_list_vendors.`);
+    const r = await searchVendor(ctx.env, ctx.cfg, vendorKey, query);
+    return {
+      note: r.note,
+      stale: r.stale,
+      results: r.results.slice(0, 25).map(({ product: _p, imageUrl: _i, ...hit }) => hit),
+    };
+  },
+});
+
+// ---------------------------------------------------------------------------
+// Write tools (admins only, checked by the server)
+// ---------------------------------------------------------------------------
+
+const placeCartOrder = defineTool({
+  name: "purchases_place_cart_order",
+  title: "Mark a cart ordered",
+  description:
+    "An order confirmation matches one of Windup's open carts (see purchases_open_carts): mark that cart as ordered with the vendor's order number, date and actual totals. Refused if another order already has this vendor order number (check purchases_find_orders first).",
+  input: PlaceZ.omit({ placedAt: true }).extend({
+    orderId: OrderId,
+    vendorOrderNo: z.string().min(1).max(80).describe("The vendor's order number, as printed on the confirmation."),
+    orderedOn: DateStr.describe("Date the order was placed, YYYY-MM-DD (team's local date)."),
+  }),
+  access: "write",
+  async run(ctx, { orderId, orderedOn, ...rest }) {
+    const placedAt = localDateMs(ctx.cfg.timezone, orderedOn);
+    if (placedAt === null) throw new ApiError(400, "bad_request", "orderedOn must be a date (YYYY-MM-DD).");
+    await placeImportedOrder(ctx.env, mcpActor(ctx), orderId, { ...rest, placedAt });
+    return orderSummary(ctx, await orderOr404(ctx, orderId));
+  },
+});
+
+const recordOrder = defineTool({
+  name: "purchases_record_order",
+  title: "Record an order",
+  description:
+    "Record an order that was NOT placed through Windup (e.g. found in an order confirmation email). Check purchases_find_orders and purchases_open_carts first: if it matches an open cart use purchases_place_cart_order instead. If the same email (sourceRef) or the same vendor + order number is already recorded, nothing is written and you get {duplicate: true, orderId}. New orders are tagged \"from-email\" and wait for a mentor to check them.",
+  input: PastZ.extend({
+    sourceRef: z.string().max(300).optional().describe("The source email's Message-ID header, so the same email is never recorded twice."),
+  }),
+  access: "write",
+  async run(ctx, input) {
+    const r = await recordImportedOrder(ctx.env, ctx.cfg, mcpActor(ctx), input);
+    if (r.duplicate) return { duplicate: true, orderId: r.orderId, message: "Already recorded; nothing was written. Use purchases_get_order to see it." };
+    return { duplicate: false, orderId: r.orderId, order: orderSummary(ctx, await orderOr404(ctx, r.orderId)) };
+  },
+});
+
+const addTracking = defineTool({
+  name: "purchases_add_tracking",
+  title: "Add a tracking number",
+  description:
+    "Add a shipment's tracking number to an order (from a shipping notice). The order must already be ordered (not a cart). Status updates come in automatically afterwards when tracking is on.",
+  input: z.object({
+    orderId: OrderId,
+    trackingNo: z.string().min(1).max(80).describe("Tracking number as printed (spaces are removed)."),
+    carrier: z.string().max(20).nullable().optional().describe("ups, usps, fedex, dhl or amazon; leave out to guess from the number."),
+  }),
+  access: "write",
+  async run(ctx, { orderId, trackingNo, carrier }) {
+    const id = await addShipment(ctx.env, mcpActor(ctx), orderId, trackingNo, carrier);
+    const row = await ctx.env.DB.prepare("SELECT * FROM purchase_shipments WHERE id = ?1").bind(id).first<ShipmentRow>();
+    if (row) ctx.waitUntil(refreshShipments(ctx.env, [row]).catch((e) => console.error("purchases: tracking refresh failed", e)));
+    return orderSummary(ctx, await orderOr404(ctx, orderId));
+  },
+});
+
+const MIME_EXT = { "application/pdf": ".pdf", "image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp" } as const;
+
+/** Decode base64 (whitespace allowed); null if it isn't valid base64. */
+function decodeBase64(b64: string): Uint8Array | null {
+  const clean = b64.replace(/\s+/g, "");
+  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(clean) || clean.length % 4 === 1) return null;
+  try {
+    const bin = atob(clean);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+const attachInvoice = defineTool({
+  name: "purchases_attach_invoice",
+  title: "Attach an invoice",
+  description: "Save an invoice or receipt (PDF or image, at most 10 MB) to an order's folder in the team Shared Drive and list it on the order.",
+  input: z.object({
+    orderId: OrderId,
+    fileName: z.string().min(1).max(150).describe("File name, e.g. \"invoice-12345.pdf\"."),
+    mimeType: z.enum(["application/pdf", "image/png", "image/jpeg", "image/webp"]).describe("The file's type."),
+    base64: z.string().min(4).max(14_500_000).describe("The file's bytes, base64-encoded (at most 10 MB decoded)."),
+  }),
+  access: "write",
+  async run(ctx, { orderId, fileName, mimeType, base64 }) {
+    if (!receiptsEnabled(ctx.cfg)) throw new ApiError(409, "receipts_off", "Receipt uploads are off until an admin sets the receipts folder in Settings.");
+    await orderOr404(ctx, orderId);
+    const bytes = decodeBase64(base64);
+    if (!bytes || !bytes.length) throw new ApiError(400, "bad_request", "base64 isn't valid base64.");
+    if (bytes.length > MAX_INVOICE_BYTES) throw new ApiError(400, "bad_request", "That file is over 10 MB.");
+    // The stored name follows the dashboard's ("<date> <vendor> <order #>"); only the extension comes from here, and it matches the type.
+    const name = `${fileName.replace(/\.[^.]*$/, "") || "invoice"}${MIME_EXT[mimeType]}`;
+    await attachOrderFile(ctx.env, ctx.cfg, mcpActor(ctx), orderId, new File([bytes], name, { type: mimeType }));
+    return orderSummary(ctx, await orderOr404(ctx, orderId));
+  },
+});
+
+export const purchasesMcpTools: McpTool[] = [
+  listVendors,
+  findOrdersTool,
+  getOrder,
+  openCarts,
+  listRequests,
+  spending,
+  searchParts,
+  placeCartOrder,
+  recordOrder,
+  addTracking,
+  attachInvoice,
+];

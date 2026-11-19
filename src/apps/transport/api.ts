@@ -166,11 +166,15 @@ async function boardFor(c: Context<AppEnv>, s: Staff, teventId: string): Promise
 // Staff: events
 // ---------------------------------------------------------------------------
 
+/** Transport events the staff list shows: everything ending in the last 7 days or later. */
+export async function staffEventRows(env: Env, now = Date.now()): Promise<TEventRow[]> {
+  return (await env.DB.prepare("SELECT * FROM transport_events WHERE end_at >= ?1 ORDER BY start_at, title").bind(now - 7 * 86_400_000).all<TEventRow>()).results;
+}
+
 transportApi.get("/events", async (c) => {
   const s = await staff(c);
   const now = Date.now();
-  const rows = (await c.env.DB.prepare("SELECT * FROM transport_events WHERE end_at >= ?1 ORDER BY start_at, title").bind(now - 7 * 86_400_000).all<TEventRow>())
-    .results;
+  const rows = await staffEventRows(c.env, now);
   const events = [];
   for (const ev of rows) events.push(summaryOf(s.cfg, await loadEventData(c.env, s.cfg, ev), now));
   return c.json({ events });
@@ -429,7 +433,7 @@ transportApi.delete("/vehicles/:vid/chaperones/:email", async (c) => {
 // Staff: departure roll call (any staff), mileage, shuttle riders
 // ---------------------------------------------------------------------------
 
-function parseBoardingLeg(v: VehicleRow, raw: string | undefined): BoardingLeg {
+export function parseBoardingLeg(v: VehicleRow, raw: string | undefined): BoardingLeg {
   const leg = BoardingLegZ.safeParse(raw);
   if (!leg.success) throw new ApiError(400, "bad_request", 'leg must be "to", "from" or "day".');
   if (v.kind === "shuttle" ? leg.data !== "day" : leg.data === "day" || !legCovers(v.leg, leg.data)) {
@@ -438,7 +442,7 @@ function parseBoardingLeg(v: VehicleRow, raw: string | undefined): BoardingLeg {
   return leg.data;
 }
 
-async function rollCall(env: Env, cfg: AppConfig, ev: TEventRow, v: VehicleRow, leg: BoardingLeg): Promise<RollCall> {
+export async function rollCall(env: Env, cfg: AppConfig, ev: TEventRow, v: VehicleRow, leg: BoardingLeg): Promise<RollCall> {
   const d = await loadEventData(env, cfg, ev);
   const marks = new Map(d.boarding.filter((b) => b.vehicle_id === v.id && b.leg === leg).map((b) => [b.user_id, b]));
   const riders = rollCallRiders(d, v, leg)

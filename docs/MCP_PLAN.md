@@ -1,6 +1,6 @@
 # Windup MCP server: plan
 
-_Status: DRAFT (2026-11-19), for discussion. Nothing here is built yet. Open questions are in §12._
+_Status: BUILT (2026-11-19) on branch `mcp-plan`; ships switched off (`mcp.enabled: false`). Every app offers its own tools (`src/apps/<id>/mcp.ts`): Attendance and Transport read-only, Purchases read and write. Its `OAUTH_KV` namespace exists and is set in `wrangler.toml`. Not built: service tokens (§5.5), the plugin (§8). Open questions are in §12._
 _Runs inside the hub described in [HUB_PLAN.md](HUB_PLAN.md); its first tools wrap
 [Windup Purchases](PURCHASES_PLAN.md) and Windup Attendance._
 
@@ -131,10 +131,15 @@ Settings page:
 
 ```yaml
 mcp:
-  enabled: false            # /mcp and /oauth/* answer 404 while false
-  purchases_write: true     # admins may record orders, carts placed and tracking
-  attendance: false         # attendance_* tools (student data: see §9)
+  enabled: false            # every connector path answers 404 while false
+  apps:                     # one entry per hub app; unlisted apps use MCP_APP_DEFAULTS
+    purchases: { enabled: true, write: true }   # write: admins may record orders, carts placed, tracking
+    attendance: { enabled: false }              # student data: see §9
+    transport: { enabled: false }               # student data: see §9
 ```
+
+Every hub app offers tools through `HubApp.mcpTools` (`src/apps/<id>/mcp.ts`, contract in
+`src/mcp/types.ts`); new apps must too (AGENTS.md).
 
 ### 5.5 Later: service tokens for unattended jobs
 

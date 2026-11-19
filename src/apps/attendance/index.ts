@@ -15,6 +15,7 @@ import { handleSlipSubmission, openSlipModal, runSlipReminders } from "../../sli
 import { SLIP_MODAL_CALLBACK, SLIP_UPLOAD_ACTION } from "../../slips/ids";
 import { publishDueEvents } from "../../jobs/publish";
 import { refreshLockedPosts } from "../../jobs/locks";
+import { attendanceMcpTools } from "./mcp";
 
 const rsvp =
   (status: RsvpStatus): SlackActionHandler =>
@@ -24,6 +25,7 @@ const rsvp =
 export const attendanceApp: HubApp = {
   id: "attendance",
   name: "Windup Attendance",
+  mcpTools: attendanceMcpTools,
   slack: {
     // Original (unprefixed) ids: posts already in Slack carry them.
     actions: {

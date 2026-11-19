@@ -1,0 +1,243 @@
+/** Windup Purchases tools for the Claude connector (src/apps/purchases/mcp.ts, docs/MCP_PLAN.md §6). */
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { Hono } from "hono";
+import { makeEnv } from "./helpers/d1";
+import { seedConfig, TEST_CONFIG_YAML, testConfig } from "./helpers/config";
+
+vi.mock("../src/google/auth", () => ({
+  SCOPES: { calendarRead: "x", drive: "https://www.googleapis.com/auth/drive" },
+  getGoogleAccessToken: vi.fn(async () => "test-token"),
+  googleFetch: vi.fn(async (_env: unknown, _scopes: string[], url: string, init?: RequestInit) => fetch(url, init)),
+}));
+
+import { purchasesApp } from "../src/apps/purchases/index";
+import { purchasesMcpTools } from "../src/apps/purchases/mcp";
+import { createRequest, decideRequest } from "../src/apps/purchases/ops";
+import { listOrders, type Actor } from "../src/apps/purchases/db";
+import { parseConfigYaml, type AppConfig } from "../src/config/schema";
+import type { McpToolContext } from "../src/mcp/types";
+
+const ADMIN = testConfig().access.admins[0];
+const VIEWER = testConfig().access.viewers[0];
+
+const YAML = (driveFolder = "") => `${TEST_CONFIG_YAML}
+hub:
+  apps:
+    purchases: { enabled: true }
+purchases:
+  budget: { season_total: 5000, season_start: "06-01" }
+  tags: [Drivetrain, Electrical]
+  drive_folder_id: "${driveFolder}"
+`;
+
+function cfgOf(yaml: string): AppConfig {
+  const r = parseConfigYaml(yaml);
+  if (!r.ok) throw new Error(r.errors.join("\n"));
+  return r.config;
+}
+
+const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json" } });
+const tool = (name: string) => {
+  const t = purchasesMcpTools.find((x) => x.name === name);
+  if (!t) throw new Error(`no tool ${name}`);
+  return t;
+};
+
+describe("purchases MCP tools", () => {
+  let env: any;
+  let cfg: AppConfig;
+  let ctx: McpToolContext;
+  let fetches: string[];
+  const run = async (name: string, args: unknown): Promise<any> => {
+    const t = tool(name);
+    return t.run(ctx, t.input.parse(args));
+  };
+  const human: Actor = { kind: "google", id: ADMIN, name: "Ada Admin", role: "admin" };
+
+  const confirmation = {
+    vendorKey: "wcp",
+    vendorOrderNo: "#WCP-1001",
+    orderedOn: "2026-11-10",
+    lines: [{ sku: "WCP-0940", name: "Kraken X60", unitPriceCents: 21799, qty: 2 }],
+    shippingCents: 1500,
+    received: false,
+    trackingNumbers: ["1Z999AA10123456784"],
+    sourceRef: "<abc123@mail.wcproducts.com>",
+  };
+
+  beforeEach(async () => {
+    env = makeEnv();
+    cfg = cfgOf(YAML());
+    await seedConfig(env, YAML());
+    ctx = { env, cfg, caller: { email: ADMIN, name: "Ada", role: "admin" }, waitUntil: () => {} };
+    fetches = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (u: string) => {
+        fetches.push(String(u));
+        if (String(u).includes("/search/suggest.json"))
+          return json({
+            resources: {
+              results: {
+                products: [{ title: "Kraken X60", handle: "wcp-0940", url: "/products/wcp-0940", price: "217.99", price_max: "217.99", available: true, image: null, variants: [{ sku: "WCP-0940" }] }],
+              },
+            },
+          });
+        return json({}, 404);
+      }),
+    );
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("every tool is named purchases_* and only the four import tools write", () => {
+    expect(purchasesMcpTools.every((t) => t.name.startsWith("purchases_"))).toBe(true);
+    expect(purchasesMcpTools.filter((t) => t.access === "write").map((t) => t.name).sort()).toEqual([
+      "purchases_add_tracking",
+      "purchases_attach_invoice",
+      "purchases_place_cart_order",
+      "purchases_record_order",
+    ]);
+    expect(purchasesApp.mcpTools).toBe(purchasesMcpTools);
+  });
+
+  it("record_order makes a reviewable, tagged order logged as via Claude; repeats are duplicates", async () => {
+    const r = await run("purchases_record_order", confirmation);
+    expect(r.duplicate).toBe(false);
+    const row = await env.DB.prepare("SELECT * FROM purchase_orders WHERE id = ?1").bind(r.orderId).first();
+    expect(row).toMatchObject({ needs_review: 1, source_ref: "<abc123@mail.wcproducts.com>", status: "ordered", vendor_key: "wcp", total_cents: 2 * 21799 + 1500 });
+    expect(r.order.items[0].tags).toContain("from-email");
+    expect(r.order.shipments).toHaveLength(1);
+    const log = await env.DB.prepare("SELECT actor, action FROM purchase_log WHERE entity_id = ?1").bind(r.orderId).all();
+    expect(log.results.map((l: any) => l.actor)).toEqual(["Ada via Claude"]);
+
+    // Same email again (different order number) → duplicate, nothing written.
+    const again = await run("purchases_record_order", { ...confirmation, vendorOrderNo: "other" });
+    expect(again).toMatchObject({ duplicate: true, orderId: r.orderId });
+    // Same vendor + order number, different email, "#" / case / spaces ignored → duplicate.
+    const same = await run("purchases_record_order", { ...confirmation, sourceRef: "<other@x>", vendorOrderNo: "  wcp-1001 " });
+    expect(same).toMatchObject({ duplicate: true, orderId: r.orderId });
+    // Same order number at another store is a different order.
+    const amazon = await run("purchases_record_order", { ...confirmation, vendorKey: undefined, storeName: "Amazon", sourceRef: undefined });
+    expect(amazon.duplicate).toBe(false);
+    const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM purchase_orders").first();
+    expect(n.n).toBe(2);
+  });
+
+  it("find_orders filters by order number, vendor, dates, status and review", async () => {
+    const a = (await run("purchases_record_order", confirmation)).orderId;
+    const b = (await run("purchases_record_order", { ...confirmation, vendorKey: "rev", vendorOrderNo: "R-77", orderedOn: "2026-10-01", sourceRef: "<r@x>", received: true })).orderId;
+    const ids = (r: any) => r.orders.map((o: any) => o.id);
+    expect(ids(await run("purchases_find_orders", { vendorOrderNo: "1001" }))).toEqual([a]);
+    expect(ids(await run("purchases_find_orders", { vendorKey: "rev" }))).toEqual([b]);
+    expect(ids(await run("purchases_find_orders", { from: "2026-11-01" }))).toEqual([a]);
+    expect(ids(await run("purchases_find_orders", { to: "2026-10-01" }))).toEqual([b]);
+    expect(ids(await run("purchases_find_orders", { status: "received" }))).toEqual([b]);
+    expect(ids(await run("purchases_find_orders", { needsReview: true })).sort()).toEqual([a, b].sort());
+    expect(ids(await run("purchases_find_orders", { needsReview: false }))).toEqual([]);
+    const one = await run("purchases_get_order", { orderId: a });
+    expect(one).toMatchObject({ vendorOrderNo: "#WCP-1001", placedOn: "2026-11-10", needsReview: true });
+    await expect(run("purchases_get_order", { orderId: "po_nope" })).rejects.toThrow(/No order/);
+  });
+
+  it("add_tracking adds a shipment to an order", async () => {
+    const id = (await run("purchases_record_order", { ...confirmation, trackingNumbers: [] })).orderId;
+    const o = await run("purchases_add_tracking", { orderId: id, trackingNo: "9400 1000 0000 0000 0000 00" });
+    expect(o.shipments).toEqual([expect.objectContaining({ trackingNo: "9400100000000000000000", carrier: "usps" })]);
+    await expect(run("purchases_add_tracking", { orderId: id, trackingNo: "9400100000000000000000" })).rejects.toThrow(/already on this order/);
+  });
+
+  it("place_cart_order marks a cart ordered, and refuses an order number already recorded", async () => {
+    const reqId = await createRequest(env, cfg, human, { items: [{ vendorKey: "other", storeName: "Home Depot", source: "manual", name: "Shop vac", unitPriceCents: 4998, qty: 1 }] }, { verifyPrices: false });
+    await decideRequest(env, human, reqId, "approve");
+    const carts = await run("purchases_open_carts", {});
+    expect(carts.carts).toHaveLength(1);
+    const cartId = carts.carts[0].id;
+    expect(carts.carts[0].items[0]).toMatchObject({ name: "Shop vac", qty: 1 });
+
+    await run("purchases_record_order", { ...confirmation, vendorKey: undefined, storeName: "Home Depot", vendorOrderNo: "HD-5", sourceRef: undefined });
+    await expect(run("purchases_place_cart_order", { orderId: cartId, vendorOrderNo: "hd-5", orderedOn: "2026-11-12" })).rejects.toThrow(/already recorded/);
+
+    const o = await run("purchases_place_cart_order", { orderId: cartId, vendorOrderNo: "HD-6", orderedOn: "2026-11-12", taxCents: 300 });
+    expect(o).toMatchObject({ status: "ordered", vendorOrderNo: "HD-6", placedOn: "2026-11-12", totalCents: 5298, needsReview: false });
+    expect(o.placedBy).toBe("Ada via Claude");
+    expect(await listOrders(env, "carts")).toEqual([]);
+  });
+
+  it("search_parts goes through the vendor fetcher to the vendor's host only", async () => {
+    const r = await run("purchases_search_parts", { vendorKey: "wcp", query: "kraken" });
+    expect(r.results[0]).toMatchObject({ handle: "wcp-0940", priceCents: 21799 });
+    expect(fetches.length).toBeGreaterThan(0);
+    expect(fetches.every((u) => new URL(u).hostname === "wcproducts.com")).toBe(true);
+    const guard = await env.DB.prepare("SELECT host FROM purchase_fetch_guard").all();
+    expect(guard.results.map((g: any) => g.host)).toContain("wcproducts.com"); // counted by vendorFetch's rate limit
+    await expect(run("purchases_search_parts", { vendorKey: "nope", query: "kraken" })).rejects.toThrow(/Unknown vendor/);
+  });
+
+  it("read tools: vendors, requests, spending", async () => {
+    const v = await run("purchases_list_vendors", {});
+    expect(v.vendors.map((x: any) => x.key)).toContain("wcp");
+    await createRequest(env, cfg, human, { reason: "vac", items: [{ vendorKey: "other", storeName: "Home Depot", source: "manual", name: "Shop vac", unitPriceCents: 4998, qty: 1 }] }, { verifyPrices: false });
+    const reqs = await run("purchases_list_requests", {});
+    expect(reqs.requests).toHaveLength(1);
+    expect(reqs.requests[0].items[0]).toMatchObject({ name: "Shop vac", status: "pending" });
+    expect((await run("purchases_list_requests", { from: "2999-01-01" })).requests).toHaveLength(0);
+    const s = await run("purchases_spending", {});
+    expect(s.budgetCents).toBe(500_000);
+    expect(s).not.toHaveProperty("lines");
+  });
+
+  it("attach_invoice uploads to the order's Drive folder and lists it", async () => {
+    cfg = cfgOf(YAML("root-folder"));
+    ctx = { ...ctx, cfg };
+    const id = (await run("purchases_record_order", confirmation)).orderId;
+    const uploads: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (u: string, init?: RequestInit) => {
+        const url = String(u);
+        if (url.includes("upload/drive")) {
+          uploads.push(url);
+          return json({ id: "drive-file-1" });
+        }
+        if (url.includes("googleapis.com/drive") && (!init?.method || init.method === "GET")) return json({ files: [{ id: "folder-1" }] });
+        return json({}, 404);
+      }),
+    );
+    const pdf = btoa("%PDF-1.4 test");
+    const o = await run("purchases_attach_invoice", { orderId: id, fileName: "invoice.pdf", mimeType: "application/pdf", base64: pdf });
+    expect(uploads).toHaveLength(1);
+    expect(o.files).toEqual(["2026-11-10 WCP #WCP-1001.pdf"]);
+    await expect(run("purchases_attach_invoice", { orderId: id, fileName: "x.pdf", mimeType: "application/pdf", base64: "not base64!" })).rejects.toThrow(/base64/);
+  });
+
+  // -------------------------------------------------------------------------
+  // Dashboard: Needs review
+  // -------------------------------------------------------------------------
+
+  it("POST /orders/:id/review clears needs_review for admins only", async () => {
+    const app = new Hono();
+    app.route("/api/purchases", purchasesApp.api as any);
+    const session = async (subject: string) => {
+      const sid = `google-${subject}`;
+      await env.DB.prepare("INSERT OR REPLACE INTO sessions (id, kind, subject, name, created_at, expires_at) VALUES (?1, 'google', ?2, 'x', ?3, ?4)").bind(sid, subject, Date.now(), Date.now() + 86_400_000).run();
+      return `att_dash=${sid}`;
+    };
+    const post = (path: string, cookie: string) => app.request(`/api/purchases${path}`, { method: "POST", headers: { cookie } }, env);
+    const id = (await run("purchases_record_order", confirmation)).orderId;
+
+    const list = await app.request("/api/purchases/orders?view=review", { headers: { cookie: await session(VIEWER) } }, env);
+    expect(((await list.json()) as any[]).map((o) => o.id)).toEqual([id]);
+
+    expect((await post(`/orders/${id}/review`, await session(VIEWER))).status).toBe(403);
+    expect((await env.DB.prepare("SELECT needs_review FROM purchase_orders WHERE id = ?1").bind(id).first()).needs_review).toBe(1);
+
+    const res = await post(`/orders/${id}/review`, await session(ADMIN));
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as any).needsReview).toBe(false);
+    expect((await env.DB.prepare("SELECT needs_review FROM purchase_orders WHERE id = ?1").bind(id).first()).needs_review).toBe(0);
+    const log = await env.DB.prepare("SELECT action FROM purchase_log WHERE entity_id = ?1 AND action = 'reviewed'").bind(id).all();
+    expect(log.results).toHaveLength(1);
+    const audit = await env.DB.prepare("SELECT action FROM audit_log WHERE action = 'purchases.order.reviewed'").all();
+    expect(audit.results).toHaveLength(1);
+  });
+});

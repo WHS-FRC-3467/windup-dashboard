@@ -20,7 +20,7 @@
  *   member  POST   /reimbursements/:id/receipt   multipart "file"  -> ReimbursementDto (own or admin)
  *   staff   GET    /requests?status=pending|open|all  -> RequestDto[]
  *   staff   GET    /board                        -> BoardItem[]
- *   staff   GET    /orders?view=carts|open|history   -> OrderDto[]
+ *   staff   GET    /orders?view=carts|open|history|review   -> OrderDto[]   (review: imports waiting for a check)
  *   staff   GET    /orders/:id                   -> OrderDto
  *   staff   GET    /orders/:id/export.csv        -> text/csv
  *   staff   GET    /spending                     -> SpendingDto
@@ -35,6 +35,7 @@
  *   admin   POST   /orders/:id/place     PlaceOrder                   -> OrderDto
  *   admin   PATCH  /orders/:id           Partial<PlaceOrder>          -> OrderDto   (edit actuals/notes)
  *   admin   DELETE /orders/:id                                        -> {ok}       (past orders only)
+ *   admin   POST   /orders/:id/review                                 -> OrderDto   ("Looks right": clears needsReview)
  *   admin   POST   /orders/past          PastOrderInput               -> OrderDto
  *   admin   POST   /orders/:id/shipments {tracking_no, carrier?}      -> OrderDto
  *   admin   PATCH  /shipments/:id        {status?, carrier?, tracking_no?, eta?}  -> OrderDto
@@ -48,6 +49,8 @@
  *   admin   POST   /tags/:id/merge {into: number}                     -> {ok}
  *
  * Errors: {error, message} with 400/401/403/404/409.
+ *
+ * Claude connector tools (purchases_*, ./mcp.ts) call the same functions as these routes.
  */
 
 export type VendorPlatform = "shopify" | "rev" | "other";
@@ -275,6 +278,10 @@ export interface OrderDto {
   totalCents: number | null;
   notes: string | null;
   receivedAt: number | null;
+  /** Recorded through the Claude connector (e.g. from an email) and not yet checked by an admin. */
+  needsReview: boolean;
+  /** Where an imported order came from (an email's Message-ID); null otherwise. */
+  sourceRef: string | null;
   items: Array<ItemDto & { requesterName: string | null; tags: TagDto[] }>;
   shipments: ShipmentDto[];
   files: FileDto[];

@@ -2,6 +2,8 @@
 export interface Env {
   DB: D1Database;
   ASSETS: Fetcher;
+  /** OAuth grants and tokens for the Claude connector (src/mcp/oauth.ts), stored hashed by the library. */
+  OAUTH_KV: KVNamespace;
 
   /** Public origin of this Worker, e.g. https://attendance.example.workers.dev (no trailing slash). */
   PUBLIC_BASE_URL: string;
