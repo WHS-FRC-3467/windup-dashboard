@@ -39,7 +39,7 @@ form{margin:0}
 `;
 
 /** `body` must already be escaped HTML. */
-export function page(title: string, body: string): string {
+export function page(title: string, body: string, footer = "Windup Attendance · Team 3467"): string {
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex"><meta name="color-scheme" content="dark"><meta name="theme-color" content="#121212">
@@ -47,7 +47,7 @@ export function page(title: string, body: string): string {
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto:ital,wght@0,400;0,500;0,700;0,900;1,900&display=swap">
 <style>${CSS}</style></head>
-<body><main class="card"><img class="logo" src="/logo.png" alt="Windham Windup, FRC Team 3467" width="96" height="96">${body}<div class="team">Windup Attendance · Team 3467</div></main></body></html>`;
+<body><main class="card"><img class="logo" src="/logo.png" alt="Windham Windup, FRC Team 3467" width="96" height="96">${body}<div class="team">${esc(footer)}</div></main></body></html>`;
 }
 
 export function messagePage(icon: string, title: string, lines: string[], extra = ""): string {

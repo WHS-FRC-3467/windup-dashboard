@@ -25,6 +25,7 @@ import {
   getRequestRow,
   isStaff,
   listOrders,
+  listRequestRows,
   listTags,
   ensureTag,
   reimbursementDtos,
@@ -50,6 +51,7 @@ import {
   deletePastOrder,
   deleteShipment,
   editOrder,
+  markOrderReviewed,
   markReimbursementPaid,
   mergeTag,
   patchTag,
@@ -64,8 +66,9 @@ import {
 import { lookupUrl, productFor, recheck, searchVendor, vendorList } from "./vendors/index";
 import { vendorByKey } from "./vendors/sites";
 import { spendingFor } from "./spending";
-import { readUpload, receiptsEnabled, uploadReceipt } from "./files";
+import { attachOrderFile, readUpload, receiptsEnabled, uploadReceipt } from "./files";
 import { refreshShipments, trackingAuto } from "./tracking";
+import { DateStr, DecideZ, OptText, PastZ, PlaceZ, ReimbZ, RequestZ } from "./schemas";
 
 type PEnv = { Bindings: Env; Variables: AppEnv["Variables"] & { actor: Actor; cfg: AppConfig } };
 type C = Context<PEnv>;
@@ -121,71 +124,6 @@ async function adminAudit(c: C, action: string, detail?: unknown) {
   const a = c.get("actor");
   await audit(c.env, a.id, `purchases.${action}`, detail);
 }
-
-// ---------------------------------------------------------------------------
-// Input schemas
-// ---------------------------------------------------------------------------
-
-const Cents = z.number().int().min(0).max(100_000_000);
-const OptCents = Cents.nullable().optional();
-const DateStr = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "YYYY-MM-DD");
-const OptText = (n: number) => z.string().max(n).nullable().optional();
-
-const ItemZ = z.object({
-  vendorKey: z.string().max(40).optional(),
-  storeName: z.string().max(60).optional(),
-  source: z.enum(["vendor", "link", "manual"]),
-  handle: OptText(200),
-  variantId: OptText(40),
-  sku: OptText(80),
-  name: z.string().min(1).max(200),
-  variantLabel: OptText(120),
-  url: OptText(1000),
-  imageUrl: OptText(1000),
-  unitPriceCents: Cents,
-  qty: z.number().int().min(1).max(10_000),
-  notes: OptText(500),
-});
-const TagsZ = { tagIds: z.array(z.number().int()).max(20).optional(), newTags: z.array(z.string().max(60)).max(10).optional() };
-const RequestZ = z.object({
-  title: OptText(120),
-  reason: OptText(2000),
-  ...TagsZ,
-  neededBy: DateStr.nullable().optional(),
-  priority: z.enum(["normal", "urgent"]).optional(),
-  items: z.array(ItemZ).min(1).max(50),
-});
-const DecideZ = z.object({ decision: z.enum(["approve", "deny"]), note: OptText(500), qty: z.number().int().min(1).max(10_000).optional() });
-const PlaceZ = z.object({
-  vendorOrderNo: OptText(80),
-  placedAt: z.number().int().positive().optional(),
-  subtotalCents: OptCents,
-  shippingCents: OptCents,
-  taxCents: OptCents,
-  totalCents: OptCents,
-  notes: OptText(2000),
-});
-const PastZ = z.object({
-  vendorKey: z.string().max(40).optional(),
-  storeName: z.string().max(60).optional(),
-  vendorOrderNo: OptText(80),
-  orderedOn: DateStr,
-  requesterName: OptText(80),
-  ...TagsZ,
-  notes: OptText(2000),
-  lines: z
-    .array(z.object({ sku: OptText(80), name: z.string().min(1).max(200), variantLabel: OptText(120), url: OptText(1000), unitPriceCents: Cents, qty: z.number().int().min(1).max(100_000) }))
-    .min(1)
-    .max(200),
-  subtotalCents: OptCents,
-  shippingCents: OptCents,
-  taxCents: OptCents,
-  totalCents: OptCents,
-  received: z.boolean(),
-  receivedOn: DateStr.nullable().optional(),
-  trackingNumbers: z.array(z.string().max(60)).max(20).optional(),
-});
-const ReimbZ = z.object({ store: z.string().min(1).max(60), purchasedOn: DateStr, amountCents: Cents, description: z.string().min(1).max(2000), ...TagsZ });
 
 // ---------------------------------------------------------------------------
 // Member routes
@@ -316,22 +254,16 @@ for (const p of ["/requests", "/board", "/orders", "/orders/*", "/spending", "/s
 }
 
 purchasesApi.get("/requests", async (c) => {
-  const status = c.req.query("status") ?? "pending";
-  const sql =
-    status === "pending"
-      ? "SELECT r.* FROM purchase_requests r WHERE EXISTS (SELECT 1 FROM purchase_items i WHERE i.request_id = r.id AND i.status = 'pending') ORDER BY CASE r.priority WHEN 'urgent' THEN 0 ELSE 1 END, r.created_at"
-      : status === "open"
-        ? "SELECT r.* FROM purchase_requests r WHERE EXISTS (SELECT 1 FROM purchase_items i WHERE i.request_id = r.id AND i.status IN ('pending', 'in_cart', 'ordered')) ORDER BY r.created_at DESC"
-        : "SELECT * FROM purchase_requests WHERE source != 'past_order' ORDER BY created_at DESC LIMIT 500";
-  const { results } = await c.env.DB.prepare(sql).all<RequestRow>();
-  return c.json(await requestDtos(c.env, results, c.get("actor")));
+  const q = c.req.query("status") ?? "pending";
+  const status = q === "pending" || q === "open" ? q : "all";
+  return c.json(await requestDtos(c.env, await listRequestRows(c.env, status), c.get("actor")));
 });
 
 purchasesApi.get("/board", async (c) => c.json(await boardItems(c.env)));
 
 purchasesApi.get("/orders", async (c) => {
   const view = c.req.query("view") ?? "carts";
-  if (view !== "carts" && view !== "open" && view !== "history") throw new ApiError(400, "bad_request", "view must be carts, open or history.");
+  if (view !== "carts" && view !== "open" && view !== "history" && view !== "review") throw new ApiError(400, "bad_request", "view must be carts, open, history or review.");
   return c.json(await listOrders(c.env, view));
 });
 
@@ -471,6 +403,12 @@ purchasesApi.delete("/orders/:id", async (c) => {
   return c.json({ ok: true });
 });
 
+purchasesApi.post("/orders/:id/review", async (c) => {
+  await markOrderReviewed(c.env, c.get("actor"), c.req.param("id"));
+  await adminAudit(c, "order.reviewed", { order: c.req.param("id") });
+  return c.json(await ordDto(c, c.req.param("id")));
+});
+
 purchasesApi.post("/orders/:id/shipments", async (c) => {
   const { tracking_no, carrier } = await jsonBody(c as any, z.object({ tracking_no: z.string().min(1).max(80), carrier: OptText(20) }));
   const id = await addShipment(c.env, c.get("actor"), c.req.param("id"), tracking_no, carrier);
@@ -511,9 +449,7 @@ purchasesApi.post("/orders/:id/receive", async (c) => {
 purchasesApi.post("/orders/:id/files", async (c) => {
   const o = await ordDto(c, c.req.param("id"));
   const file = await readUpload(c.req.raw);
-  const date = isoDate(c.get("cfg").timezone, o.placedAt ?? Date.now());
-  const up = await uploadReceipt(c.env, c.get("cfg"), "Orders", `${date} ${o.vendorName} ${o.vendorOrderNo ?? o.id}`, file, o.placedAt ?? Date.now());
-  await addFile(c.env, c.get("actor"), { orderId: o.id }, up.id, up.name, file.type);
+  await attachOrderFile(c.env, c.get("cfg"), c.get("actor"), o.id, file);
   return c.json(await ordDto(c, o.id));
 });
 

@@ -8,10 +8,14 @@
  *   /api/qr/*     Admin QR display tokens                         -> src/checkin/routes.ts
  *   /api/*        Dashboard JSON API                              -> src/api/routes.ts
  *   /checkin/*    Student QR check-in (+ Sign in with Slack)      -> src/checkin/routes.ts
+ *   /mcp, /authorize, /oauth/*, /.well-known/oauth-*  Claude connector (MCP + OAuth) -> src/mcp/
+ *   /api/mcp/*    Claude connector connections (Settings)          -> src/mcp/api.ts
  *   everything else: dashboard SPA (static assets)
  * Cron (every 5 min): src/jobs/index.ts
  */
-import { Hono } from "hono";
+import { Hono, type Context, type Next } from "hono";
+import { mcpRoutes } from "./mcp/oauth";
+import { mcpApi } from "./mcp/api";
 import type { AppEnv, Env } from "./env";
 import { slackRoutes } from "./slack/routes";
 import { authRoutes } from "./api/auth";
@@ -25,6 +29,9 @@ import { getConfig } from "./config/load";
 import { appEnabled } from "./config/schema";
 
 const app = new Hono<AppEnv>();
+
+/** Paths the Claude connector answers (also in wrangler.toml run_worker_first). */
+const MCP_PATHS = ["/mcp", "/mcp/*", "/authorize", "/oauth/*", "/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/*", "/.well-known/oauth-authorization-server", "/.well-known/oauth-authorization-server/*"];
 
 app.get("/healthz", (c) => c.json({ ok: true }));
 app.route("/slack", slackRoutes);
@@ -42,6 +49,11 @@ for (const a of APPS) {
   app.use(`${a.pages.mount}/*`, async (c, next) => (appEnabled(await getConfig(c.env), a.id) ? next() : c.text("Not found", 404)));
   app.route(a.pages.mount, a.pages.routes);
 }
+// Claude connector (src/mcp/, docs/MCP_PLAN.md): 404 everywhere while mcp.enabled is off.
+const mcpOn = async (c: Context<AppEnv>, next: Next) => ((await getConfig(c.env)).mcp.enabled ? next() : c.json({ error: "not_found", message: "Not found" }, 404));
+for (const p of MCP_PATHS) app.use(p, mcpOn);
+app.route("/", mcpRoutes);
+app.route("/api/mcp", mcpApi);
 app.route("/api", hubRoutes);
 app.route("/api/student", studentRoutes);
 app.route("/api", apiRoutes);

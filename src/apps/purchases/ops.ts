@@ -10,6 +10,7 @@ import type { NewItem, NewReimbursement, NewRequest, PastOrderInput, PlaceOrder,
 import {
   actorLabel,
   batch,
+  findDuplicateOrder,
   getItemRow,
   getOrderRow,
   getReimbursementRow,
@@ -416,7 +417,13 @@ export async function deletePastOrder(env: Env, actor: Actor, orderId: string): 
 }
 
 /** Record an order that was placed before this app (or outside it). Skips approval. */
-export async function createPastOrder(env: Env, cfg: AppConfig, actor: Actor, input: PastOrderInput): Promise<string> {
+export async function createPastOrder(
+  env: Env,
+  cfg: AppConfig,
+  actor: Actor,
+  input: PastOrderInput,
+  opts: { sourceRef?: string | null; needsReview?: boolean } = {},
+): Promise<string> {
   const vendor = resolveVendor(input.vendorKey, input.storeName);
   if (!vendor) throw new ApiError(400, "bad_request", "Pick a vendor or type the store name.");
   const placedAt = isDate(input.orderedOn) ? localDateMs(cfg.timezone, input.orderedOn) : null;
@@ -467,9 +474,26 @@ export async function createPastOrder(env: Env, cfg: AppConfig, actor: Actor, in
        VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'normal', 'past_order', ?7, ?8)`,
     ).bind(reqId, actor.kind, actor.id, clip(input.requesterName, 80) ?? actor.name, `${vendor.name} order${input.vendorOrderNo ? ` ${clip(input.vendorOrderNo, 80)}` : ""}`, clip(input.notes, 2000), placedAt, now),
     env.DB.prepare(
-      `INSERT INTO purchase_orders (id, vendor_key, vendor_name, status, origin, vendor_order_no, placed_by, placed_at, subtotal_cents, shipping_cents, tax_cents, total_cents, notes, received_at, created_at, updated_at)
-       VALUES (?1, ?2, ?3, ?4, 'past_order', ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?14)`,
-    ).bind(orderId, vendor.key, vendor.name, status, clip(input.vendorOrderNo, 80), who, placedAt, subtotal, m.shipping, m.tax, total, clip(input.notes, 2000), receivedAt, now),
+      `INSERT INTO purchase_orders (id, vendor_key, vendor_name, status, origin, vendor_order_no, placed_by, placed_at, subtotal_cents, shipping_cents, tax_cents, total_cents, notes, received_at, created_at, updated_at, source_ref, needs_review)
+       VALUES (?1, ?2, ?3, ?4, 'past_order', ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?14, ?15, ?16)`,
+    ).bind(
+      orderId,
+      vendor.key,
+      vendor.name,
+      status,
+      clip(input.vendorOrderNo, 80),
+      who,
+      placedAt,
+      subtotal,
+      m.shipping,
+      m.tax,
+      total,
+      clip(input.notes, 2000),
+      receivedAt,
+      now,
+      clip(opts.sourceRef, 300),
+      opts.needsReview ? 1 : 0,
+    ),
     ...lines.map((l) => insertItem(env, reqId, l, now, status, orderId, input.received ? l.qty : 0, input.received ? who : null, receivedAt)),
     ...tagStmts(env, reqId, tagIds),
     ...(input.received
@@ -482,6 +506,61 @@ export async function createPastOrder(env: Env, cfg: AppConfig, actor: Actor, in
   await env.DB.prepare("UPDATE purchase_items SET decided_by = ?2, decided_at = ?3 WHERE request_id = ?1").bind(reqId, who, now).run();
   await logPurchase(env, who, "order", orderId, "recorded_past_order", { vendor: vendor.name, lines: lines.length, total, received: input.received });
   return orderId;
+}
+
+// ---------------------------------------------------------------------------
+// Imports (orders recorded through the Claude connector, e.g. from vendor emails; docs/MCP_PLAN.md §6.1)
+// ---------------------------------------------------------------------------
+
+/** Tag put on every imported order. */
+export const IMPORT_TAG = "from-email";
+
+/**
+ * Record an order found outside Windup (e.g. in an email) unless it is already here: the same
+ * `sourceRef` (the email's Message-ID) or the same vendor + order number returns the existing
+ * order's id and writes nothing. New orders are tagged "from-email" and wait under Needs review.
+ */
+export async function recordImportedOrder(
+  env: Env,
+  cfg: AppConfig,
+  actor: Actor,
+  input: PastOrderInput & { sourceRef?: string | null },
+): Promise<{ duplicate: boolean; orderId: string }> {
+  const { sourceRef, ...past } = input;
+  const vendor = resolveVendor(past.vendorKey, past.storeName);
+  const dup = await findDuplicateOrder(env, { vendorKey: vendor?.key, vendorOrderNo: past.vendorOrderNo, sourceRef });
+  if (dup) return { duplicate: true, orderId: dup.id };
+  // At most 10 tags are kept, picked ids first: leave room so "from-email" always makes it.
+  const tagIds = (past.tagIds ?? []).slice(0, 9);
+  const newTags = [IMPORT_TAG, ...(past.newTags ?? []).filter((t) => t.trim().toLowerCase() !== IMPORT_TAG)];
+  let orderId: string;
+  try {
+    orderId = await createPastOrder(env, cfg, actor, { ...past, tagIds, newTags }, { sourceRef: sourceRef?.trim() || null, needsReview: true });
+  } catch (e) {
+    // Another call recorded the same email a moment ago (unique index on source_ref, migration 0012).
+    const again = sourceRef && /UNIQUE/i.test(String((e as Error)?.message)) ? await findDuplicateOrder(env, { sourceRef }) : null;
+    if (again) return { duplicate: true, orderId: again.id };
+    throw e;
+  }
+  return { duplicate: false, orderId };
+}
+
+/** placeOrder for an order confirmation found outside Windup: refuses an order number another order already has. */
+export async function placeImportedOrder(env: Env, actor: Actor, orderId: string, input: PlaceOrder): Promise<void> {
+  const o = await getOrderRow(env, orderId);
+  if (!o) throw notFound("Cart not found.");
+  const dup = await findDuplicateOrder(env, { vendorKey: o.vendor_key, vendorOrderNo: input.vendorOrderNo, excludeId: orderId });
+  if (dup) throw new ApiError(409, "duplicate", `${o.vendor_name} order ${clip(input.vendorOrderNo, 80)} is already recorded (order ${dup.id}).`);
+  await placeOrder(env, actor, orderId, input);
+}
+
+/** An admin checked an imported order ("Looks right"). */
+export async function markOrderReviewed(env: Env, actor: Actor, orderId: string): Promise<void> {
+  const o = await getOrderRow(env, orderId);
+  if (!o) throw notFound("Order not found.");
+  if (!o.needs_review) return;
+  await env.DB.prepare("UPDATE purchase_orders SET needs_review = 0, updated_at = ?2 WHERE id = ?1").bind(orderId, Date.now()).run();
+  await logPurchase(env, actorLabel(actor), "order", orderId, "reviewed", { vendor: o.vendor_name, order_no: o.vendor_order_no });
 }
 
 // ---------------------------------------------------------------------------

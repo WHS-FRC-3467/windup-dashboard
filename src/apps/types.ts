@@ -9,6 +9,7 @@ import type { AppEnv, Env } from "../env";
 import type { AppConfig } from "../config/schema";
 import type { SyncSummary } from "../jobs/sync";
 import type { PublishSummary } from "../jobs/publish";
+import type { McpTool } from "../mcp/types";
 
 /** A Slack block_actions click. Runs after the 200 ack (Slack's 3-second limit). */
 export type SlackActionHandler = (args: {
@@ -106,4 +107,9 @@ export interface HubApp {
    * cancellations don't call this; apps see those in their own sync. Errors are logged, never thrown.
    */
   onEventCancelled?(env: Env, cfg: AppConfig, eventId: string): Promise<void>;
+  /**
+   * Tools offered to Claude through the connector at /mcp (src/mcp/, docs/MCP_PLAN.md). Every app
+   * should have them. Names start with "<id>_"; rules are in src/mcp/types.ts.
+   */
+  mcpTools?: McpTool[];
 }

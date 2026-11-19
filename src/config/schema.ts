@@ -275,6 +275,17 @@ export const AppConfig = z
         apps: z.record(z.string(), z.object({ enabled: z.boolean().default(true) })).default({}),
       })
       .default({}),
+    /**
+     * The Claude connector (MCP server at /mcp, docs/MCP_PLAN.md). Off by default. Each app's tools
+     * are switched on in `apps.<id>.enabled`; its tools that change data also need `apps.<id>.write`
+     * (and an admin). Unlisted apps use MCP_APP_DEFAULTS.
+     */
+    mcp: z
+      .object({
+        enabled: z.boolean().default(false),
+        apps: z.record(z.string(), z.object({ enabled: z.boolean().optional(), write: z.boolean().optional() })).default({}),
+      })
+      .default({}),
     /** Windup Transport settings. */
     transport: TransportConfig.default({}),
     /** Windup Purchases settings. */
@@ -375,6 +386,22 @@ export const APPS_OFF_BY_DEFAULT: ReadonlySet<string> = new Set(["transport", "p
 /** Whether a hub app is switched on. */
 export function appEnabled(cfg: AppConfig, appId: string): boolean {
   return cfg.hub.apps[appId]?.enabled ?? !APPS_OFF_BY_DEFAULT.has(appId);
+}
+
+/**
+ * Claude connector defaults per app, used when mcp.apps.<id> leaves a field out. Purchases' tools are
+ * on (importing orders from email is the main use); apps whose tools read student data start off.
+ */
+export const MCP_APP_DEFAULTS: Readonly<Record<string, { enabled: boolean; write: boolean }>> = {
+  purchases: { enabled: true, write: true },
+};
+
+/** Whether an app's tools are offered on the Claude connector (read) and may change data (write). */
+export function mcpAppAccess(cfg: AppConfig, appId: string): { enabled: boolean; write: boolean } {
+  const d = MCP_APP_DEFAULTS[appId] ?? { enabled: false, write: false };
+  const s = cfg.mcp.apps[appId] ?? {};
+  const enabled = cfg.mcp.enabled && appEnabled(cfg, appId) && (s.enabled ?? d.enabled);
+  return { enabled, write: enabled && (s.write ?? d.write) };
 }
 
 /** Admins, plus anyone listed in transport.coordinators, may manage transport. */

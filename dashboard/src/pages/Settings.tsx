@@ -8,6 +8,7 @@ import { appendItem, editYaml, moveItem, readRaw, removeItem, setPath, type Path
 import { Checkbox, ListInput, MultiIdPicker, NumberInput, TextInput, type PickOption } from "../settings/fields";
 import { EventTypeEditor } from "../settings/EventTypeEditor";
 import { HubAppsEditor } from "../settings/HubAppsEditor";
+import { McpSettingsEditor } from "../settings/McpSettingsEditor";
 import { SettingsNav, type NavNode } from "../settings/SettingsNav";
 import { TransportSettingsEditor, transportNavNodes } from "../settings/TransportSettingsEditor";
 import { PurchasesSettingsEditor, purchasesNavNodes } from "../settings/PurchasesSettingsEditor";
@@ -94,6 +95,7 @@ export function SettingsPage() {
         { id: "s-access", label: "Dashboard access" },
         { id: "s-roster", label: "Roster" },
         { id: "s-apps", label: "Hub apps" },
+        { id: "s-mcp", label: "Claude connector", note: r.mcp?.enabled ? undefined : "off" },
       ],
     },
     {
@@ -194,6 +196,8 @@ export function SettingsPage() {
           </section>
 
           <HubAppsEditor apps={APPS} raw={r} savedRaw={savedRaw} set={set} />
+
+          <McpSettingsEditor apps={APPS} raw={r} set={set} />
 
           <h2 className="settings-group" id="s-attendance">
             Windup Attendance

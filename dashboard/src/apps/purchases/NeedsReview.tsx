@@ -1,0 +1,98 @@
+import { useState } from "react";
+import type { OrderDto, PurchasesMeta } from "../../../../src/apps/purchases/types";
+import { api, errorMessage } from "../../api";
+import { Badge, useApi } from "../../components";
+import { fmtDate } from "../../format";
+import { money, plural } from "./logic";
+import { API, ItemName, OrderStatusBadge } from "./shared";
+
+type Flash = (tone: "good" | "bad" | "warn", text: string) => void;
+
+/**
+ * Orders recorded through the Claude connector (e.g. from vendor emails) that no admin has checked
+ * yet. Shown only while there are any. "Looks right" clears the flag; "Delete" removes the import.
+ */
+export function NeedsReview({ meta, flash, onChange }: { meta: PurchasesMeta; flash: Flash; onChange: () => void }) {
+  const { data, setData } = useApi<OrderDto[]>(`${API}/orders?view=review`);
+  const orders = data ?? [];
+  if (!orders.length) return null;
+  const drop = (id: string) => {
+    setData((cur) => (cur ?? []).filter((x) => x.id !== id));
+    onChange();
+  };
+  return (
+    <section className="card" aria-labelledby="pu-review-h">
+      <h2 id="pu-review-h">Needs review</h2>
+      <p className="muted small">
+        Claude recorded {plural(orders.length, "order")} from email. Check each against the vendor's confirmation once.
+      </p>
+      <ul className="pu-shipments">
+        {orders.map((o) => (
+          <ReviewRow key={o.id} o={o} admin={meta.canApprove} flash={flash} onDone={() => drop(o.id)} />
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function ReviewRow({ o, admin, flash, onDone }: { o: OrderDto; admin: boolean; flash: Flash; onDone: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const id = encodeURIComponent(o.id);
+  const run = async (work: () => Promise<unknown>, ok: string) => {
+    setBusy(true);
+    try {
+      await work();
+      flash("good", ok);
+      onDone();
+    } catch (e) {
+      flash("bad", errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const approve = () => run(() => api<OrderDto>(`${API}/orders/${id}/review`, { method: "POST" }), "Marked as checked.");
+  const del = () => {
+    if (!confirm(`Delete this recorded ${o.vendorName} order (${money(o.totalCents ?? o.estimatedCents)})? This can't be undone.`)) return;
+    void run(() => api<{ ok: boolean }>(`${API}/orders/${id}`, { method: "DELETE" }), "Recorded order deleted.");
+  };
+
+  return (
+    <li className="pu-shipment">
+      <details>
+        <summary>
+          <strong>{o.vendorName}</strong>
+          {o.vendorOrderNo ? <span className="muted small"> · order #{o.vendorOrderNo}</span> : null}
+          <span className="muted small">
+            {" "}
+            · {o.placedAt ? fmtDate(o.placedAt) : "no date"} · {plural(o.items.length, "item")} · <span className="pu-money">{money(o.totalCents ?? o.estimatedCents)}</span>
+          </span>{" "}
+          <span className="badges">
+            <OrderStatusBadge status={o.status} />
+            <Badge tone="warn">From email</Badge>
+          </span>
+        </summary>
+        <ul className="pu-plain-list">
+          {o.items.map((i) => (
+            <li key={i.id}>
+              {i.qty} × <ItemName i={i} showVendor={false} /> <span className="muted small">{money(i.unitPriceCents)} each</span>
+            </li>
+          ))}
+        </ul>
+        {o.shipments.length > 0 && <p className="muted small">Tracking: {o.shipments.map((s) => s.trackingNo).join(", ")}</p>}
+        {o.notes && <p className="muted small">{o.notes}</p>}
+      </details>
+      {admin && (
+        <div className="btn-row">
+          <button type="button" className="btn btn-small btn-primary" disabled={busy} onClick={approve}>
+            Looks right
+          </button>
+          {o.origin === "past_order" && (
+            <button type="button" className="btn btn-small btn-danger-outline" disabled={busy} onClick={del}>
+              Delete
+            </button>
+          )}
+        </div>
+      )}
+    </li>
+  );
+}

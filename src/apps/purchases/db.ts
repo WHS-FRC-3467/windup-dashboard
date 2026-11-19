@@ -90,6 +90,10 @@ export interface OrderRow {
   received_at: number | null;
   created_at: number;
   updated_at: number;
+  /** Where an order recorded through the Claude connector came from (an email's Message-ID). Migration 0012. */
+  source_ref?: string | null;
+  /** 1 until an admin confirms an order recorded through the Claude connector. Migration 0012. */
+  needs_review?: number;
 }
 
 export interface ShipmentRow {
@@ -497,6 +501,8 @@ export async function orderDtos(env: Env, orders: OrderRow[]): Promise<OrderDto[
       totalCents: o.total_cents,
       notes: o.notes,
       receivedAt: o.received_at,
+      needsReview: !!o.needs_review,
+      sourceRef: o.source_ref ?? null,
       items: dtos,
       shipments: os.map(shipmentDto),
       files: (files.get(o.id) ?? []).map(fileDto),
@@ -514,7 +520,7 @@ export async function getOrderDto(env: Env, id: string): Promise<OrderDto | null
   return o ? ((await orderDtos(env, [o]))[0] ?? null) : null;
 }
 
-export type OrderView = "carts" | "open" | "history";
+export type OrderView = "carts" | "open" | "history" | "review";
 
 export async function listOrders(env: Env, view: OrderView): Promise<OrderDto[]> {
   const sql =
@@ -522,9 +528,95 @@ export async function listOrders(env: Env, view: OrderView): Promise<OrderDto[]>
       ? "SELECT o.* FROM purchase_orders o WHERE o.status = 'cart' AND EXISTS (SELECT 1 FROM purchase_items i WHERE i.order_id = o.id AND i.status = 'in_cart') ORDER BY o.vendor_name"
       : view === "open"
         ? "SELECT * FROM purchase_orders WHERE status = 'ordered' ORDER BY placed_at DESC"
-        : "SELECT * FROM purchase_orders WHERE status IN ('received', 'cancelled') ORDER BY COALESCE(received_at, placed_at, updated_at) DESC LIMIT 500";
+        : view === "review"
+          ? "SELECT * FROM purchase_orders WHERE needs_review = 1 ORDER BY created_at DESC LIMIT 200"
+          : "SELECT * FROM purchase_orders WHERE status IN ('received', 'cancelled') ORDER BY COALESCE(received_at, placed_at, updated_at) DESC LIMIT 500";
   const { results } = await env.DB.prepare(sql).all<OrderRow>();
   return orderDtos(env, results);
+}
+
+/** A vendor order number compared loosely: trimmed, no leading "#", any case. */
+export const normOrderNo = (s: string | null | undefined) =>
+  (s ?? "")
+    .trim()
+    .replace(/^#+/, "")
+    .trim()
+    .toLowerCase();
+const ORDER_NO_SQL = "lower(trim(ltrim(trim(vendor_order_no), '#')))";
+
+/**
+ * An existing order that a new one would duplicate: the same vendor + order number (compared with
+ * normOrderNo), or the same source reference (an email's Message-ID). Null when there is none.
+ */
+export async function findDuplicateOrder(
+  env: Env,
+  q: { vendorKey?: string | null; vendorOrderNo?: string | null; sourceRef?: string | null; excludeId?: string },
+): Promise<OrderRow | null> {
+  const ref = (q.sourceRef ?? "").trim();
+  if (ref) {
+    const r = await env.DB.prepare("SELECT * FROM purchase_orders WHERE source_ref = ?1 AND id != ?2 LIMIT 1").bind(ref, q.excludeId ?? "").first<OrderRow>();
+    if (r) return r;
+  }
+  const no = normOrderNo(q.vendorOrderNo);
+  if (no && q.vendorKey) {
+    const r = await env.DB.prepare(`SELECT * FROM purchase_orders WHERE vendor_key = ?1 AND vendor_order_no IS NOT NULL AND ${ORDER_NO_SQL} = ?2 AND id != ?3 LIMIT 1`)
+      .bind(q.vendorKey, no, q.excludeId ?? "")
+      .first<OrderRow>();
+    if (r) return r;
+  }
+  return null;
+}
+
+export interface OrderFilter {
+  /** Part of the vendor's order number (any case, "#" ignored). */
+  vendorOrderNo?: string;
+  vendorKey?: string;
+  /** Placed on or after / on or before these local dates (YYYY-MM-DD). */
+  from?: string;
+  to?: string;
+  status?: OrderStatus;
+  needsReview?: boolean;
+  limit?: number;
+}
+
+/** Orders matching a filter, newest first (at most 100). */
+export async function findOrders(env: Env, cfg: AppConfig, f: OrderFilter): Promise<OrderDto[]> {
+  const where: string[] = [];
+  const vals: unknown[] = [];
+  const add = (sql: (n: string) => string, v: unknown) => {
+    vals.push(v);
+    where.push(sql(`?${vals.length}`));
+  };
+  const no = normOrderNo(f.vendorOrderNo);
+  if (no) add((n) => `instr(${ORDER_NO_SQL}, ${n}) > 0`, no);
+  if (f.vendorKey) add((n) => `vendor_key = ${n}`, f.vendorKey);
+  if (f.status) add((n) => `status = ${n}`, f.status);
+  if (f.needsReview !== undefined) add((n) => `needs_review = ${n}`, f.needsReview ? 1 : 0);
+  const from = f.from ? localDateMs(cfg.timezone, f.from) : null;
+  if (from !== null) add((n) => `placed_at >= ${n}`, from);
+  const to = f.to ? localDateMs(cfg.timezone, f.to) : null;
+  if (to !== null) add((n) => `placed_at < ${n}`, DateTime.fromMillis(to, { zone: cfg.timezone }).plus({ days: 1 }).toMillis());
+  const limit = Math.max(1, Math.min(100, Math.floor(f.limit ?? 100)));
+  const { results } = await env.DB.prepare(
+    `SELECT * FROM purchase_orders ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY COALESCE(placed_at, created_at) DESC LIMIT ${limit}`,
+  )
+    .bind(...vals)
+    .all<OrderRow>();
+  return orderDtos(env, results);
+}
+
+export type RequestListStatus = "pending" | "open" | "all";
+
+/** Requests for the staff list: "pending" (any item awaiting approval, urgent first), "open" (anything not yet received) or "all" (newest 500, past orders left out). */
+export async function listRequestRows(env: Env, status: RequestListStatus): Promise<RequestRow[]> {
+  const sql =
+    status === "pending"
+      ? "SELECT r.* FROM purchase_requests r WHERE EXISTS (SELECT 1 FROM purchase_items i WHERE i.request_id = r.id AND i.status = 'pending') ORDER BY CASE r.priority WHEN 'urgent' THEN 0 ELSE 1 END, r.created_at"
+      : status === "open"
+        ? "SELECT r.* FROM purchase_requests r WHERE EXISTS (SELECT 1 FROM purchase_items i WHERE i.request_id = r.id AND i.status IN ('pending', 'in_cart', 'ordered')) ORDER BY r.created_at DESC"
+        : "SELECT * FROM purchase_requests WHERE source != 'past_order' ORDER BY created_at DESC LIMIT 500";
+  const { results } = await env.DB.prepare(sql).all<RequestRow>();
+  return results;
 }
 
 export async function boardItems(env: Env): Promise<BoardItem[]> {

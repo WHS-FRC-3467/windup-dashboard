@@ -7,7 +7,9 @@ import type { AppConfig } from "../../config/schema";
 import { ApiError } from "../../api/http";
 import { escapeDriveQuery, uploadToDrive } from "../../google/drive";
 import { googleFetch, SCOPES } from "../../google/auth";
-import { seasonFor } from "./db";
+import { isoDate } from "../../lib/time";
+import { getOrderRow, seasonFor, type Actor } from "./db";
+import { addFile } from "./ops";
 
 const DRIVE_API = "https://www.googleapis.com/drive/v3/files";
 const FOLDER_MIME = "application/vnd.google-apps.folder";
@@ -59,4 +61,13 @@ export async function uploadReceipt(env: Env, cfg: AppConfig, sub: "Orders" | "R
   const name = `${safeName(label)}${ext}`;
   const id = await uploadToDrive(env, folder, name, file.type, await file.arrayBuffer());
   return { id, name };
+}
+
+/** Upload an invoice or receipt into the order's season folder ("<date> <vendor> <order #>") and list it on the order. */
+export async function attachOrderFile(env: Env, cfg: AppConfig, actor: Actor, orderId: string, file: File): Promise<void> {
+  const o = await getOrderRow(env, orderId);
+  if (!o) throw new ApiError(404, "not_found", "Order not found.");
+  const when = o.placed_at ?? Date.now();
+  const up = await uploadReceipt(env, cfg, "Orders", `${isoDate(cfg.timezone, when)} ${o.vendor_name} ${o.vendor_order_no ?? o.id}`, file, when);
+  await addFile(env, actor, { orderId: o.id }, up.id, up.name, file.type);
 }

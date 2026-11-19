@@ -34,6 +34,7 @@ export function checkRegistry(apps: readonly HubApp[]): void {
   const shortcuts = seen("Slack shortcut callback_id");
   const options = seen("Slack options action_id");
   const jobs = seen("job name");
+  const tools = seen("MCP tool");
   for (const name of CORE_JOB_NAMES) jobs(name, "core");
   for (const app of apps) {
     ids(app.id, app.id);
@@ -43,6 +44,10 @@ export function checkRegistry(apps: readonly HubApp[]): void {
     for (const k of Object.keys(app.slack?.shortcuts ?? {})) shortcuts(k, app.id);
     for (const k of Object.keys(app.slack?.options ?? {})) options(k, app.id);
     for (const j of app.jobs ?? []) jobs(j.name, app.id);
+    for (const t of app.mcpTools ?? []) {
+      if (!t.name.startsWith(`${app.id}_`) || !/^[a-z0-9_]{1,64}$/.test(t.name)) throw new Error(`MCP tool "${t.name}" must be lowercase and start with "${app.id}_"`);
+      tools(t.name, app.id);
+    }
   }
 }
 

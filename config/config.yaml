@@ -124,6 +124,23 @@ hub:
     purchases:
       enabled: true
 
+# Claude connector (MCP server at /mcp; see docs/MCP_PLAN.md). Mentors on the access list connect
+# Claude to Windup Dashboard with their Google sign-in and use each app's tools with their own role.
+# No tool sends Slack messages. Off until switched on.
+mcp:
+  enabled: false
+  apps:
+    # Find and record orders, add tracking and invoices (admins). On by default.
+    purchases:
+      enabled: true
+      write: true
+    # Events, check-ins, hours, permission slips: student data, off until your rules allow it.
+    attendance:
+      enabled: false
+    # Rides and drivers for events: student data, off until your rules allow it.
+    transport:
+      enabled: false
+
 # Windup Transport: how students get to and from events.
 transport:
   # Slack DMs and messages from Transport. Keep this off while testing: the app works on the
