@@ -128,7 +128,7 @@ hub:
 # Claude to Windup Dashboard with their Google sign-in and use each app's tools with their own role.
 # No tool sends Slack messages. Off until switched on.
 mcp:
-  enabled: false
+  enabled: true
   apps:
     # Find and record orders, add tracking and invoices (admins). On by default.
     purchases:
