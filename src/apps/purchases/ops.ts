@@ -554,6 +554,51 @@ export async function placeImportedOrder(env: Env, actor: Actor, orderId: string
   await placeOrder(env, actor, orderId, input);
 }
 
+/**
+ * Edit who a recorded or imported order is for, and its tags (admin). Orders built from approved
+ * carts keep each requester's name; their tags are changed per request (setRequestTags).
+ */
+export async function editOrderDetails(
+  env: Env,
+  actor: Actor,
+  orderId: string,
+  input: { requesterName?: string | null; tagIds?: number[]; newTags?: string[] },
+): Promise<void> {
+  const o = await getOrderRow(env, orderId);
+  if (!o) throw notFound("Order not found.");
+  const { results: reqs } = await env.DB.prepare(
+    "SELECT DISTINCT r.id, r.source FROM purchase_requests r JOIN purchase_items i ON i.request_id = r.id WHERE i.order_id = ?1",
+  )
+    .bind(orderId)
+    .all<{ id: string; source: string }>();
+  if (!reqs.length) throw new ApiError(409, "conflict", "This order has no items.");
+  const recorded = o.origin === "past_order" && reqs.every((r) => r.source === "past_order");
+  if (!recorded) throw new ApiError(409, "conflict", "This order is made of team members' requests: each item stays for the person who asked. Change tags on each request instead.");
+  const stmts: D1PreparedStatement[] = [];
+  const now = Date.now();
+  if (input.requesterName !== undefined) {
+    for (const r of reqs) stmts.push(env.DB.prepare("UPDATE purchase_requests SET requester_name = ?2, updated_at = ?3 WHERE id = ?1").bind(r.id, clip(input.requesterName, 80), now));
+  }
+  if (input.tagIds !== undefined || input.newTags !== undefined) {
+    const tagIds = await resolveTagIds(env, actorLabel(actor), input.tagIds, input.newTags);
+    for (const r of reqs) stmts.push(...tagStmts(env, r.id, tagIds));
+  }
+  if (!stmts.length) return;
+  stmts.push(env.DB.prepare("UPDATE purchase_orders SET updated_at = ?2 WHERE id = ?1").bind(orderId, now));
+  await batch(env, stmts);
+  await logPurchase(env, actorLabel(actor), "order", orderId, "edited_details", { requesterName: input.requesterName, tags: input.tagIds, newTags: input.newTags, });
+}
+
+/** Replace a request's tags (admin override: requesters sometimes tag things wrong). Any status. */
+export async function setRequestTags(env: Env, actor: Actor, requestId: string, input: { tagIds?: number[]; newTags?: string[] }): Promise<void> {
+  const r = await getRequestRow(env, requestId);
+  if (!r) throw notFound("Request not found.");
+  const before = await env.DB.prepare("SELECT t.name FROM purchase_request_tags x JOIN purchase_tags t ON t.id = x.tag_id WHERE x.request_id = ?1").bind(requestId).all<{ name: string }>();
+  const tagIds = await resolveTagIds(env, actorLabel(actor), input.tagIds, input.newTags);
+  await batch(env, [...tagStmts(env, requestId, tagIds), env.DB.prepare("UPDATE purchase_requests SET updated_at = ?2 WHERE id = ?1").bind(requestId, Date.now())]);
+  await logPurchase(env, actorLabel(actor), "request", requestId, "tags_changed", { before: before.results.map((x) => x.name), tagIds, newTags: input.newTags });
+}
+
 /** An admin checked an imported order ("Looks right"). */
 export async function markOrderReviewed(env: Env, actor: Actor, orderId: string): Promise<void> {
   const o = await getOrderRow(env, orderId);

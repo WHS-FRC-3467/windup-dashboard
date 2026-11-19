@@ -539,6 +539,36 @@ describe("purchases API", () => {
     expect(row.photo_checked_at).toBeNull();
   });
 
+  it("admins override a request's tags; only admins", async () => {
+    const r = (await call("POST", "/requests", student, { newTags: ["Electrical"], items: [kraken] })).data;
+    expect(r.tags.map((t: any) => t.name)).toEqual(["Electrical"]);
+    expect((await call("PATCH", `/requests/${r.id}/tags`, student, { newTags: ["Drivetrain"] })).status).toBe(403);
+    expect((await call("PATCH", `/requests/${r.id}/tags`, viewer, { newTags: ["Drivetrain"] })).status).toBe(403);
+    const fixed = (await call("PATCH", `/requests/${r.id}/tags`, admin, { newTags: ["Drivetrain", "Swerve rebuild"] })).data;
+    expect(fixed.tags.map((t: any) => t.name)).toEqual(["Drivetrain", "Swerve rebuild"]); // replaced, not added
+    // Works after approval too, and shows on the cart's items.
+    await call("POST", `/requests/${r.id}/decide`, admin, { decision: "approve" });
+    await call("PATCH", `/requests/${r.id}/tags`, admin, { tagIds: [fixed.tags[0].id] });
+    const cart = (await call("GET", "/orders?view=carts", viewer)).data[0];
+    expect(cart.items[0].tags.map((t: any) => t.name)).toEqual(["Drivetrain"]);
+    // A cart order's "For" stays the requester's: order-level edits are refused.
+    expect((await call("PATCH", `/orders/${cart.id}/details`, admin, { requesterName: "Someone else" })).status).toBe(409);
+  });
+
+  it("admins edit who a recorded or imported order is for, and its tags", async () => {
+    const o = (await call("POST", "/orders/past", admin, { storeName: "Framework", orderedOn: "2026-11-16", lines: [{ name: "Laptop", qty: 1, unitPriceCents: 164100 }, { name: "Expansion card", qty: 3, unitPriceCents: 1000 }], received: false })).data;
+    expect(o.items.every((i: any) => i.tags.length === 0)).toBe(true);
+    expect((await call("PATCH", `/orders/${o.id}/details`, viewer, { requesterName: "Programming" })).status).toBe(403);
+    const after = (await call("PATCH", `/orders/${o.id}/details`, admin, { requesterName: "Programming", newTags: ["Laptops"] })).data;
+    expect(after.items.map((i: any) => i.requesterName)).toEqual(["Programming", "Programming"]);
+    expect(after.items.every((i: any) => i.tags.map((t: any) => t.name).join() === "Laptops")).toBe(true);
+    const again = (await call("PATCH", `/orders/${o.id}/details`, admin, { tagIds: [] })).data;
+    expect(again.items[0].tags).toEqual([]);
+    expect(again.items[0].requesterName).toBe("Programming"); // untouched when not sent
+    const sp = (await call("GET", "/spending", viewer)).data;
+    expect(sp.byTag.find((t: any) => t.label === "Untagged").spentCents).toBe(164100 + 3000);
+  });
+
   it("is off by default and its jobs run quietly when on", async () => {
     expect(appEnabled(testConfig(), "purchases")).toBe(false);
     const summary = await runScheduledJobs(env, new Date(), [purchasesApp]);

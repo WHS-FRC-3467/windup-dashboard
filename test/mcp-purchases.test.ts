@@ -173,6 +173,26 @@ describe("purchases MCP tools", () => {
     await expect(run("purchases_search_parts", { vendorKey: "nope", query: "kraken" })).rejects.toThrow(/Unknown vendor/);
   });
 
+  it("lists tags and asks Claude to tag what it records", async () => {
+    const t = await run("purchases_list_tags", {});
+    expect(t.tags.map((x: any) => x.name)).toEqual(["Drivetrain", "Electrical"]);
+    expect(Object.keys(t.tags[0]).sort()).toEqual(["id", "name"]);
+    const record = purchasesMcpTools.find((x) => x.name === "purchases_record_order")!;
+    expect(record.description).toContain("purchases_list_tags");
+    expect(record.description).toMatch(/prefer existing tags/);
+    const drive = t.tags.find((x: any) => x.name === "Drivetrain");
+    const r = await run("purchases_record_order", {
+      vendorKey: "wcp",
+      orderedOn: "2026-11-01",
+      vendorOrderNo: "TAGGED-1",
+      tagIds: [drive.id],
+      lines: [{ name: "Kraken X60", qty: 1, unitPriceCents: 21799 }],
+      received: false,
+    });
+    const tags = r.order.items?.[0]?.tags ?? (await run("purchases_get_order", { orderId: r.orderId })).items[0].tags;
+    expect(tags).toEqual(expect.arrayContaining(["Drivetrain", "from-email"]));
+  });
+
   it("read tools: vendors, requests, spending", async () => {
     const v = await run("purchases_list_vendors", {});
     expect(v.vendors.map((x: any) => x.key)).toContain("wcp");

@@ -12,7 +12,7 @@ import type {
   ShipmentStatus,
   TagDto,
 } from "../../../../src/apps/purchases/types";
-import { ApiError, AUTH_EVENT, driveUrl, type AuthProblem } from "../../api";
+import { api, ApiError, AUTH_EVENT, driveUrl, errorMessage, type AuthProblem } from "../../api";
 import { Badge, ErrorBox, Loading, useApi, type Tone } from "../../components";
 import { fmtDate, fmtDateTime } from "../../format";
 import { money, sameTag } from "./logic";
@@ -218,15 +218,18 @@ export function TagPicker({ tags, value, onChange, label = "Tags", hint }: { tag
   const alreadyNew = value.newTags.some((n) => sameTag(n, query));
   const canAdd = !!query && !exact && !alreadyNew && query.length <= 40;
 
+  // After a pick the list closes (so it doesn't cover the buttons below); typing or clicking the box reopens it.
   const pick = (t: TagDto) => {
     if (!value.tagIds.includes(t.id)) onChange({ ...value, tagIds: [...value.tagIds, t.id] });
     setQ("");
+    setOpen(false);
     inputRef.current?.focus();
   };
   const addNew = () => {
     if (!canAdd) return;
     onChange({ ...value, newTags: [...value.newTags, query] });
     setQ("");
+    setOpen(false);
     inputRef.current?.focus();
   };
   const onKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -283,6 +286,7 @@ export function TagPicker({ tags, value, onChange, label = "Tags", hint }: { tag
           setOpen(true);
         }}
         onFocus={() => setOpen(true)}
+        onClick={() => setOpen(true)}
         onBlur={() => window.setTimeout(() => setOpen(false), 150)}
         onKeyDown={onKey}
       />
@@ -313,8 +317,72 @@ export function TagPicker({ tags, value, onChange, label = "Tags", hint }: { tag
 
 export const requesterName = (r: { requester: { name: string | null; id: string } }) => r.requester.name ?? r.requester.id;
 
-/** Header lines for a request card. */
-export function RequestHead({ r, showRequester = false }: { r: RequestDto; showRequester?: boolean }) {
+/** Where an admin can change a request's tags (Approvals, order pages). */
+export interface TagEditing {
+  meta: PurchasesMeta;
+  onChange: (r: RequestDto) => void;
+  flash: (tone: "good" | "bad" | "warn", text: string) => void;
+}
+
+/**
+ * A request's tags; admins get "Edit tags" to override them (requesters sometimes tag things
+ * wrong). Saves with PATCH /requests/:id/tags.
+ */
+export function RequestTags({ requestId, tags, editing }: { requestId: string; tags: TagDto[]; editing?: TagEditing }) {
+  const [open, setOpen] = useState(false);
+  const [value, setValue] = useState<TagValue>({ tagIds: [], newTags: [] });
+  const [busy, setBusy] = useState(false);
+  const canEdit = !!editing?.meta.canApprove;
+
+  if (open && editing) {
+    const save = async (e: React.FormEvent) => {
+      e.preventDefault();
+      setBusy(true);
+      try {
+        editing.onChange(await api<RequestDto>(`${API}/requests/${encodeURIComponent(requestId)}/tags`, { method: "PATCH", body: value }));
+        editing.flash("good", "Tags updated.");
+        setOpen(false);
+      } catch (err) {
+        editing.flash("bad", errorMessage(err));
+      } finally {
+        setBusy(false);
+      }
+    };
+    return (
+      <form className="pu-tags-edit" onSubmit={save}>
+        <TagPicker tags={editing.meta.tags} value={value} onChange={setValue} />
+        <div className="btn-row">
+          <button type="submit" className="btn btn-small btn-primary" disabled={busy}>
+            Save tags
+          </button>
+          <button type="button" className="btn btn-small btn-ghost" disabled={busy} onClick={() => setOpen(false)}>
+            Cancel
+          </button>
+        </div>
+      </form>
+    );
+  }
+  return (
+    <span className="pu-tags-line">
+      {tags.length ? <TagList tags={tags} /> : canEdit ? <span className="muted small">No tags</span> : null}
+      {canEdit && (
+        <button
+          type="button"
+          className="btn-link small"
+          onClick={() => {
+            setValue({ tagIds: tags.map((t) => t.id), newTags: [] });
+            setOpen(true);
+          }}
+        >
+          Edit tags
+        </button>
+      )}
+    </span>
+  );
+}
+
+/** Header lines for a request card. Pass `editing` to let admins change its tags. */
+export function RequestHead({ r, showRequester = false, editing }: { r: RequestDto; showRequester?: boolean; editing?: TagEditing }) {
   return (
     <div className="pu-req-head">
       <div>
@@ -332,7 +400,7 @@ export function RequestHead({ r, showRequester = false }: { r: RequestDto; showR
         <span className="pu-money">{money(r.estimatedCents)}</span>
       </span>
       {r.reason && <p className="pu-reason">{r.reason}</p>}
-      <TagList tags={r.tags} />
+      <RequestTags requestId={r.id} tags={r.tags} editing={editing} />
     </div>
   );
 }

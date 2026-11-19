@@ -2,14 +2,14 @@
  * Windup Purchases tools for the Claude connector (/mcp, docs/MCP_PLAN.md §6). Each tool calls the
  * same functions as the dashboard API (./api.ts) and checks input with the same schemas
  * (./schemas.ts). The MCP server checks who may call what (read: staff; write: admins with
- * mcp writes on) before `run`. Not offered: approve/deny, cancel, receive, reimbursements, tags,
- * deletes. Vendor sites are only reached through searchVendor → vendorFetch().
+ * mcp writes on) before `run`. Not offered: approve/deny, cancel, receive, reimbursements, editing
+ * tags, deletes (tags can be read with purchases_list_tags and set when recording an order). Vendor sites are only reached through searchVendor → vendorFetch().
  */
 import { z } from "zod";
 import { ApiError } from "../../api/http";
 import { isoDate } from "../../lib/time";
 import { defineTool, type McpTool, type McpToolContext } from "../../mcp/types";
-import { findOrders, getOrderDto, listOrders, listRequestRows, localDateMs, requestDtos, type Actor, type ShipmentRow } from "./db";
+import { findOrders, getOrderDto, listOrders, listRequestRows, listTags, localDateMs, requestDtos, type Actor, type ShipmentRow } from "./db";
 import { addShipment, placeImportedOrder, recordImportedOrder } from "./ops";
 import { attachOrderFile, receiptsEnabled } from "./files";
 import { refreshShipments } from "./tracking";
@@ -119,6 +119,23 @@ const listVendors = defineTool({
       vendors: vendors.map((v) => ({ key: v.key, name: v.name, url: v.url, liveSearch: true, answeringNow: v.available })),
       otherStores: ctx.cfg.purchases.other_stores,
     };
+  },
+});
+
+/** How Claude should tag what it records (shared by the tool descriptions and the connector instructions). */
+export const TAGGING_GUIDE =
+  "Tag it: call purchases_list_tags and pass tagIds for the existing tags that best describe what the parts are for " +
+  "(the robot subsystem such as drivetrain or electrical, tools, shop supplies, outreach, competition, or a project). " +
+  "Usually one or two tags; prefer existing tags, and use newTags only when nothing fits. Mentors can change tags later.";
+
+const listTagsTool = defineTool({
+  name: "purchases_list_tags",
+  title: "List tags",
+  description: "The tags the team uses to sort purchases (id and name), e.g. by robot subsystem or project. Use them as tagIds when recording an order.",
+  input: z.object({}),
+  access: "read",
+  async run(ctx) {
+    return { tags: (await listTags(ctx.env, ctx.cfg)).map((t) => ({ id: t.id, name: t.name })) };
   },
 });
 
@@ -252,7 +269,8 @@ const recordOrder = defineTool({
   name: "purchases_record_order",
   title: "Record an order",
   description:
-    "Record an order that was NOT placed through Windup (e.g. found in an order confirmation email). Check purchases_find_orders and purchases_open_carts first: if it matches an open cart use purchases_place_cart_order instead. If the same email (sourceRef) or the same vendor + order number is already recorded, nothing is written and you get {duplicate: true, orderId}. New orders are tagged \"from-email\" and wait for a mentor to check them.",
+    "Record an order that was NOT placed through Windup (e.g. found in an order confirmation email). Check purchases_find_orders and purchases_open_carts first: if it matches an open cart use purchases_place_cart_order instead. If the same email (sourceRef) or the same vendor + order number is already recorded, nothing is written and you get {duplicate: true, orderId}. New orders are tagged \"from-email\" and wait for a mentor to check them. " +
+    TAGGING_GUIDE,
   input: PastZ.extend({
     sourceRef: z.string().max(300).optional().describe("The source email's Message-ID header, so the same email is never recorded twice."),
   }),
@@ -325,6 +343,7 @@ const attachInvoice = defineTool({
 
 export const purchasesMcpTools: McpTool[] = [
   listVendors,
+  listTagsTool,
   findOrdersTool,
   getOrder,
   openCarts,

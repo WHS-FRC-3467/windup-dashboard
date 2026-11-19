@@ -2697,3 +2697,46 @@ input[type="color"] {
     color: #000 !important;
   }
 }
+
+/* Purchases: who an order is for and its tags (OrderDetails.tsx, RequestTags in shared.tsx) */
+.pu-order-details {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  margin: 6px 0 10px;
+}
+.pu-order-details-edit {
+  flex-direction: column;
+  align-items: stretch;
+  max-width: 520px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+.pu-order-requests {
+  list-style: none;
+  margin: 6px 0 10px;
+  padding: 0;
+}
+.pu-order-requests > li {
+  margin: 0;
+  padding: 4px 0;
+  border-top: 1px solid var(--border);
+}
+.pu-order-requests > li:first-child {
+  border-top: 0;
+}
+.pu-tags-line {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.pu-tags-edit {
+  flex-basis: 100%;
+  max-width: 520px;
+  margin-top: 6px;
+}
+

@@ -156,6 +156,7 @@ All need Purchases switched on. Read tools: any staff member. Write tools: admin
 | Tool | Input | Does | Built on |
 |---|---|---|---|
 | `purchases_list_vendors` | none | Vendor keys and names, which ones have live search | `/meta` logic |
+| `purchases_list_tags` | none | Tag ids and names, so recorded orders get the most applicable tags (the record tool and the connector instructions ask for this) | `listTags` |
 | `purchases_find_orders` | `vendorOrderNo?`, `vendorKey?`, `from?`, `to?`, `status?` | Find orders. **Used before every write** to avoid duplicates | `listOrders` |
 | `purchases_get_order` | `orderId` | One order: lines, totals, shipments, files | `orderDtos` |
 | `purchases_open_carts` | none | Approved items waiting to be ordered, by vendor | `boardItems` |
