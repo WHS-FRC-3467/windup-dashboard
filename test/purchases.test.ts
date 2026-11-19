@@ -21,8 +21,10 @@ import { takeToken, vendorFetch, VendorBusy, VendorError, cached, looksLikeChall
 import { searchVendor } from "../src/apps/purchases/vendors/index";
 import { allocate } from "../src/apps/purchases/spending";
 import { requestStatus, seasonFor, guessCarrier } from "../src/apps/purchases/db";
-import { parseTrackInfo } from "../src/apps/purchases/tracking";
+import { parseTrackInfo, refreshShipments } from "../src/apps/purchases/tracking";
 import { runScheduledJobs } from "../src/jobs/index";
+import { fillMissingPhotos } from "../src/apps/purchases/jobs";
+import { sameProduct } from "../src/apps/purchases/vendors/index";
 import { appEnabled, parseConfigYaml } from "../src/config/schema";
 
 const fixture = (f: string) => JSON.parse(readFileSync(join(__dirname, "fixtures", "purchases", f), "utf8"));
@@ -446,6 +448,95 @@ describe("purchases API", () => {
     expect((await call("GET", `/requests/${r.id}`, student)).data.tags.map((x: any) => x.name)).toEqual(["Drivetrain"]);
     await call("PATCH", `/tags/${dt.id}`, admin, { hidden: true });
     expect((await call("GET", "/meta", student)).data.tags.map((x: any) => x.name)).toEqual(["Electrical"]);
+  });
+
+  it("finds vendor photos for recorded orders' items, without guessing", async () => {
+    const o = (
+      await call("POST", "/orders/past", admin, {
+        vendorKey: "wcp",
+        orderedOn: "2026-11-01",
+        lines: [
+          { name: "Kraken X60 Powered by TalonFX", qty: 2, unitPriceCents: 21799 },
+          { name: "Kraken X60 Powered by TalonFX", qty: 1, unitPriceCents: 21799 },
+          { name: "Some part WCP doesn't sell", qty: 1, unitPriceCents: 100 },
+        ],
+        received: true,
+      })
+    ).data;
+    expect(o.items.every((i: any) => i.imageUrl === null)).toBe(true);
+    const seen: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (u: string) => {
+        seen.push(String(u));
+        return String(u).includes("suggest.json") ? json(fixture("wcp-suggest.json")) : json({}, 404);
+      }),
+    );
+    expect(await fillMissingPhotos(env, cfgOf(PURCHASES_YAML))).toBe(1);
+    const after = (await call("GET", `/orders/${o.id}`, viewer)).data;
+    const kraken = after.items.filter((i: any) => i.name.startsWith("Kraken"));
+    expect(kraken.every((i: any) => /^https:\/\//.test(i.imageUrl) && i.url === "https://wcproducts.com/products/wcp-0940")).toBe(true);
+    expect(after.items.find((i: any) => i.name.startsWith("Some part")).imageUrl).toBeNull();
+    // Every item was tried once; nothing left to look up.
+    const before = seen.length;
+    expect(await fillMissingPhotos(env, cfgOf(PURCHASES_YAML))).toBe(0);
+    expect(seen.length).toBe(before);
+    expect(sameProduct("MK5n Swerve Module", "MK5n Swerve Module")).toBe(true);
+    expect(sameProduct("Kraken X60", "Kraken X44 Powered by TalonFX")).toBe(false);
+  });
+
+  it("registers numbers with 17TRACK using the carrier, and shows why when it can't", async () => {
+    env.SEVENTEENTRACK_API_KEY = "test-17track-key";
+    const o = (await call("POST", "/orders/past", admin, { storeName: "Framework", orderedOn: "2026-11-16", lines: [{ name: "Laptop", qty: 1, unitPriceCents: 100 }], received: false, trackingNumbers: ["495921064266", "ZZ999"] })).data;
+    expect(o.shipments.map((x: any) => x.carrier)).toEqual(["fedex", null]);
+    const registered: any[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (u: string, init: RequestInit) => {
+        const body = JSON.parse(String(init.body));
+        expect((init.headers as any)["17token"]).toBe("test-17track-key");
+        if (String(u).endsWith("/register")) {
+          registered.push(...body);
+          // Like 17TRACK: a number it can't place without a carrier is rejected.
+          const accepted = body.filter((b: any) => b.carrier).map((b: any) => ({ number: b.number, carrier: b.carrier }));
+          const rejected = body.filter((b: any) => !b.carrier).map((b: any) => ({ number: b.number, error: { code: -18019903, message: "The carrier can not be detected." } }));
+          return json({ code: 0, data: { accepted, rejected } });
+        }
+        return json({
+          code: 0,
+          data: {
+            accepted: body.map((b: any) => ({
+              number: b.number,
+              carrier: 100003,
+              track_info: { latest_status: { status: "InTransit" }, latest_event: { time_iso: "2026-11-20T03:08:00+09:00", description: "On the way", location: "SENNAN-SHI JP" }, time_metrics: { estimated_delivery_date: { from: "2026-11-23", to: null } } },
+            })),
+            rejected: [],
+          },
+        });
+      }),
+    );
+    const { results } = await env.DB.prepare("SELECT * FROM purchase_shipments ORDER BY tracking_no").all();
+    await refreshShipments(env, results as any);
+    expect(registered.find((r) => r.number === "495921064266")).toEqual({ number: "495921064266", carrier: 100003 });
+    const after = (await call("GET", `/orders/${o.id}`, viewer)).data.shipments;
+    const fedex = after.find((x: any) => x.trackingNo === "495921064266");
+    expect(fedex).toMatchObject({ status: "in_transit", statusSource: "17track", lastLocation: "SENNAN-SHI JP", eta: "2026-11-23" });
+    const other = after.find((x: any) => x.trackingNo === "ZZ999");
+    expect(other.status).toBe("unknown");
+    expect(other.lastEvent).toMatch(/couldn't start: The carrier can not be detected\. Set the carrier and refresh/);
+    expect(other.checkedAt).not.toBeNull(); // waits for the next 2-hour poll, not every tick
+    // Setting the carrier makes it register again.
+    await call("PATCH", `/shipments/${other.id}`, admin, { carrier: "ups" });
+    const row = await env.DB.prepare("SELECT registered, checked_at FROM purchase_shipments WHERE id = ?1").bind(other.id).first();
+    expect(row).toEqual({ registered: 0, checked_at: null });
+  });
+
+  it("retries photos later when the vendor isn't answering", async () => {
+    await call("POST", "/orders/past", admin, { vendorKey: "wcp", orderedOn: "2026-11-01", lines: [{ name: "Kraken X60 Powered by TalonFX", qty: 1, unitPriceCents: 1 }], received: true });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("down", { status: 503 })));
+    expect(await fillMissingPhotos(env, cfgOf(PURCHASES_YAML))).toBe(0);
+    const row = await env.DB.prepare("SELECT photo_checked_at FROM purchase_items LIMIT 1").first();
+    expect(row.photo_checked_at).toBeNull();
   });
 
   it("is off by default and its jobs run quietly when on", async () => {

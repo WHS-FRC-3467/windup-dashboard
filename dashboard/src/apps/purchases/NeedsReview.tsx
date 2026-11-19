@@ -73,8 +73,10 @@ function ReviewRow({ o, admin, flash, onDone }: { o: OrderDto; admin: boolean; f
         </summary>
         <ul className="pu-plain-list">
           {o.items.map((i) => (
-            <li key={i.id}>
-              {i.qty} × <ItemName i={i} showVendor={false} /> <span className="muted small">{money(i.unitPriceCents)} each</span>
+            <li key={i.id} className="pu-review-line">
+              <span className="pu-review-qty">{i.qty} ×</span>
+              <ItemName i={i} showVendor={false} />
+              <span className="muted small pu-review-each">{money(i.unitPriceCents)} each</span>
             </li>
           ))}
         </ul>

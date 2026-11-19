@@ -54,6 +54,8 @@ export interface ItemRow {
   variant_label: string | null;
   url: string | null;
   image_url: string | null;
+  /** Last attempt to find a photo for an item without one (migration 0013). */
+  photo_checked_at?: number | null;
   unit_price_cents: number;
   qty: number;
   in_stock_at_request: number | null;
