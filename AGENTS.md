@@ -11,7 +11,8 @@ It is now **Windup Dashboard**, a hub of apps: **Windup Attendance** (the origin
 under `/attendance/*`), **Windup Transport** (`/transport/*`, parent pages at `/p/<token>`).
 and **Windup Purchases** (`/purchases/*`: part requests, approvals, per-vendor carts, tracking,
 spending, reimbursements). See [docs/HUB_PLAN.md](docs/HUB_PLAN.md), [docs/TRANSPORT_PLAN.md](docs/TRANSPORT_PLAN.md)
-and [docs/PURCHASES_PLAN.md](docs/PURCHASES_PLAN.md).
+and [docs/PURCHASES_PLAN.md](docs/PURCHASES_PLAN.md). An MCP server for AI agents (`/mcp`) is
+planned, not built: [docs/MCP_PLAN.md](docs/MCP_PLAN.md).
 Mentors sign in with Google (access list); **students sign in with Slack** and see only their own
 data. Apps are switched on/off with `hub.apps.<id>.enabled` (Transport is off until switched on).
 **Transport never sends a Slack message while `transport.send_messages` is false** (the default):
