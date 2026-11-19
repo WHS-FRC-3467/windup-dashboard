@@ -5,6 +5,7 @@ import { Badge, ErrorBox, Loading, PageHeader, useApi, useFlash } from "../../..
 import { fmtDate, relative } from "../../../format";
 import { money, plural } from "../logic";
 import { NeedsReview } from "../NeedsReview";
+import { OrderDetails } from "../OrderDetails";
 import { API, ExtLink, FileLinks, ItemName, OrderStatusBadge, SHIP_LABEL, ShipmentBadge, TrackingSwitch, UploadButton, uploadFile, WithMeta } from "../shared";
 
 type Flash = (tone: "good" | "bad" | "warn", text: string) => void;
@@ -102,6 +103,7 @@ export function OrderCard({ o, meta, onChange, flash }: { o: OrderDto; meta: Pur
           <OrderStatusBadge status={o.status} />
         </span>
       </div>
+      <OrderDetails o={o} meta={meta} onChange={onChange} flash={flash} />
 
       <h3>Shipments</h3>
       {o.shipments.length === 0 && <p className="muted small">No tracking numbers yet.</p>}

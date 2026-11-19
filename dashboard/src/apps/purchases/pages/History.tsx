@@ -5,6 +5,7 @@ import { api, errorMessage } from "../../../api";
 import { Badge, ErrorBox, Loading, PageHeader, useApi, useFlash } from "../../../components";
 import { fmtDate } from "../../../format";
 import { centsToInput, emptyDraft, itemsAsNew, loadDraft, lineTotal, money, parseDollars, parsePastedCsv, plural, saveDraft, todayIso } from "../logic";
+import { OrderDetails } from "../OrderDetails";
 import { API, FileLinks, ItemName, MoneyField, OrderStatusBadge, ShipmentBadge, TagList, TagPicker, type TagValue, WithMeta } from "../shared";
 
 /** Finished orders, searchable; admins record orders placed outside the app. */
@@ -79,6 +80,7 @@ export function PurchaseHistoryPage() {
                       meta={meta}
                       flash={flash.show}
                       onDeleted={() => setData((cur) => (cur ?? []).filter((x) => x.id !== o.id))}
+                      onChange={(n) => setData((cur) => (cur ?? []).map((x) => (x.id === n.id ? n : x)))}
                     />
                   ))}
                 </tbody>
@@ -91,7 +93,19 @@ export function PurchaseHistoryPage() {
   );
 }
 
-function HistoryRow({ o, meta, flash, onDeleted }: { o: OrderDto; meta: PurchasesMeta; flash: (tone: "good" | "bad" | "warn", text: string) => void; onDeleted: () => void }) {
+function HistoryRow({
+  o,
+  meta,
+  flash,
+  onDeleted,
+  onChange,
+}: {
+  o: OrderDto;
+  meta: PurchasesMeta;
+  flash: (tone: "good" | "bad" | "warn", text: string) => void;
+  onDeleted: () => void;
+  onChange: (o: OrderDto) => void;
+}) {
   const [open, setOpen] = useState(false);
   const navigate = useNavigate();
   const when = o.placedAt ?? o.createdAt;
@@ -163,6 +177,7 @@ function HistoryRow({ o, meta, flash, onDeleted }: { o: OrderDto; meta: Purchase
                 </div>
               )}
             </dl>
+            <OrderDetails o={o} meta={meta} onChange={onChange} flash={flash} />
             <ul className="pu-plain-list">
               {o.items.map((i) => (
                 <li key={i.id}>

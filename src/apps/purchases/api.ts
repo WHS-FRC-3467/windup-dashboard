@@ -51,6 +51,8 @@ import {
   deletePastOrder,
   deleteShipment,
   editOrder,
+  editOrderDetails,
+  setRequestTags,
   markOrderReviewed,
   markReimbursementPaid,
   mergeTag,
@@ -68,7 +70,7 @@ import { vendorByKey } from "./vendors/sites";
 import { spendingFor } from "./spending";
 import { attachOrderFile, readUpload, receiptsEnabled, uploadReceipt } from "./files";
 import { refreshShipments, trackingAuto } from "./tracking";
-import { DateStr, DecideZ, OptText, PastZ, PlaceZ, ReimbZ, RequestZ } from "./schemas";
+import { DateStr, DecideZ, OptText, PastZ, PlaceZ, ReimbZ, RequestZ, TagsZ } from "./schemas";
 
 type PEnv = { Bindings: Env; Variables: AppEnv["Variables"] & { actor: Actor; cfg: AppConfig } };
 type C = Context<PEnv>;
@@ -316,7 +318,7 @@ purchasesApi.get("/reimbursements", async (c) => {
 // Admin routes
 // ---------------------------------------------------------------------------
 
-for (const p of ["/requests/:id/decide", "/items/*", "/orders/*", "/shipments/*", "/reimbursements/:id/decide", "/reimbursements/:id/paid", "/tags/:id", "/tags/:id/*"]) {
+for (const p of ["/requests/:id/decide", "/requests/:id/tags", "/items/*", "/orders/*", "/shipments/*", "/reimbursements/:id/decide", "/reimbursements/:id/paid", "/tags/:id", "/tags/:id/*"]) {
   purchasesApi.on(["POST", "PATCH", "DELETE", "PUT"], p, adminOnly);
 }
 
@@ -394,6 +396,20 @@ purchasesApi.post("/orders/:id/place", async (c) => {
 purchasesApi.patch("/orders/:id", async (c) => {
   const input = await jsonBody(c as any, PlaceZ);
   await editOrder(c.env, c.get("actor"), c.req.param("id"), input);
+  return c.json(await ordDto(c, c.req.param("id")));
+});
+
+purchasesApi.patch("/requests/:id/tags", async (c) => {
+  const input = await jsonBody(c as any, z.object(TagsZ));
+  await setRequestTags(c.env, c.get("actor"), c.req.param("id"), input);
+  await adminAudit(c, "request.tags", { request: c.req.param("id") });
+  return c.json(await reqDto(c, c.req.param("id")));
+});
+
+purchasesApi.patch("/orders/:id/details", async (c) => {
+  const input = await jsonBody(c as any, z.object({ requesterName: OptText(80), ...TagsZ }));
+  await editOrderDetails(c.env, c.get("actor"), c.req.param("id"), input);
+  await adminAudit(c, "order.edit_details", { order: c.req.param("id") });
   return c.json(await ordDto(c, c.req.param("id")));
 });
 

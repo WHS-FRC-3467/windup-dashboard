@@ -45,6 +45,8 @@
  *   admin   POST   /orders/:id/files     multipart "file"             -> OrderDto
  *   admin   POST   /reimbursements/:id/decide {decision, note?}       -> ReimbursementDto
  *   admin   POST   /reimbursements/:id/paid   {paid_on, paid_ref?}    -> ReimbursementDto
+ *   admin   PATCH  /requests/:id/tags {tagIds?, newTags?}          -> RequestDto (replace tags; any status)
+ *   admin   PATCH  /orders/:id/details {requesterName?, tagIds?, newTags?} -> OrderDto (recorded/imported orders only)
  *   admin   PATCH  /tags/:id     {name?, color?, hidden?}             -> TagDto
  *   admin   POST   /tags/:id/merge {into: number}                     -> {ok}
  *

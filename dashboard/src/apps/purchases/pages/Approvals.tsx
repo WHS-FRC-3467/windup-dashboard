@@ -101,7 +101,7 @@ function ApprovalCard({ r, meta, onChange, flash }: { r: RequestDto; meta: Purch
 
   return (
     <article className={`card pu-req${pending.length ? "" : " pu-done"}`}>
-      <RequestHead r={r} showRequester />
+      <RequestHead r={r} showRequester editing={{ meta, onChange, flash }} />
       <div className="table-wrap">
         <table className="table pu-table">
           <thead>
