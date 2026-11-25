@@ -271,6 +271,22 @@ describe("purchases API", () => {
   const kraken = { vendorKey: "wcp", source: "vendor", handle: "wcp-0940", variantId: "4397", sku: "WCP-0940", name: "Kraken X60", unitPriceCents: 1, qty: 2 };
   const vac = { vendorKey: "other", storeName: "Home Depot", source: "link", name: "Shop vac", url: "https://www.homedepot.com/p/1", unitPriceCents: 4998, qty: 1 };
 
+  it("mentors add and refresh tracking, but can't edit or remove it", async () => {
+    expect((await call("GET", "/meta", viewer)).data).toMatchObject({ canApprove: false, canTrack: true });
+    expect((await call("GET", "/meta", student)).data.canTrack).toBe(false);
+    const o = (await call("POST", "/orders/past", admin, { storeName: "Framework", orderedOn: "2026-11-16", lines: [{ name: "Laptop", qty: 1, unitPriceCents: 100 }], received: false })).data;
+
+    const added = await call("POST", `/orders/${o.id}/shipments`, viewer, { tracking_no: "1Z999AA10123456784" });
+    expect(added.status).toBe(200);
+    const s = added.data.shipments[0];
+    expect(s.trackingNo).toBe("1Z999AA10123456784");
+    expect((await call("POST", `/shipments/${s.id}/refresh`, viewer, {})).status).not.toBe(403);
+    expect((await call("PATCH", `/shipments/${s.id}`, viewer, { status: "delivered" })).status).toBe(403);
+    expect((await call("DELETE", `/shipments/${s.id}`, viewer)).status).toBe(403);
+    expect((await call("POST", `/orders/${o.id}/receive`, viewer, { all: true })).status).toBe(403);
+    expect((await call("POST", `/orders/${o.id}/shipments`, student, { tracking_no: "1Z999AA10123456785" })).status).toBe(403);
+  });
+
   it("needs a sign-in; students see their own requests only and never spending", async () => {
     expect((await call("GET", "/meta", null)).status).toBe(401);
     const meta = (await call("GET", "/meta", student)).data;

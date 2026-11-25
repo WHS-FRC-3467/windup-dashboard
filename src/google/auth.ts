@@ -10,6 +10,8 @@ export const SCOPES = {
   /** Edit events. Used only with domain-wide delegation (acting as calendar_edits.act_as). */
   calendarEvents: "https://www.googleapis.com/auth/calendar.events",
   drive: "https://www.googleapis.com/auth/drive",
+  /** Read group members (Admin SDK). Domain-wide delegation, acting as access.groups_act_as. */
+  groupMembersRead: "https://www.googleapis.com/auth/admin.directory.group.member.readonly",
 } as const;
 
 interface ServiceAccountKey {

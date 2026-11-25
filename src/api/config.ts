@@ -4,7 +4,8 @@ import { z } from "zod";
 import type { AppEnv } from "../env";
 import { requireAdmin, audit } from "../auth/session";
 import { getActiveConfig, recordConfigCommit, saveActiveConfig } from "../config/load";
-import { parseConfigYaml, roleForEmail } from "../config/schema";
+import { parseConfigYaml } from "../config/schema";
+import { resolveRole } from "../auth/roles";
 import { previewMatches } from "../jobs/preview";
 import { SlackClient } from "../slack/api";
 import { ApiError, jsonBody } from "./http";
@@ -55,8 +56,8 @@ configRoutes.post("/config", requireAdmin, async (c) => {
   const { yaml, baseVersion } = await jsonBody(c, YamlBody.extend({ baseVersion: z.number().int() }));
   const parsed = parseConfigYaml(yaml);
   if (!parsed.ok) throw new ApiError(400, "invalid_config", "The settings have errors.", { errors: parsed.errors });
-  if (roleForEmail(parsed.config, user.email) !== "admin") {
-    throw new ApiError(400, "invalid_config", `Saving this would remove your own admin access (${user.email}). Keep yourself in access.admins.`, {
+  if ((await resolveRole(c.env, parsed.config, user.email)) !== "admin") {
+    throw new ApiError(400, "invalid_config", `Saving this would remove your own admin access (${user.email}). Keep yourself in access.admins or an admin group.`, {
       errors: [`access.admins: must include ${user.email}`],
     });
   }

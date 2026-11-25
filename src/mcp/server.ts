@@ -10,7 +10,8 @@
 import { ZodError } from "zod";
 import type { Env } from "../env";
 import type { AppConfig } from "../config/schema";
-import { mcpAppAccess, roleForEmail } from "../config/schema";
+import { mcpAppAccess } from "../config/schema";
+import { resolveRole } from "../auth/roles";
 import { getConfig } from "../config/load";
 import { audit } from "../auth/session";
 import { ApiError } from "../api/http";
@@ -156,7 +157,7 @@ export async function handleMcp(request: Request, env: Env, props: McpGrantProps
     return new Response(null, { status: 405, headers: { allow: "POST" } });
   }
   const cfg = await getConfig(env);
-  const role = roleForEmail(cfg, props.email);
+  const role = await resolveRole(env, cfg, props.email);
   if (!role) return json({ error: "forbidden", message: "Your account is not on the dashboard access list." }, 403);
   const caller: McpCaller = { email: props.email, name: props.name, role };
 

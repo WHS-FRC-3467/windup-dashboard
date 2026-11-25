@@ -105,18 +105,37 @@ describe("auth guards", () => {
     expect(await r.json()).toMatchObject({ error: "forbidden" });
   });
 
-  it("viewers can read but not use admin endpoints", async () => {
+  it("mentors can read but not use admin endpoints", async () => {
     const me = await call("/api/me", { as: VIEWER });
     expect(me.status).toBe(200);
-    expect(await me.json()).toMatchObject({ email: VIEWER, role: "viewer", timezone: "America/New_York" });
+    expect(await me.json()).toMatchObject({ email: VIEWER, role: "mentor", timezone: "America/New_York" });
     expect((await call("/api/events", { as: VIEWER })).status).toBe(200);
     expect((await call("/api/people", { as: VIEWER })).status).toBe(200);
     expect((await call("/api/config", { as: VIEWER })).status).toBe(403);
     expect((await call("/api/slack/meta", { as: VIEWER })).status).toBe(403);
     const id = await insertEvent(env);
     expect((await call(`/api/events/${id}/publish`, { method: "POST", body: {}, as: VIEWER })).status).toBe(403);
-    expect((await call(`/api/events/${id}/checkins`, { method: "POST", body: { userId: "U1" }, as: VIEWER })).status).toBe(403);
+    expect((await call(`/api/events/${id}/cancel`, { method: "POST", body: {}, as: VIEWER })).status).toBe(403);
+    expect((await call(`/api/events/${id}/slips/U1`, { method: "PUT", body: { status: "verified" }, as: VIEWER })).status).toBe(403);
     expect(publishEvent).not.toHaveBeenCalled();
+  });
+
+  it("mentors record manual check-ins and may undo only their own", async () => {
+    const id = await insertEvent(env);
+    const ci = await call(`/api/events/${id}/checkins`, { method: "POST", body: { userId: "U1" }, as: VIEWER });
+    expect(ci.status).toBe(200);
+    expect(await env.DB.prepare("SELECT method, by_email FROM checkins WHERE event_id = ?1 AND user_id = 'U1'").bind(id).first()).toEqual({ method: "manual", by_email: VIEWER });
+    expect(await env.DB.prepare("SELECT actor FROM audit_log WHERE action = 'checkin_manual'").first("actor")).toBe(VIEWER);
+
+    // Someone else's check-in (a QR scan, or an admin's manual one) stays.
+    await checkin(id, "U2", Date.now());
+    expect((await call(`/api/events/${id}/checkins/U2`, { method: "DELETE", as: VIEWER })).status).toBe(403);
+    await call(`/api/events/${id}/checkins`, { method: "POST", body: { userId: "U3" }, as: ADMIN });
+    expect((await call(`/api/events/${id}/checkins/U3`, { method: "DELETE", as: VIEWER })).status).toBe(403);
+
+    expect((await call(`/api/events/${id}/checkins/U1`, { method: "DELETE", as: VIEWER })).status).toBe(200);
+    expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM checkins WHERE event_id = ?1").bind(id).first("n")).toBe(2);
+    expect((await call(`/api/events/${id}/checkins/U2`, { method: "DELETE", as: ADMIN })).status).toBe(200);
   });
 
   it("admins get admin endpoints; unknown endpoints are JSON 404", async () => {
@@ -440,7 +459,7 @@ describe("config save", () => {
     const row = await env.DB.prepare("SELECT version, yaml, commit_url, updated_by FROM config WHERE id = 1").first();
     expect(row).toMatchObject({ version: 2, yaml: committed, updated_by: ADMIN, commit_url: "https://github.com/WHS-FRC-3467/windup-dashboard/commit/c0ffee" });
     const priv = await env.DB.prepare("SELECT people FROM private_people WHERE id = 1").first<{ people: string }>();
-    expect(JSON.parse(priv!.people)).toEqual({ admins: [ADMIN], viewers: [VIEWER], coordinators: [] });
+    expect(JSON.parse(priv!.people)).toEqual({ admins: [ADMIN], viewers: [VIEWER], admin_groups: [], mentor_groups: [], coordinators: [] });
     // The Settings page still sees (and can edit) the lists, and access still works.
     const cfg = (await (await call("/api/config", { as: ADMIN })).json()) as any;
     expect(peopleInYaml(cfg.yaml)).toMatchObject({ admins: [ADMIN], viewers: [VIEWER] });

@@ -8,7 +8,7 @@
 import { Hono } from "hono";
 import type { AppEnv, Env } from "../env";
 import { getConfig } from "../config/load";
-import { roleForEmail } from "../config/schema";
+import { resolveRole } from "../auth/roles";
 import { audit, consumeOAuthState, createOAuthState, createSession, destroySession, safeRedirect } from "../auth/session";
 import { base64urlDecodeToString, randomId } from "../lib/crypto";
 import { sameOriginOnly } from "./http";
@@ -129,7 +129,7 @@ authRoutes.get("/google/callback", async (c) => {
   const email = claims!.email!.trim().toLowerCase();
   const name = claims!.name ?? null;
 
-  const role = roleForEmail(await getConfig(c.env), email);
+  const role = await resolveRole(c.env, await getConfig(c.env), email);
   if (!role) {
     await audit(c.env, email, "signin_denied");
     return c.html(

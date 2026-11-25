@@ -157,11 +157,11 @@ export interface Actor {
   /** Email (google) or Slack user id. */
   id: string;
   name: string | null;
-  role: "admin" | "viewer" | "student";
+  role: "admin" | "mentor" | "student";
 }
 
 export const actorLabel = (a: Actor) => a.name || a.id;
-export const isStaff = (a: Actor) => a.role === "admin" || a.role === "viewer";
+export const isStaff = (a: Actor) => a.role === "admin" || a.role === "mentor";
 
 export const newId = (prefix: string) => `${prefix}_${randomId(9)}`;
 

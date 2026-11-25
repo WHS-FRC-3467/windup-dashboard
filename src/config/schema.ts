@@ -238,13 +238,20 @@ export const AppConfig = z
     /** Google Calendar ids to read. */
     calendars: z.array(z.string().min(1)).min(1),
     /**
-     * Dashboard sign-in (Google emails). Normally empty in config/config.yaml: the dashboard keeps
-     * these lists in a private D1 table and merges them in (src/config/people.ts).
+     * Dashboard sign-in (Google emails). `admins`, `viewers` (shown as "Mentors") and the group
+     * lists are normally empty in config/config.yaml: the dashboard keeps them in a private D1 table
+     * and merges them in (src/config/people.ts). The group lists hold Google Workspace group
+     * addresses whose members get that role, checked through the Admin SDK (src/auth/roles.ts).
      */
     access: z
       .object({
         admins: z.array(z.string().email()).default([]),
+        /** Mentors: everything read-only, plus part requests, tracking numbers and manual check-ins. */
         viewers: z.array(z.string().email()).default([]),
+        admin_groups: z.array(z.string().email()).default([]),
+        mentor_groups: z.array(z.string().email()).default([]),
+        /** Workspace admin the service account acts as to read group members (default: calendar_edits.act_as). */
+        groups_act_as: z.string().email().optional(),
       })
       .default({}),
     roster: z
@@ -307,6 +314,13 @@ export const AppConfig = z
     if (cfg.calendar_edits.enabled && !cfg.calendar_edits.act_as) {
       ctx.addIssue({ code: "custom", path: ["calendar_edits", "act_as"], message: "calendar_edits is on; set act_as to the Google account the bot edits the calendar as" });
     }
+    if (hasAccessGroups(cfg) && !groupsActAs(cfg)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["access", "groups_act_as"],
+        message: "Google Groups are listed; set access.groups_act_as (or calendar_edits.act_as) to a Workspace admin the bot reads group members as",
+      });
+    }
     const ids = new Set<string>();
     cfg.event_types.forEach((t, i) => {
       if (ids.has(t.id)) ctx.addIssue({ code: "custom", path: ["event_types", i, "id"], message: `Duplicate id "${t.id}"` });
@@ -333,11 +347,13 @@ export const AppConfig = z
     uniq(tr.pickup_locations, ["transport", "pickup_locations"], "pickup location");
     uniq(tr.bus_templates, ["transport", "bus_templates"], "bus template");
     uniq(tr.rules, ["transport", "rules"], "transport rule");
+    // With groups we can't tell here whether a coordinator can sign in, so only lists are checked.
     const staff = new Set([...cfg.access.admins, ...cfg.access.viewers].map((e) => e.toLowerCase()));
-    tr.coordinators.forEach((e, i) => {
-      if (!staff.has(e.toLowerCase()))
-        ctx.addIssue({ code: "custom", path: ["transport", "coordinators", i], message: `${e} must also be in access.admins or access.viewers to sign in` });
-    });
+    if (!hasAccessGroups(cfg))
+      tr.coordinators.forEach((e, i) => {
+        if (!staff.has(e.toLowerCase()))
+          ctx.addIssue({ code: "custom", path: ["transport", "coordinators", i], message: `${e} must also be an admin or mentor to sign in` });
+      });
     const locs = new Set(tr.pickup_locations.map((l) => l.id));
     const tpls = new Set(tr.bus_templates.map((b) => b.id));
     tr.bus_templates.forEach((b, i) => {
@@ -404,20 +420,42 @@ export function mcpAppAccess(cfg: AppConfig, appId: string): { enabled: boolean;
   return { enabled, write: enabled && (s.write ?? d.write) };
 }
 
-/** Admins, plus anyone listed in transport.coordinators, may manage transport. */
-export function canManageTransport(cfg: AppConfig, email: string | null | undefined): boolean {
+/**
+ * Admins, plus anyone listed in transport.coordinators, may manage transport. Pass the person's
+ * resolved `role` (resolveRole, which includes Google Groups) when you have it; without it only
+ * the email lists are checked.
+ */
+export function canManageTransport(cfg: AppConfig, email: string | null | undefined, role?: Role | null): boolean {
   if (!email) return false;
-  if (roleForEmail(cfg, email) === "admin") return true;
+  if ((role === undefined ? roleForEmail(cfg, email) : role) === "admin") return true;
   const e = email.trim().toLowerCase();
   return cfg.transport.coordinators.some((x) => x.toLowerCase() === e);
 }
 
-export type Role = "admin" | "viewer";
+/**
+ * Dashboard roles for Google sign-in. "mentor" (config list `access.viewers`) reads everything and
+ * may make part requests, add tracking numbers and record manual check-ins; "admin" does the rest.
+ */
+export type Role = "admin" | "mentor";
+
+/**
+ * Role from the email lists alone. Access checks must use `resolveRole` (src/auth/roles.ts), which
+ * also checks Google Groups; this is for config validation and places that have no Env.
+ */
 export function roleForEmail(cfg: AppConfig, email: string): Role | null {
   const e = email.trim().toLowerCase();
   if (cfg.access.admins.some((a) => a.toLowerCase() === e)) return "admin";
-  if (cfg.access.viewers.some((a) => a.toLowerCase() === e)) return "viewer";
+  if (cfg.access.viewers.some((a) => a.toLowerCase() === e)) return "mentor";
   return null;
+}
+
+export function hasAccessGroups(cfg: Pick<AppConfig, "access">): boolean {
+  return cfg.access.admin_groups.length > 0 || cfg.access.mentor_groups.length > 0;
+}
+
+/** The Workspace account the service account acts as to read group members. */
+export function groupsActAs(cfg: Pick<AppConfig, "access" | "calendar_edits">): string | undefined {
+  return cfg.access.groups_act_as ?? cfg.calendar_edits.act_as;
 }
 
 /** User groups whose members are expected to respond to events of this type. */

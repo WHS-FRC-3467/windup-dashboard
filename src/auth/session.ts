@@ -7,7 +7,7 @@ import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 import type { AppEnv, Env } from "../env";
 import { randomId } from "../lib/crypto";
 import { getConfig } from "../config/load";
-import { roleForEmail } from "../config/schema";
+import { GROUP_CACHE_KEEP_MS, resolveRole } from "./roles";
 
 export type SessionKind = "google" | "slack";
 
@@ -59,18 +59,19 @@ export async function purgeExpiredSessions(env: Env): Promise<void> {
   await env.DB.batch([
     env.DB.prepare("DELETE FROM sessions WHERE expires_at < ?1").bind(now),
     env.DB.prepare("DELETE FROM oauth_states WHERE expires_at < ?1").bind(now),
+    env.DB.prepare("DELETE FROM group_member_cache WHERE checked_at < ?1").bind(now - GROUP_CACHE_KEEP_MS),
   ]);
 }
 
 /**
- * Dashboard auth. Role is recomputed from the current config on every request,
- * so removing someone from the allowlist takes effect immediately.
+ * Dashboard auth. Role is recomputed from the current config on every request, so removing
+ * someone from a list takes effect immediately (from a Google Group: within 15 minutes).
  */
-function requireRole(min: "viewer" | "admin"): MiddlewareHandler<AppEnv> {
+function requireRole(min: "mentor" | "admin"): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
     const s = await getSession(c, "google");
     if (!s) return c.json({ error: "unauthenticated" }, 401);
-    const role = roleForEmail(await getConfig(c.env), s.subject);
+    const role = await resolveRole(c.env, await getConfig(c.env), s.subject);
     if (!role) return c.json({ error: "forbidden", message: "Your account is not on the dashboard allowlist." }, 403);
     if (min === "admin" && role !== "admin") return c.json({ error: "forbidden", message: "Admins only." }, 403);
     c.set("user", { email: s.subject, name: s.name, role });
@@ -78,7 +79,7 @@ function requireRole(min: "viewer" | "admin"): MiddlewareHandler<AppEnv> {
   };
 }
 
-export const requireViewer = requireRole("viewer");
+export const requireMentor = requireRole("mentor");
 export const requireAdmin = requireRole("admin");
 
 /**

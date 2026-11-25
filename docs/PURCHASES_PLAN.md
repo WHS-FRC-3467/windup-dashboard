@@ -181,7 +181,7 @@ be edited or deleted (admin, logged).
   can add up to more than the total spent (the page says so); the budget bar uses each dollar once.
 - Shipping and tax are recorded per order, not per item. For the tag breakdown they are split
   across the order's items in proportion to their cost.
-- **Who sees it:** every mentor (`requireViewer`: viewers and admins). Students never see the tab,
+- **Who sees it:** every mentor (`requireMentor`: mentors and admins). Students never see the tab,
   and the API refuses student sessions.
 
 ### Tags

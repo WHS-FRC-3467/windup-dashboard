@@ -1,12 +1,13 @@
 /**
  * Settings page API for the Claude connector.
  *
- *   viewer  GET    /api/mcp/connections                 {connections, mine, url, enabled}   own, or everyone's for admins
- *   viewer  DELETE /api/mcp/connections/:email/:id      {ok}                                own; admins may remove anyone's
+ *   mentor  GET    /api/mcp/connections                 {connections, mine, url, enabled}   own, or everyone's for admins
+ *   mentor  DELETE /api/mcp/connections/:email/:id      {ok}                                own; admins may remove anyone's
  */
 import { Hono } from "hono";
 import type { AppEnv } from "../env";
-import { audit, requireViewer } from "../auth/session";
+import { audit, requireMentor } from "../auth/session";
+import { knownGroupMembers } from "../auth/roles";
 import { getConfig } from "../config/load";
 import { ApiError, jsonErrorHandler, sameOriginOnly } from "../api/http";
 import { listConnections, mcpResource, revokeConnection } from "./oauth";
@@ -14,7 +15,7 @@ import { listConnections, mcpResource, revokeConnection } from "./oauth";
 export const mcpApi = new Hono<AppEnv>();
 mcpApi.onError(jsonErrorHandler);
 mcpApi.use("*", sameOriginOnly);
-mcpApi.use("*", requireViewer);
+mcpApi.use("*", requireMentor);
 mcpApi.use("*", async (c, next) => {
   await next();
   c.res.headers.set("cache-control", "no-store");
@@ -23,7 +24,7 @@ mcpApi.use("*", async (c, next) => {
 mcpApi.get("/connections", async (c) => {
   const user = c.get("user")!;
   const cfg = await getConfig(c.env);
-  const emails = user.role === "admin" ? [...cfg.access.admins, ...cfg.access.viewers, user.email] : [user.email];
+  const emails = user.role === "admin" ? [...cfg.access.admins, ...cfg.access.viewers, ...(await knownGroupMembers(c.env, cfg)), user.email] : [user.email];
   const connections = await listConnections(c.env, emails);
   return c.json({ connections, mine: user.email.toLowerCase(), url: mcpResource(c.env), enabled: cfg.mcp.enabled });
 });

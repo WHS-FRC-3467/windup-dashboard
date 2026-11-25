@@ -25,7 +25,8 @@ import {
 } from "@cloudflare/workers-oauth-provider";
 import type { AppEnv, Env } from "../env";
 import { getConfig } from "../config/load";
-import { roleForEmail, type AppConfig } from "../config/schema";
+import type { AppConfig, Role } from "../config/schema";
+import { resolveRole } from "../auth/roles";
 import { audit, getSession } from "../auth/session";
 import { esc, page } from "../checkin/html";
 import type { McpGrantProps } from "./types";
@@ -87,7 +88,7 @@ const html = (body: string, status = 200, headers?: Headers) => {
 const problemPage = (title: string, lines: string[], status = 400, icon = "⚠️") => html(page(title, `<div class="icon">${icon}</div><h1>${esc(title)}</h1>${lines.map((l) => `<p class="muted">${esc(l)}</p>`).join("")}`, FOOTER), status);
 
 /** What the consent page lists: one line per app whose tools this person would get. */
-function abilities(cfg: AppConfig, email: string, role: "admin" | "viewer"): string[] {
+function abilities(cfg: AppConfig, email: string, role: Role): string[] {
   const byApp = new Map<string, { name: string; read: number; write: number }>();
   for (const { app, tool } of visibleTools(cfg, { email, name: null, role })) {
     const e = byApp.get(app.id) ?? { name: app.name, read: 0, write: 0 };
@@ -132,12 +133,12 @@ function authorizeFailure(e: unknown): Response {
 }
 
 /** Signed-in staff member for /authorize, or a Response to send instead. */
-async function staffOrRedirect(c: Context<AppEnv>): Promise<{ email: string; name: string | null; role: "admin" | "viewer"; cfg: AppConfig } | Response> {
+async function staffOrRedirect(c: Context<AppEnv>): Promise<{ email: string; name: string | null; role: Role; cfg: AppConfig } | Response> {
   const s = await getSession(c, "google");
   const url = new URL(c.req.url);
   if (!s) return c.redirect(`/auth/google/login?redirect=${encodeURIComponent(url.pathname + url.search)}`, 302);
   const cfg = await getConfig(c.env);
-  const role = roleForEmail(cfg, s.subject);
+  const role = await resolveRole(c.env, cfg, s.subject);
   if (!role) {
     return problemPage("No access", [`${s.subject} isn't on the Windup Dashboard access list.`, "Ask a dashboard admin to add you, then connect again."], 403, "🔒");
   }

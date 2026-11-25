@@ -6,7 +6,7 @@
 import { DateTime } from "luxon";
 import type { Env } from "../../env";
 import type { AppConfig, TransportMode } from "../../config/schema";
-import { roleForEmail } from "../../config/schema";
+import { resolveRole } from "../../auth/roles";
 import { getConfig } from "../../config/load";
 import { ApiError } from "../../api/http";
 import { SlackClient, type Block } from "../../slack/api";
@@ -215,8 +215,8 @@ const offerAction =
 const chaperoneAction: SlackActionHandler = async ({ env, action, userId }) => {
   const cfg = await getConfig(env);
   const u = await slackUserRow(env, userId);
-  if (!u?.email || !roleForEmail(cfg, u.email)) {
-    await dm(env, userId, "Only mentors on the dashboard access list can chaperone. Ask an admin to add you.");
+  if (!u?.email || !(await resolveRole(env, cfg, u.email))) {
+    await dm(env, userId, "Only mentors with dashboard access can chaperone. Ask an admin to add you.");
     return;
   }
   const v = await getVehicle(env, Number(action.value));

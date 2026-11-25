@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import type { CalendarEditOutcome, CancelEventResult, EventDetail, EventPerson, ReinstateEventResult, ResponsesOverrideResult } from "../../../../../src/api/types";
 import { api, driveUrl, errorMessage } from "../../../api";
-import { Avatar, Badge, ErrorBox, Loading, PageHeader, useApi, useFlash, useIsAdmin } from "../../../components";
+import { Avatar, Badge, ErrorBox, Loading, PageHeader, useApi, useFlash, useIsAdmin, useMe } from "../../../components";
 import { fmtDateTime, fmtTime, fmtWhen, relative } from "../../../format";
 import { EventStatusBadges } from "./Events";
 
@@ -14,6 +14,9 @@ function calendarNote(c: CalendarEditOutcome, done: string): string {
 export function EventDetailPage() {
   const { id = "" } = useParams();
   const admin = useIsAdmin();
+  const me = useMe();
+  /** Mentors record manual check-ins and may undo only the ones they recorded. */
+  const canUndo = (p: EventPerson) => admin || (p.checkin?.method === "manual" && !!me.email && p.checkin.byEmail?.toLowerCase() === me.email.toLowerCase());
   const { data: ev, error, loading, reload } = useApi<EventDetail>(`/api/events/${encodeURIComponent(id)}`);
   const flash = useFlash();
   const [busy, setBusy] = useState<string | null>(null);
@@ -383,6 +386,8 @@ export function EventDetailPage() {
                       ev={ev}
                       p={p}
                       admin={admin}
+                      canCheckIn={me.kind === "staff"}
+                      canUndo={canUndo(p)}
                       busy={busy === `ci:${p.userId}` || busy === `slip:${p.userId}`}
                       onCheckIn={() => checkIn(p)}
                       onUndo={() => undoCheckIn(p)}
@@ -413,13 +418,15 @@ function PersonRow(props: {
   ev: EventDetail;
   p: EventPerson;
   admin: boolean;
+  canCheckIn: boolean;
+  canUndo: boolean;
   busy: boolean;
   onCheckIn: () => void;
   onUndo: () => void;
   onSlip: (s: "verified" | "rejected", label: string) => void;
   onClearSlip: () => void;
 }) {
-  const { ev, p, admin, busy } = props;
+  const { ev, p, canCheckIn, canUndo, busy } = props;
   const cancelled = ev.status === "cancelled";
   return (
     <tr>
@@ -449,13 +456,13 @@ function PersonRow(props: {
             </Badge>
             {p.checkin.late && <Badge tone="warn">Late</Badge>}
             {p.checkin.method === "manual" && <Badge>Manual</Badge>}
-            {admin && (
+            {canUndo && (
               <button type="button" className="btn-link small" disabled={busy} onClick={props.onUndo}>
                 Undo
               </button>
             )}
           </span>
-        ) : admin && !cancelled ? (
+        ) : canCheckIn && !cancelled ? (
           <button type="button" className="btn btn-small" disabled={busy} onClick={props.onCheckIn} aria-label={`Check in ${p.name}`}>
             Check in
           </button>

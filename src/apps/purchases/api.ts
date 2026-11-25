@@ -7,7 +7,8 @@
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { z } from "zod";
 import type { AppEnv, Env } from "../../env";
-import { roleForEmail, type AppConfig } from "../../config/schema";
+import type { AppConfig } from "../../config/schema";
+import { resolveRole } from "../../auth/roles";
 import { getConfig } from "../../config/load";
 import { audit, getSession } from "../../auth/session";
 import { ApiError, jsonBody, jsonErrorHandler, notFound, sameOriginOnly } from "../../api/http";
@@ -86,7 +87,7 @@ purchasesApi.use("*", async (c, next) => {
 /** Who is signed in: a mentor on the access list (Google) first, else a student (Slack). */
 export async function currentActor(c: Context<any>, cfg: AppConfig): Promise<Actor | null> {
   const g = await getSession(c, "google");
-  const role = g ? roleForEmail(cfg, g.subject) : null;
+  const role = g ? await resolveRole(c.env, cfg, g.subject) : null;
   if (g && role) return { kind: "google", id: g.subject, name: g.name, role };
   const s = await getSession(c, "slack");
   if (s) return { kind: "slack", id: s.subject, name: s.name, role: "student" };
@@ -107,8 +108,15 @@ const staffOnly: MiddlewareHandler<PEnv> = async (c, next) => {
   if (!isStaff(c.get("actor"))) return c.json({ error: "forbidden", message: "Mentors only." }, 403);
   await next();
 };
+/** Writes mentors may make under otherwise admin-only paths: adding and refreshing tracking. */
+const MENTOR_WRITES: [string, RegExp][] = [
+  ["POST", /\/orders\/[^/]+\/shipments$/],
+  ["POST", /\/shipments\/[^/]+\/refresh$/],
+];
 const adminOnly: MiddlewareHandler<PEnv> = async (c, next) => {
-  if (c.get("actor").role !== "admin") return c.json({ error: "forbidden", message: "Admins only." }, 403);
+  const role = c.get("actor").role;
+  const mentorOk = role === "mentor" && MENTOR_WRITES.some(([m, re]) => c.req.method === m && re.test(c.req.path));
+  if (role !== "admin" && !mentorOk) return c.json({ error: "forbidden", message: "Admins only." }, 403);
   await next();
 };
 
@@ -142,6 +150,7 @@ purchasesApi.get("/meta", async (c) => {
     otherStores: cfg.purchases.other_stores,
     me: { kind: staff ? "staff" : "student", id: a.id, name: a.name, role: a.role },
     canApprove: a.role === "admin",
+    canTrack: staff,
     canSeeSpending: staff,
     receiptsEnabled: receiptsEnabled(cfg),
     trackingAuto: trackingAuto(c.env),

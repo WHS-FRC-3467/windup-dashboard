@@ -1,12 +1,13 @@
 /**
- * Dashboard JSON API, mounted at /api. Everything requires a signed-in viewer;
- * actions that change data require an admin and are written to the audit log.
+ * Dashboard JSON API, mounted at /api. Everything requires a signed-in mentor;
+ * actions that change data require an admin (mentors may record manual check-ins) and are
+ * written to the audit log.
  * (/api/qr/* is served by src/checkin/routes.ts and mounted before this router.)
  */
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../env";
-import { audit, requireAdmin, requireViewer } from "../auth/session";
+import { audit, requireAdmin, requireMentor } from "../auth/session";
 import { getConfig } from "../config/load";
 import { getEvent, isLocked, lockTime } from "../db/rsvp";
 import { publishEvent, refreshEventMessage } from "../slack/publish";
@@ -35,8 +36,8 @@ apiRoutes.use("*", async (c, next) => {
 // ---------------------------------------------------------------------------
 apiRoutes.route("/", configRoutes);
 
-// Everything else: viewer or admin.
-apiRoutes.use("*", requireViewer);
+// Everything else: mentor or admin.
+apiRoutes.use("*", requireMentor);
 apiRoutes.route("/export", exportRoutes);
 
 
@@ -189,7 +190,8 @@ apiRoutes.post("/events/:id/reinstate", requireAdmin, async (c) => {
 
 const UserIdBody = z.object({ userId: z.string().regex(/^[A-Z0-9]+$/, "Slack user id, e.g. U0123ABCD") });
 
-apiRoutes.post("/events/:id/checkins", requireAdmin, async (c) => {
+// Mentors and admins may check someone in by hand.
+apiRoutes.post("/events/:id/checkins", async (c) => {
   const user = c.get("user")!;
   const id = c.req.param("id");
   const { userId } = await jsonBody(c, UserIdBody);
@@ -205,10 +207,18 @@ apiRoutes.post("/events/:id/checkins", requireAdmin, async (c) => {
   return c.json({ ok: true, result });
 });
 
-apiRoutes.delete("/events/:id/checkins/:userId", requireAdmin, async (c) => {
+// Admins may undo any check-in; mentors only a manual one they recorded themselves.
+apiRoutes.delete("/events/:id/checkins/:userId", async (c) => {
   const user = c.get("user")!;
   const { id, userId } = c.req.param();
   await loadEvent(c, id);
+  if (user.role !== "admin") {
+    const row = await c.env.DB.prepare("SELECT method, by_email FROM checkins WHERE event_id = ?1 AND user_id = ?2")
+      .bind(id, userId)
+      .first<{ method: string; by_email: string | null }>();
+    if (row && !(row.method === "manual" && row.by_email?.toLowerCase() === user.email.toLowerCase()))
+      throw new ApiError(403, "forbidden", "Mentors can only undo check-ins they recorded. Ask an admin.");
+  }
   const r = await c.env.DB.prepare("DELETE FROM checkins WHERE event_id = ?1 AND user_id = ?2").bind(id, userId).run();
   await audit(c.env, user.email, "checkin_delete", { eventId: id, userId, removed: r.meta.changes });
   return c.json({ ok: true, removed: r.meta.changes > 0 });

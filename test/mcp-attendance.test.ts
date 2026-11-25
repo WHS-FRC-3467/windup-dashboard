@@ -63,7 +63,7 @@ beforeEach(async () => {
   );
   env = makeEnv();
   await seedConfig(env);
-  ctx = { env, cfg: testConfig(), caller: { email: "v@example.com", name: "Vic", role: "viewer" }, waitUntil: () => {} };
+  ctx = { env, cfg: testConfig(), caller: { email: "v@example.com", name: "Vic", role: "mentor" }, waitUntil: () => {} };
   const now = Date.now();
 
   await user("U1", "sam1", "Sam Smith", "Sam S");
