@@ -220,7 +220,7 @@ describe("which tools a person sees", () => {
     return r.config;
   };
   const admin = { email: "a@x", name: null, role: "admin" as const };
-  const viewer = { email: "v@x", name: null, role: "viewer" as const };
+  const viewer = { email: "v@x", name: null, role: "mentor" as const };
 
   it("hides an app's tools unless the connector and the app's switch are on", () => {
     expect(visibleTools(testConfig(), admin, [demo])).toHaveLength(0);

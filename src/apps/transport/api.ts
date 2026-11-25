@@ -1,6 +1,6 @@
 /**
  * Windup Transport dashboard API, mounted by the hub at /api/transport. Endpoints and DTOs: ./types.ts.
- * Staff routes: Google session (requireViewer); writes need canManageTransport, except signing
+ * Staff routes: Google session (requireMentor); writes need canManageTransport, except signing
  * yourself up as a chaperone / stepping down and roll call (any staff). Student routes (/my...):
  * Slack session, own data only.
  */
@@ -10,7 +10,7 @@ import { z } from "zod";
 import type { AppEnv, Env } from "../../env";
 import { canManageTransport, parseConfigYaml, TransportMode, type AppConfig } from "../../config/schema";
 import { getConfig } from "../../config/load";
-import { audit, requireStudent, requireViewer } from "../../auth/session";
+import { audit, requireStudent, requireMentor } from "../../auth/session";
 import { ApiError, jsonBody, jsonErrorHandler, notFound, sameOriginOnly } from "../../api/http";
 import { csvResponse, type Cell } from "../../api/csv";
 import { isoDate, formatShort } from "../../lib/time";
@@ -51,7 +51,7 @@ transportApi.use("*", async (c, next) => {
 });
 
 // Staff routes need a Google session on the access list; /my* needs a Slack session.
-for (const p of ["/events", "/events/*", "/vehicles/*", "/profile", "/preview", "/mileage.csv"]) transportApi.use(p, requireViewer);
+for (const p of ["/events", "/events/*", "/vehicles/*", "/profile", "/preview", "/mileage.csv"]) transportApi.use(p, requireMentor);
 for (const p of ["/my", "/my/*"]) transportApi.use(p, requireStudent);
 
 /** Run slow work (Slack DMs) after the response when possible. */
@@ -138,7 +138,7 @@ interface Staff {
 async function staff(c: Context<AppEnv>): Promise<Staff> {
   const cfg = await getConfig(c.env);
   const u = c.get("user")!;
-  return { cfg, email: u.email, name: u.name, canEdit: canManageTransport(cfg, u.email), actor: { id: u.email, staff: true } };
+  return { cfg, email: u.email, name: u.name, canEdit: canManageTransport(cfg, u.email, u.role), actor: { id: u.email, staff: true } };
 }
 
 function mustEdit(s: Staff): void {

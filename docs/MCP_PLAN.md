@@ -23,7 +23,7 @@ through tools, with **no setup beyond one click**. Two first uses:
 | How the team gets it | The Claude org owner adds it once as an **org custom connector**. Each mentor clicks **Connect** once. |
 | Sign-in | **OAuth**, with our **existing Google sign-in** as the login step. No tokens to make or copy. |
 | Who can connect | Staff on the access list (`access.admins` / `access.viewers`). Students (Slack sign-in) and Claude members not on the list are refused. |
-| What each person can do | Their **dashboard role**, re-read from config on every call, as `requireViewer` / `requireAdmin` do. |
+| What each person can do | Their **dashboard role**, re-read from config on every call, as `requireMentor` / `requireAdmin` do. |
 | Transport | MCP **Streamable HTTP**, stateless (no Durable Objects, no SSE sessions). |
 | Who reads email | **Claude, with its own Gmail connector.** The Worker never gets Gmail access and stores no mail. |
 | Messaging | **No tool sends a Slack message or DM in v1** (no publish, cancel, RSVP, reopen-with-notify). |
@@ -120,7 +120,7 @@ New section **General → Claude connector (MCP)** (`id="s-mcp"`, added to `navT
   button and the setup steps of §8.
 - **Your connections:** each Claude client you've connected (client name, connected, last used) with
   **Disconnect**. Admins also see **everyone's**, with Disconnect.
-- API: `GET /api/mcp/grants`, `DELETE /api/mcp/grants/:id` (`requireViewer` for one's own,
+- API: `GET /api/mcp/grants`, `DELETE /api/mcp/grants/:id` (`requireMentor` for one's own,
   `requireAdmin` for others'; same-origin check and `audit()`, as for every mutating `/api` call). Built
   on the provider's list and revoke helpers.
 

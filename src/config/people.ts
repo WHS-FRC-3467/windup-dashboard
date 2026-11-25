@@ -1,5 +1,6 @@
 /**
- * People lists: dashboard access (admins, viewers) and transport coordinators.
+ * People lists: dashboard access (admins, viewers, and the Google Groups that grant those
+ * roles) and transport coordinators.
  *
  * These are email addresses, so they are kept out of config/config.yaml, which is
  * committed to a public GitHub repo. The Worker keeps them in the private D1 table
@@ -15,6 +16,8 @@ import YAML from "yaml";
 export const PEOPLE_PATHS = {
   admins: ["access", "admins"],
   viewers: ["access", "viewers"],
+  admin_groups: ["access", "admin_groups"],
+  mentor_groups: ["access", "mentor_groups"],
   coordinators: ["transport", "coordinators"],
 } as const;
 export type PeopleList = keyof typeof PEOPLE_PATHS;
@@ -22,7 +25,7 @@ export type People = Record<PeopleList, string[]>;
 const LISTS = Object.keys(PEOPLE_PATHS) as PeopleList[];
 
 export function emptyPeople(): People {
-  return { admins: [], viewers: [], coordinators: [] };
+  return { admins: [], viewers: [], admin_groups: [], mentor_groups: [], coordinators: [] };
 }
 
 function getIn(obj: unknown, path: readonly string[]): unknown {

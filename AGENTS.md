@@ -14,8 +14,9 @@ spending, reimbursements). See [docs/HUB_PLAN.md](docs/HUB_PLAN.md), [docs/TRANS
 and [docs/PURCHASES_PLAN.md](docs/PURCHASES_PLAN.md). Every app is also usable from Claude through
 the **Claude connector**, an MCP server at `/mcp` with OAuth sign-in through the dashboard's Google login
 ([docs/MCP_PLAN.md](docs/MCP_PLAN.md)); each app offers its own tools.
-Mentors sign in with Google (access list); **students sign in with Slack** and see only their own
-data. Apps are switched on/off with `hub.apps.<id>.enabled` (Transport is off until switched on).
+Staff sign in with Google as **admin** or **mentor** (email lists `access.admins` / `access.viewers`, or
+members of the Google Workspace groups in `access.admin_groups` / `access.mentor_groups`); **students sign
+in with Slack** and see only their own data. Apps are switched on/off with `hub.apps.<id>.enabled` (Transport is off until switched on).
 **Transport never sends a Slack message while `transport.send_messages` is false** (the default):
 `dm()` in `src/apps/transport/notify.ts` is its only send path and checks it, and the message jobs
 are skipped. Keep any new Transport message going through `dm()`. "A ride implies attending"
@@ -71,7 +72,7 @@ and `npm run build`; these are exactly what the deploy workflow runs.
 | `src/checkin/` | Rotating QR tokens, student check-in pages (server-rendered HTML), Sign in with Slack |
 | `src/slips/` | Permission slip prompt/modal/upload/reminders/verified DM |
 | `src/api/` | Dashboard JSON API, Google + Slack sign-in (`auth.ts`), `/api/me` for both (`hub.ts`), student API `/api/student/*` (`student.ts`), CSV export, GitHub commit of config |
-| `src/auth/session.ts` | Sessions (cookies `att_dash` for mentors via Google, `att_student` for students via Slack: dashboard and check-in), `requireViewer` / `requireAdmin` / `requireStudent`, audit log |
+| `src/auth/session.ts` | Sessions (cookies `att_dash` for mentors via Google, `att_student` for students via Slack: dashboard and check-in), `requireMentor` / `requireAdmin` / `requireStudent`, audit log |
 | `src/mcp/` | Claude connector: `server.ts` (JSON-RPC at `/mcp`, which tools a person sees), `oauth.ts` (`@cloudflare/workers-oauth-provider`, `/authorize` consent page, grants in KV `OAUTH_KV`), `api.ts` (`/api/mcp/connections` for Settings), `types.ts` (the tool contract), `jsonSchema.ts` (zod → JSON Schema) |
 | `src/apps/purchases/` | Windup Purchases: `api.ts` (`/api/purchases`, contract in `types.ts`), `db.ts` (rows → DTOs), `ops.ts` (mutations), `spending.ts`, `files.ts` (Drive receipts), `tracking.ts` (17TRACK), `jobs.ts`, `slack.ts`, `vendors/` (Shopify stores, REV feed, other stores, polite fetcher) |
 | `dashboard/` | React + Vite SPA (dark/gold team theme in `dashboard/src/styles.css`). `App.tsx` is the shell; each app's pages, nav and routes are in `dashboard/src/apps/<id>/` (registry `dashboard/src/apps/index.ts`); hub-wide pages (Home, Settings, Help) stay in `dashboard/src/pages/`. Every app's pages live under its `base` path (e.g. `/attendance/...`); `legacyPrefixes` redirect old URLs |
@@ -108,6 +109,13 @@ and `npm run build`; these are exactly what the deploy workflow runs.
 - **Who sees what** → `/api/me` returns `kind: "staff"` (Google, on the access list) or `"student"`
   (Slack). Dashboard routes and tabs carry `audience: "staff" | "student" | "all"` (default staff);
   `dashboard/src/apps/visible.ts` filters apps by `me.apps` (enabled) and audience.
+- **Staff roles** → `admin` or `mentor` (`Role` in `src/config/schema.ts`; the config list for mentors is
+  still called `access.viewers`). Mentors read everything and may make part requests, add/refresh
+  tracking and record manual check-ins (undoing only their own); everything else that changes data is
+  admin-only. **Grant access with `resolveRole(env, cfg, email)`** (`src/auth/roles.ts`): it checks the
+  lists and then Google Groups through the Admin SDK (`src/google/groups.ts`, acting as
+  `access.groups_act_as` or `calendar_edits.act_as`), caching answers 15 min in D1 `group_member_cache`.
+  `roleForEmail` reads the lists only; use it for config validation, never for an access check.
 - **App switches** → `appEnabled(cfg, id)` (`src/config/schema.ts`). When an app is off, its
   `/api/<id>` and pages 404, its jobs and Slack handlers are skipped (`src/apps/index.ts`).
 - **RSVP side effects** → `afterRsvpChange()` in `src/slack/rsvpClick.ts` (refresh post, slip
@@ -124,8 +132,9 @@ and `npm run build`; these are exactly what the deploy workflow runs.
 - **Config flow** → Settings page saves to D1 (applies immediately) **and commits
   `config/config.yaml` to GitHub**, which triggers a deploy. Editing the YAML in the repo works
   too; on deploy the bundled file replaces the active config if its hash changed.
-- **People lists stay private** → the repo is public, so `access.admins`, `access.viewers` and
-  `transport.coordinators` (emails) are kept in the D1 table `private_people`, not in the committed
+- **People lists stay private** → the repo is public, so `access.admins`, `access.viewers`,
+  `access.admin_groups`, `access.mentor_groups` and `transport.coordinators` (emails) are kept in the
+  D1 table `private_people`, not in the committed
   YAML. `getActiveConfig` merges them in (the Settings page sees and edits them as usual);
   `saveActiveConfig` stores them there and empties them in the YAML it stores and commits
   (`src/config/people.ts`). Lists written in the repo YAML are merged in too (first-admin bootstrap).
@@ -177,7 +186,7 @@ and `npm run build`; these are exactly what the deploy workflow runs.
   entry in the page's `navTree` (Transport's come from `transportNavNodes`).
 - **QR tokens** sign the rotation length, event id and time slot; scans stay valid ≥ 60 s
   (`src/checkin/qr.ts`). Scans count only while an admin displays the code and within the window.
-- **Security**: every Slack request is signature-checked; dashboard routes use `requireViewer` /
+- **Security**: every Slack request is signature-checked; dashboard routes use `requireMentor` /
   `requireAdmin` (role re-read from config on each request); student routes use `requireStudent`
   and must only read the signed-in student's own rows; mutating `/api` calls reject
   cross-site `Origin`; admin actions call `audit()`. Keep it that way for new endpoints.

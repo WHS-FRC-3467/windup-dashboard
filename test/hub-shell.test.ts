@@ -27,7 +27,7 @@ describe("transport config validation", () => {
   it("requires coordinators to be on the dashboard access list", () => {
     const bad = parseConfigYaml(`${TEST_CONFIG_YAML}\ntransport:\n  coordinators: [nobody@team3467.org]\n`);
     expect(bad.ok).toBe(false);
-    if (!bad.ok) expect(bad.errors.join()).toMatch(/must also be in access/);
+    if (!bad.ok) expect(bad.errors.join()).toMatch(/must also be an admin or mentor/);
     expect(parseConfigYaml(`${TEST_CONFIG_YAML}\ntransport:\n  coordinators: [viewer@team3467.org]\n`).ok).toBe(true);
   });
 

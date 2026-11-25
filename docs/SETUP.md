@@ -58,10 +58,21 @@ Create (or reuse) a project at <https://console.cloud.google.com> under the team
    `https://www.googleapis.com/auth/calendar.events` only. Then set `calendar_edits.act_as` to an
    account that can edit the team calendar and switch it on in Settings → Google Calendar edits.
    Changes can take up to an hour to apply.
-5. **Permission slips:** the "E-SIGNED FORMS" folder is in a Shared Drive. Open that Shared Drive → *Manage members* → add the service account email as **Content manager**. The bot creates one sub-folder per event automatically (e.g. `2027-03-06 District Competition`).
+5. **Optional, dashboard access from Google Groups** (`access.admin_groups` / `access.mentor_groups`,
+   Settings → Dashboard access → Google Groups): the bot asks Google whether a person is in a
+   group, acting as a Workspace admin. In the Cloud project, APIs & Services → Library → enable
+   **Admin SDK API**. In admin.google.com → Security → API controls → **Domain-wide delegation**,
+   edit the service account's entry (or add one as in step 4) and add the scope
+   `https://www.googleapis.com/auth/admin.directory.group.member.readonly`. One entry holds every
+   scope, comma-separated, so keep `calendar.events` if it's there. The bot acts as
+   `access.groups_act_as`, or `calendar_edits.act_as` when that is empty; the account must be a
+   Workspace admin who can see the groups (a super admin, or a role with *Groups → Read*).
+   Answers are cached for 15 minutes. Group members with personal Gmail addresses can sign in
+   only if the OAuth consent screen below is **External**.
+6. **Permission slips:** the "E-SIGNED FORMS" folder is in a Shared Drive. Open that Shared Drive → *Manage members* → add the service account email as **Content manager**. The bot creates one sub-folder per event automatically (e.g. `2027-03-06 District Competition`).
 
 **Dashboard sign-in (OAuth client):**
-1. APIs & Services → OAuth consent screen → User type **Internal** (only `@team3467.org` accounts) or **External** if some viewers use other Google accounts. App name "Windup Dashboard".
+1. APIs & Services → OAuth consent screen → User type **Internal** (only `@team3467.org` accounts) or **External** if some mentors use other Google accounts. App name "Windup Dashboard".
 2. Credentials → *Create credentials* → OAuth client ID → **Web application**.
    Authorized redirect URI: `https://windham-watcher.team3467.workers.dev/auth/google/callback`
 3. Keep the client ID and secret for step 5.
@@ -207,6 +218,7 @@ Slack needs a public URL for buttons; use `npx cloudflared tunnel --url http://l
 | Anything else failing silently | Run `npx wrangler tail windham-watcher --format pretty` and retry; errors are logged with the reason. |
 | Calendar errors 404 | Share the calendar with the service account email. |
 | "Google Calendar couldn't be updated: … unauthorized_client" on cancel | Domain-wide delegation is missing, not yet applied (wait up to an hour), or its scope isn't exactly `https://www.googleapis.com/auth/calendar.events`. |
+| A mentor in a Google Group gets "not on the access list" | Check the Worker logs (`npx wrangler tail`) for "Google group check failed". `unauthorized_client`: the `admin.directory.group.member.readonly` scope isn't delegated yet (wait up to an hour). 403 "Not Authorized": the act-as account isn't a Workspace admin who can read groups. "Admin SDK API has not been used": enable it in the Cloud project. A personal Gmail member can only be a direct member of the group, not of a group inside it. |
 | "… events.get failed 404" / "403" on cancel | The `calendar_edits.act_as` account can't edit the team calendar, or the event belongs to another organizer's calendar. |
 | Settings save says "not committed" | `GITHUB_TOKEN` expired or lacks Contents write; the change is still active. Re-save after fixing. |
 | "Not on the access list" | An admin adds the email on Settings → Dashboard access. If no admin can sign in, put an email in `access.admins` in `config/config.yaml` and deploy (lists in the file are added to the private ones), then save Settings once to move it out of the file. |

@@ -6,7 +6,7 @@ import { relative } from "../../../format";
 import { money, plural } from "../logic";
 import { API, FlagBadges, ItemName, ItemStatusBadge, RequestHead, StockBadge, WithMeta } from "../shared";
 
-/** Admins approve or deny pending items; viewers see the queue. */
+/** Admins approve or deny pending items; mentors see the queue. */
 export function PurchaseApprovalsPage() {
   const { data, error, loading, reload, setData } = useApi<RequestDto[]>(`${API}/requests?status=pending`);
   const flash = useFlash();

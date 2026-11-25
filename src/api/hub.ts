@@ -6,7 +6,8 @@
 import { Hono } from "hono";
 import type { AppEnv, Env } from "../env";
 import { getConfig } from "../config/load";
-import { canManageTransport, roleForEmail, type AppConfig } from "../config/schema";
+import { canManageTransport, type AppConfig } from "../config/schema";
+import { resolveRole } from "../auth/roles";
 import { getSession } from "../auth/session";
 import { APPS, enabledApps } from "../apps/index";
 import type { MeResponse } from "./types";
@@ -33,7 +34,7 @@ function common(cfg: AppConfig) {
 hubRoutes.get("/me", async (c) => {
   const cfg = await getConfig(c.env);
   const google = await getSession(c, "google");
-  const role = google ? roleForEmail(cfg, google.subject) : null;
+  const role = google ? await resolveRole(c.env, cfg, google.subject) : null;
   if (google && role) {
     const body: MeResponse = {
       kind: "staff",
@@ -41,7 +42,7 @@ hubRoutes.get("/me", async (c) => {
       name: google.name,
       role,
       slackUserId: await slackIdForEmail(c.env, google.subject),
-      transportManager: canManageTransport(cfg, google.subject),
+      transportManager: canManageTransport(cfg, google.subject, role),
       ...common(cfg),
     };
     return c.json(body);

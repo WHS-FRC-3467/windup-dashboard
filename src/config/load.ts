@@ -6,7 +6,8 @@
  * deploy time. If the bundled file's hash differs from the last bundled hash we
  * applied, a deploy brought in a newer repo version, so it replaces the active config.
  *
- * People lists (access.admins, access.viewers, transport.coordinators) are email addresses,
+ * People lists (access.admins, access.viewers, access.admin_groups, access.mentor_groups,
+ * transport.coordinators) are email addresses,
  * so they are stored apart in the private `private_people` table and never in the `config`
  * row or the committed YAML (see src/config/people.ts).
  */

@@ -3,8 +3,8 @@
  * dashboard (dashboard/src) can import them too.
  */
 
-/** admin / viewer: mentors signed in with Google. student: anyone in the team Slack, signed in with Slack. */
-export type Role = "admin" | "viewer" | "student";
+/** admin / mentor: staff signed in with Google. student: anyone in the team Slack, signed in with Slack. */
+export type Role = "admin" | "mentor" | "student";
 export type Rsvp = "attending" | "not_attending";
 export type SlipStatusValue = "submitted" | "verified" | "rejected";
 

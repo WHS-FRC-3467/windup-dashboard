@@ -1,4 +1,4 @@
-/** CSV exports (viewer). Mounted at /api/export (requireViewer is applied by the parent router). */
+/** CSV exports (viewer). Mounted at /api/export (requireMentor is applied by the parent router). */
 import { Hono } from "hono";
 import { z } from "zod";
 import { DateTime } from "luxon";

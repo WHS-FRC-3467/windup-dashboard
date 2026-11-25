@@ -4,7 +4,7 @@
  * See docs/PURCHASES_PLAN.md.
  *
  * Endpoints, all under /api/purchases. "member" = anyone signed in (mentor via Google on the
- * access list, or student via Slack); "staff" = mentors (viewer or admin); "admin" = admins.
+ * access list, or student via Slack); "staff" = mentors and admins; "admin" = admins.
  *
  *   member  GET    /meta                         -> PurchasesMeta
  *   member  GET    /search?vendor=&q=            -> SearchResponse
@@ -83,8 +83,10 @@ export interface PurchasesMeta {
   tags: TagDto[];
   otherStores: string[];
   /** The signed-in person. */
-  me: { kind: "staff" | "student"; id: string; name: string | null; role: "admin" | "viewer" | "student" };
+  me: { kind: "staff" | "student"; id: string; name: string | null; role: "admin" | "mentor" | "student" };
   canApprove: boolean;
+  /** May add tracking numbers and refresh tracking (admins and mentors). */
+  canTrack: boolean;
   /** Staff only (mentors); never students. */
   canSeeSpending: boolean;
   /** purchases.drive_folder_id is set. */

@@ -146,7 +146,7 @@ describe("transport MCP tools", () => {
     await signup("U4", "from", "drive_self", null, { approved_at: null });
     await env.DB.prepare("INSERT INTO parent_links (token_hash, tevent_id, created_by, created_at) VALUES ('hash123', ?1, 'admin@team3467.org', ?2)").bind(teventId, now).run();
 
-    ctx = { env, cfg: await getConfig(env), caller: { email: "v@example.com", name: "Vic", role: "viewer" }, waitUntil: () => {} };
+    ctx = { env, cfg: await getConfig(env), caller: { email: "v@example.com", name: "Vic", role: "mentor" }, waitUntil: () => {} };
   });
   afterEach(() => vi.unstubAllGlobals());
 

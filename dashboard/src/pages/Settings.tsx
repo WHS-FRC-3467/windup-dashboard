@@ -164,14 +164,40 @@ export function SettingsPage() {
 
           <section className="card" id="s-access">
             <h3>Dashboard access</h3>
-            <p className="muted small">These emails are kept privately in the dashboard's database. They are never written to the copy of the settings saved on GitHub.</p>
+            <p className="muted small">These emails and group addresses are kept privately in the dashboard's database. They are never written to the copy of the settings saved on GitHub.</p>
             <div className="grid-2">
-              <ListInput label="Admins (can change settings, check-ins, slips)" lines value={r.access?.admins} onChange={(v) => set(["access", "admins"], v)} hint="Google account emails, one per line." />
-              <ListInput label="Viewers (read-only)" lines value={r.access?.viewers} onChange={(v) => set(["access", "viewers"], v)} />
+              <ListInput label="Admins (change settings, approve and order parts, cancel events, slips)" lines value={r.access?.admins} onChange={(v) => set(["access", "admins"], v)} hint="Google account emails, one per line." />
+              <ListInput
+                label="Mentors (see everything, request parts, add tracking, check people in)"
+                lines
+                value={r.access?.viewers}
+                onChange={(v) => set(["access", "viewers"], v)}
+                hint="Can't change settings, approve or order parts, or cancel events."
+              />
             </div>
-            {!(r.access?.admins ?? []).map((a: string) => a.toLowerCase()).includes((me.email ?? "").toLowerCase()) && (
-              <p className="alert alert-warn">You ({me.email}) aren't in the admin list; saving will be refused so you don't lock yourself out.</p>
-            )}
+            <h4>Google Groups</h4>
+            <p className="muted small">
+              Everyone in these Google Workspace groups gets that role, with no need to list them one by one. Membership is checked with Google and remembered for 15
+              minutes, so someone removed from a group loses access within 15 minutes. Needs domain-wide delegation of the group-member read
+              scope (see docs/SETUP.md).
+            </p>
+            <div className="grid-2">
+              <ListInput label="Admin groups" lines value={r.access?.admin_groups} onChange={(v) => set(["access", "admin_groups"], v)} placeholder="admins@team3467.org" hint="Group emails, one per line." />
+              <ListInput label="Mentor groups" lines value={r.access?.mentor_groups} onChange={(v) => set(["access", "mentor_groups"], v)} placeholder="mentors@team3467.org" />
+            </div>
+            <TextInput
+              label="Read groups as"
+              value={r.access?.groups_act_as}
+              onChange={(v) => set(["access", "groups_act_as"], v || undefined)}
+              placeholder={r.calendar_edits?.act_as ?? "admin@team3467.org"}
+              hint="A Workspace admin who can see group members. Leave empty to use the “Edit the calendar as” account below."
+            />
+            {!(r.access?.admins ?? []).map((a: string) => a.toLowerCase()).includes((me.email ?? "").toLowerCase()) &&
+              ((r.access?.admin_groups ?? []).length ? (
+                <p className="alert alert-warn">You ({me.email}) aren't in the admin list. Saving checks that you're in an admin group, and is refused if you aren't, so you don't lock yourself out.</p>
+              ) : (
+                <p className="alert alert-warn">You ({me.email}) aren't in the admin list; saving will be refused so you don't lock yourself out.</p>
+              ))}
           </section>
 
           <section className="card" id="s-roster">

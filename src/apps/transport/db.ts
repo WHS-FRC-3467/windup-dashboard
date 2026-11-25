@@ -4,7 +4,7 @@
  */
 import type { Env } from "../../env";
 import type { AppConfig, TransportMode, TransportRule } from "../../config/schema";
-import { audienceFor, eventTypeById, parseDuration, roleForEmail, canManageTransport } from "../../config/schema";
+import { audienceFor, eventTypeById, parseDuration, canManageTransport } from "../../config/schema";
 import type { EventRow, SlipRow, SlackUserRow } from "../../db/types";
 import { slipRequiredFor } from "../../slack/roster";
 import type { Leg, SlipState, VehicleKind, VehicleLeg } from "./types";
@@ -181,10 +181,6 @@ export function mapUrlFor(cfg: AppConfig, place: string | null | undefined): str
 
 export function parentLinkExpiry(cfg: AppConfig, ev: Pick<TEventRow, "end_at">): number {
   return ev.end_at + parseDuration(cfg.transport.parent_view.expires_after);
-}
-
-export function isStaff(cfg: AppConfig, email: string): boolean {
-  return roleForEmail(cfg, email) !== null;
 }
 
 /** Emails of admins + coordinators. */

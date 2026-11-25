@@ -68,6 +68,7 @@ function ShipmentSteps({ status }: { status: ShipmentStatus }) {
 export function OrderCard({ o, meta, onChange, flash }: { o: OrderDto; meta: PurchasesMeta; onChange: (o: OrderDto) => void; flash: Flash }) {
   const uid = useId();
   const admin = meta.canApprove;
+  const canTrack = meta.canTrack;
   const id = encodeURIComponent(o.id);
   const [busy, setBusy] = useState(false);
 
@@ -109,10 +110,10 @@ export function OrderCard({ o, meta, onChange, flash }: { o: OrderDto; meta: Pur
       {o.shipments.length === 0 && <p className="muted small">No tracking numbers yet.</p>}
       <ul className="pu-shipments">
         {o.shipments.map((s) => (
-          <ShipmentRow key={s.id} s={s} admin={admin} trackingAuto={meta.trackingAuto} busy={busy} call={call} />
+          <ShipmentRow key={s.id} s={s} admin={admin} canTrack={canTrack} trackingAuto={meta.trackingAuto} busy={busy} call={call} />
         ))}
       </ul>
-      {admin && <AddTracking disabled={busy} onAdd={(tracking_no, carrier) => call(`${API}/orders/${id}/shipments`, "POST", { tracking_no, carrier }, "Tracking number added.")} />}
+      {canTrack && <AddTracking disabled={busy} onAdd={(tracking_no, carrier) => call(`${API}/orders/${id}/shipments`, "POST", { tracking_no, carrier }, "Tracking number added.")} />}
 
       <ReceivePanel o={o} admin={admin} busy={busy} call={call} />
 
@@ -142,12 +143,15 @@ export function OrderCard({ o, meta, onChange, flash }: { o: OrderDto; meta: Pur
 function ShipmentRow({
   s,
   admin,
+  canTrack,
   trackingAuto,
   busy,
   call,
 }: {
   s: ShipmentDto;
   admin: boolean;
+  /** Mentors may refresh tracking; status edits and removal are admin-only. */
+  canTrack: boolean;
   trackingAuto: boolean;
   busy: boolean;
   call: (path: string, method: string, body: unknown, ok: string) => Promise<boolean>;
@@ -171,9 +175,9 @@ function ShipmentRow({
             .join(" · ")}
         </span>
       </p>
-      {admin && (
+      {(admin || (canTrack && trackingAuto)) && (
         <div className="btn-row">
-          {manual && (
+          {admin && manual && (
             <label className="inline-field">
               Status
               <select value={s.status} disabled={busy} onChange={(e) => call(`${API}/shipments/${sid}`, "PATCH", { status: e.target.value }, "Status updated.")}>
@@ -190,14 +194,16 @@ function ShipmentRow({
               Refresh tracking
             </button>
           )}
-          <button
-            type="button"
-            className="btn btn-xs btn-ghost danger"
-            disabled={busy}
-            onClick={() => confirm(`Remove tracking number ${s.trackingNo}?`) && call(`${API}/shipments/${sid}`, "DELETE", undefined, "Tracking number removed.")}
-          >
-            Remove
-          </button>
+          {admin && (
+            <button
+              type="button"
+              className="btn btn-xs btn-ghost danger"
+              disabled={busy}
+              onClick={() => confirm(`Remove tracking number ${s.trackingNo}?`) && call(`${API}/shipments/${sid}`, "DELETE", undefined, "Tracking number removed.")}
+            >
+              Remove
+            </button>
+          )}
         </div>
       )}
     </li>

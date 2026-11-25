@@ -107,7 +107,7 @@ account through `slack_users.email`, so a mentor who is also a driver or chapero
   team data), `student` (own data only).
 - **Per app (optional):** e.g. `transport.coordinators` can manage carpools and buses without
   being full admins. Stored as email or Slack-id lists under each app's config block.
-- Server-side: `requireViewer`/`requireAdmin` stay; add `requireStudent` (any signed-in Slack
+- Server-side: `requireMentor`/`requireAdmin` stay; add `requireStudent` (any signed-in Slack
   member) and `requireAppRole(app, role)`. Every student endpoint filters by the session's own
   Slack user id: a student can never ask for someone else's data by changing a URL.
 

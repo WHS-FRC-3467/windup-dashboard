@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { PageHeader, useIsAdmin } from "../components";
 
 /**
- * Plain-language guide for admins (and viewers) who don't know how the bot works inside.
+ * Plain-language guide for admins (and mentors) who don't know how the bot works inside.
  * Keep button names here in sync with the labels on the other pages.
  */
 
@@ -14,7 +14,7 @@ const SECTIONS: { id: string; title: string; admin?: boolean }[] = [
   { id: "who", title: "See who's coming" },
   { id: "responses", title: "Close or reopen responses", admin: true },
   { id: "checkin", title: "Run check-in with the QR code", admin: true },
-  { id: "manual", title: "Check someone in by hand", admin: true },
+  { id: "manual", title: "Check someone in by hand" },
   { id: "slips", title: "Permission slips", admin: true },
   { id: "changes", title: "Change or cancel an event" },
   { id: "hours", title: "Hours and attendance" },
@@ -53,7 +53,7 @@ export function HelpPage() {
       <PageHeader title="Help" />
       <p className="help-lead">
         How to use Windup Attendance, step by step. You don't need to know anything technical. Sections marked <span className="admin-tag">Admin</span> need
-        an admin account{admin ? "; you have one" : ". You're a viewer, so you can read everything but can't press those buttons"}.
+        an admin account{admin ? "; you have one" : ". You're a mentor, so you can read everything, request parts, add tracking numbers and check people in, but can't press the admin buttons"}.
       </p>
 
       <nav className="card help-toc" aria-label="Help topics">
@@ -241,7 +241,7 @@ export function HelpPage() {
           </li>
         </ol>
         <p>
-          Made a mistake? Click <Ui>Undo</Ui> next to the check-in time and confirm.
+          Made a mistake? Click <Ui>Undo</Ui> next to the check-in time and confirm. Mentors can undo only the check-ins they made; admins can undo any.
         </p>
       </Section>
 
@@ -377,13 +377,15 @@ export function HelpPage() {
       </Section>
 
       <Section id="access">
-        <p>The dashboard uses Google sign-in. Only email addresses on the access list can get in.</p>
+        <p>The dashboard uses Google sign-in. Only email addresses on the access list, or in a Google Group listed there, can get in.</p>
         <ol className="steps">
           <li>
             Go to <Link to="/settings">Settings</Link> → <strong>Dashboard access</strong>.
           </li>
           <li>
-            Add their Google email on its own line under <Ui>Admins</Ui> (can change things) or <Ui>Viewers</Ui> (can only look).
+            Add their Google email on its own line under <Ui>Admins</Ui> (can change things) or <Ui>Mentors</Ui> (can look, request parts, add tracking
+            numbers and check people in). Or add them to a Google Group listed under <Ui>Admin groups</Ui> or <Ui>Mentor groups</Ui>: everyone in the group
+            gets in, and someone removed from the group loses access within 15 minutes.
           </li>
           <li>
             Click <Ui>Save and commit</Ui>. They can sign in straight away.

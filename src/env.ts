@@ -32,8 +32,8 @@ export interface Env {
 
 /** Variables stored on the Hono context by auth middleware. */
 export interface AppVariables {
-  /** Dashboard user (Google). Set by requireViewer / requireAdmin. */
-  user?: { email: string; name: string | null; role: "admin" | "viewer" };
+  /** Dashboard user (Google). Set by requireMentor / requireAdmin. */
+  user?: { email: string; name: string | null; role: "admin" | "mentor" };
   /** Student (Slack). Set by the check-in flow. */
   slackUser?: { userId: string; name: string | null };
 }
