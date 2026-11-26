@@ -7,7 +7,7 @@
  * applied, a deploy brought in a newer repo version, so it replaces the active config.
  *
  * People lists (access.admins, access.viewers, access.admin_groups, access.mentor_groups,
- * transport.coordinators) are email addresses,
+ * transport.coordinators) and access.groups_act_as are email addresses,
  * so they are stored apart in the private `private_people` table and never in the `config`
  * row or the committed YAML (see src/config/people.ts).
  */
@@ -61,6 +61,20 @@ export async function getActiveConfig(env: Env): Promise<ActiveConfig> {
   }
 
   if (!row || row.repo_hash !== bundledHash) {
+    // A private value that so far lives only in the active YAML (saved before it became
+    // private) moves to the private store before the bundled config replaces that YAML.
+    if (row) {
+      const kept = mergePeople(people, peopleInYaml(row.yaml));
+      if (JSON.stringify(kept) !== JSON.stringify(people)) {
+        await env.DB.prepare(
+          `INSERT INTO private_people (id, people, updated_by, updated_at) VALUES (1, ?1, 'migration', ?2)
+           ON CONFLICT(id) DO UPDATE SET people = ?1, updated_by = 'migration', updated_at = ?2`,
+        )
+          .bind(JSON.stringify(kept), Date.now())
+          .run();
+        people = kept;
+      }
+    }
     const parsed = parseConfigYaml(bundledYaml);
     if (parsed.ok) {
       const now = Date.now();

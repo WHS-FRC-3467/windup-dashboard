@@ -459,7 +459,7 @@ describe("config save", () => {
     const row = await env.DB.prepare("SELECT version, yaml, commit_url, updated_by FROM config WHERE id = 1").first();
     expect(row).toMatchObject({ version: 2, yaml: committed, updated_by: ADMIN, commit_url: "https://github.com/WHS-FRC-3467/windup-dashboard/commit/c0ffee" });
     const priv = await env.DB.prepare("SELECT people FROM private_people WHERE id = 1").first<{ people: string }>();
-    expect(JSON.parse(priv!.people)).toEqual({ admins: [ADMIN], viewers: [VIEWER], admin_groups: [], mentor_groups: [], coordinators: [] });
+    expect(JSON.parse(priv!.people)).toEqual({ admins: [ADMIN], viewers: [VIEWER], admin_groups: [], mentor_groups: [], coordinators: [], groups_act_as: [] });
     // The Settings page still sees (and can edit) the lists, and access still works.
     const cfg = (await (await call("/api/config", { as: ADMIN })).json()) as any;
     expect(peopleInYaml(cfg.yaml)).toMatchObject({ admins: [ADMIN], viewers: [VIEWER] });

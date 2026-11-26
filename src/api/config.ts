@@ -3,9 +3,9 @@ import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../env";
 import { requireAdmin, audit } from "../auth/session";
-import { getActiveConfig, recordConfigCommit, saveActiveConfig } from "../config/load";
+import { getActiveConfig, getConfig, recordConfigCommit, saveActiveConfig } from "../config/load";
 import { parseConfigYaml } from "../config/schema";
-import { resolveRole } from "../auth/roles";
+import { resolveRole, testGroupAccess } from "../auth/roles";
 import { previewMatches } from "../jobs/preview";
 import { SlackClient } from "../slack/api";
 import { ApiError, jsonBody } from "./http";
@@ -31,6 +31,14 @@ configRoutes.get("/config", requireAdmin, async (c) => {
     history: hist.results.map((h) => ({ version: h.version, source: h.source, updatedBy: h.updated_by, updatedAt: h.updated_at, commitUrl: h.commit_url })),
   };
   return c.json(body);
+});
+
+// Settings → "Test group access": checks the saved group settings with Google, no cache.
+configRoutes.post("/config/groups/test", requireAdmin, async (c) => {
+  const { email } = await jsonBody(c, z.object({ email: z.string().trim().email().max(200) }));
+  const result = await testGroupAccess(c.env, await getConfig(c.env), email);
+  await audit(c.env, c.get("user")!.email, "groups_test", { email: result.email, role: result.role });
+  return c.json(result);
 });
 
 configRoutes.post("/config/validate", requireAdmin, async (c) => {

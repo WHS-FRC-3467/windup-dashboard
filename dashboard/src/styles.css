@@ -1262,6 +1262,37 @@ label.checkbox input[type="checkbox"] {
   font-size: 0.8rem;
   color: var(--muted);
 }
+/* Settings → Test group access */
+.group-test {
+  margin-top: 14px;
+}
+.group-test-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.group-test-row input {
+  flex: 1;
+  min-width: 0;
+}
+.group-test-result {
+  margin-top: 10px;
+}
+.group-test-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+}
+.group-test-list li {
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+}
+.group-test-list li p {
+  margin: 4px 0 0;
+}
+.group-test-error {
+  overflow-wrap: anywhere;
+}
 .input-row {
   display: flex;
   gap: 8px;
