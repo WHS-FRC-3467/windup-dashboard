@@ -210,6 +210,24 @@ export interface ConfigResponse {
   history: ConfigHistoryItem[];
 }
 
+/** POST /api/config/groups/test: what Google says about one email and each configured group. */
+export interface GroupTestResult {
+  email: string;
+  /** The account the bot reads groups as (null = none set). */
+  actAs: string | null;
+  /** Role from the email lists alone. */
+  listed: "admin" | "mentor" | null;
+  /** Role they'd get now, from the lists and these answers. */
+  role: "admin" | "mentor" | null;
+  groups: {
+    group: string;
+    grants: "admin" | "mentor";
+    status: "member" | "not_member" | "group_not_found" | "error";
+    error?: string;
+    hint?: string;
+  }[];
+}
+
 export interface ConfigSaveResponse {
   saved: true;
   version: number;

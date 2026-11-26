@@ -275,11 +275,13 @@ describe("Windup Transport (full plan)", () => {
       let board = (await (await call("PUT", `/api/transport/vehicles/${car.id}/miles`, coord, { miles: 10 })).json()) as any;
       expect(board.vehicles.find((v: any) => v.id === car.id).miles).toBe(10);
       // The event started: the student can log miles (sign-ups are closed, other edits aren't allowed).
-      await env.DB.prepare("UPDATE transport_events SET start_at = ?2 WHERE id = ?1").bind(id, Date.now() - HOUR).run();
+      const startedAt = Date.now() - HOUR;
+      await env.DB.prepare("UPDATE transport_events SET start_at = ?2 WHERE id = ?1").bind(id, startedAt).run();
       expect((await call("PATCH", `/api/transport/my/${id}/offer/${car.id}`, c1, { miles: 42.5 })).status).toBe(200);
       expect((await call("PATCH", `/api/transport/my/${id}/offer/${car.id}`, c1, { capacity: 3 })).status).toBe(409);
       expect((await call("GET", "/api/transport/mileage.csv", c1)).status).toBe(401);
-      const today = DateTime.now().setZone(TZ).toISODate();
+      // The event's local date (an hour ago is yesterday just after midnight).
+      const today = DateTime.fromMillis(startedAt).setZone(TZ).toISODate();
       const csv = await (await call("GET", `/api/transport/mileage.csv?from=${today}&to=${today}`, viewer)).text();
       expect(csv).toContain("date,event,car,driver,driver kind,miles");
       expect(csv).toContain(`${today},District Competition,Pat Anders's car,Pat Anders,parent,42.5`);

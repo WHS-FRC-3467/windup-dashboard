@@ -13,21 +13,27 @@ const DIRECTORY = "https://admin.googleapis.com/admin/directory/v1/groups";
  * delegation, API off, outage), so the caller can fall back to its last known answer.
  */
 export async function isGroupMember(env: Env, actAs: string, group: string, email: string): Promise<boolean> {
+  return (await checkGroupMember(env, actAs, group, email)).isMember;
+}
+
+/** Like isGroupMember, and also says when Google doesn't know the group (a typo, or not a group). */
+export async function checkGroupMember(env: Env, actAs: string, group: string, email: string): Promise<{ isMember: boolean; groupNotFound: boolean }> {
   const base = `${DIRECTORY}/${encodeURIComponent(group)}`;
   const opts = { subject: actAs };
   const res = await googleFetch(env, [SCOPES.groupMembersRead], `${base}/hasMember/${encodeURIComponent(email)}`, {}, opts);
-  if (res.ok) return ((await res.json()) as { isMember?: boolean }).isMember === true;
+  if (res.ok) return { isMember: ((await res.json()) as { isMember?: boolean }).isMember === true, groupNotFound: false };
   const why = await res.text();
   if (res.status !== 400 && res.status !== 404) throw new Error(`Admin SDK hasMember(${group}) failed ${res.status}: ${why}`);
 
   // hasMember answers 400/404 for some addresses outside the domain (e.g. personal Gmail);
   // members.get still finds them when they are direct members.
   const got = await googleFetch(env, [SCOPES.groupMembersRead], `${base}/members/${encodeURIComponent(email)}`, {}, opts);
-  if (got.ok) return ((await got.json()) as { status?: string }).status !== "SUSPENDED";
+  if (got.ok) return { isMember: ((await got.json()) as { status?: string }).status !== "SUSPENDED", groupNotFound: false };
   const why2 = await got.text();
   if (got.status === 404) {
-    if (/groupKey/i.test(why2)) console.warn(`Google group ${group} was not found: ${why2}`);
-    return false;
+    const groupNotFound = /groupKey/i.test(why2) || /groupKey/i.test(why);
+    if (groupNotFound) console.warn(`Google group ${group} was not found: ${why2}`);
+    return { isMember: false, groupNotFound };
   }
   throw new Error(`Admin SDK members.get(${group}) failed ${got.status}: ${why2}`);
 }

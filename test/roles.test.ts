@@ -4,12 +4,14 @@ import { Hono } from "hono";
 import { makeEnv } from "./helpers/d1";
 import { seedConfig, TEST_CONFIG_YAML } from "./helpers/config";
 
-vi.mock("../src/google/groups", () => ({ isGroupMember: vi.fn() }));
+vi.mock("../src/google/groups", () => ({ isGroupMember: vi.fn(), checkGroupMember: vi.fn() }));
 
-import { isGroupMember } from "../src/google/groups";
-import { GROUP_CACHE_MS, knownGroupMembers, resolveRole } from "../src/auth/roles";
+import { checkGroupMember, isGroupMember } from "../src/google/groups";
+import { GROUP_CACHE_MS, knownGroupMembers, resolveRole, testGroupAccess } from "../src/auth/roles";
 import { parseConfigYaml } from "../src/config/schema";
 import { hubRoutes } from "../src/api/hub";
+import { configRoutes } from "../src/api/config";
+import { jsonErrorHandler } from "../src/api/http";
 import type { AppEnv } from "../src/env";
 
 const ACT_AS = "it-admin@team3467.org";
@@ -30,11 +32,68 @@ const groups: Record<string, string[]> = {
   "parents@team3467.org": ["parent@gmail.com"],
 };
 const member = vi.mocked(isGroupMember);
+const check = vi.mocked(checkGroupMember);
 
 let env: any;
 beforeEach(() => {
   env = makeEnv();
   member.mockReset().mockImplementation(async (_env, _actAs, g, e) => (groups[g] ?? []).includes(e));
+  check.mockReset().mockImplementation(async (_env, _actAs, g, e) => ({ isMember: (groups[g] ?? []).includes(e), groupNotFound: !(g in groups) }));
+});
+
+describe("Test group access", () => {
+  it("reports each group, the resulting role, and remembers the answers", async () => {
+    const cfg = cfgOf(GROUPS_YAML);
+    const r = await testGroupAccess(env, cfg, "Mentor@Team3467.org");
+    expect(r).toMatchObject({ email: "mentor@team3467.org", actAs: ACT_AS, listed: null, role: "mentor" });
+    expect(r.groups.map((g) => [g.group, g.grants, g.status])).toEqual([
+      ["leads@team3467.org", "admin", "not_member"],
+      ["mentors@team3467.org", "mentor", "member"],
+      ["parents@team3467.org", "mentor", "not_member"],
+    ]);
+    // The answers were cached, so sign-in doesn't ask Google again.
+    expect(await resolveRole(env, cfg, "mentor@team3467.org")).toBe("mentor");
+    expect(member).not.toHaveBeenCalled();
+  });
+
+  it("explains Google's errors and unknown groups", async () => {
+    const cfg = cfgOf(GROUPS_YAML.replace("parents@team3467.org", "nope@team3467.org"));
+    check.mockImplementation(async (_env, _actAs, g) => {
+      if (g === "leads@team3467.org") throw new Error('Google token error 401: {"error":"unauthorized_client"}');
+      if (g === "mentors@team3467.org") throw new Error("Admin SDK hasMember(mentors@team3467.org) failed 403: Not Authorized to access this resource/api");
+      return { isMember: false, groupNotFound: true };
+    });
+    const r = await testGroupAccess(env, cfg, "someone@team3467.org");
+    expect(r.role).toBeNull();
+    const [leads, mentors, nope] = r.groups;
+    expect(leads).toMatchObject({ status: "error", hint: expect.stringContaining("admin.directory.group.member.readonly") });
+    expect(leads.error).toMatch(/unauthorized_client/);
+    expect(mentors).toMatchObject({ status: "error", hint: expect.stringContaining(`${ACT_AS} isn't allowed`) });
+    expect(nope).toMatchObject({ status: "group_not_found" });
+    expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM group_member_cache").first("n")).toBe(0); // errors aren't cached
+  });
+
+  it("is admin-only", async () => {
+    await seedConfig(env, GROUPS_YAML);
+    const app = new Hono<AppEnv>();
+    app.onError(jsonErrorHandler);
+    app.route("/api", configRoutes);
+    const as = async (email: string) => {
+      const id = `s_${email}`;
+      await env.DB.prepare("INSERT INTO sessions (id, kind, subject, name, created_at, expires_at) VALUES (?1, 'google', ?2, 'T', 0, ?3)").bind(id, email, Date.now() + 86_400_000).run();
+      return `att_dash=${id}`;
+    };
+    const post = async (cookie: string, body: unknown) =>
+      app.request("https://ww.test/api/config/groups/test", { method: "POST", headers: { cookie, "content-type": "application/json" }, body: JSON.stringify(body) }, env);
+    expect((await post(await as("mentor@team3467.org"), { email: "mentor@team3467.org" })).status).toBe(403); // a mentor (by group)
+    expect((await post(await as("stranger@team3467.org"), { email: "mentor@team3467.org" })).status).toBe(403);
+    const admin = await as(cfgOf(GROUPS_YAML).access.admins[0]);
+    expect((await post(admin, { email: "not an email" })).status).toBe(400);
+    const res = await post(admin, { email: "mentor@team3467.org" });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ role: "mentor" });
+    expect(await env.DB.prepare("SELECT action FROM audit_log WHERE action = 'groups_test'").first("action")).toBe("groups_test");
+  });
 });
 
 describe("config", () => {

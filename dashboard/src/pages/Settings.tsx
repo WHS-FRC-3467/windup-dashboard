@@ -9,6 +9,7 @@ import { Checkbox, ListInput, MultiIdPicker, NumberInput, TextInput, type PickOp
 import { EventTypeEditor } from "../settings/EventTypeEditor";
 import { HubAppsEditor } from "../settings/HubAppsEditor";
 import { McpSettingsEditor } from "../settings/McpSettingsEditor";
+import { GroupTest } from "../settings/GroupTest";
 import { SettingsNav, type NavNode } from "../settings/SettingsNav";
 import { TransportSettingsEditor, transportNavNodes } from "../settings/TransportSettingsEditor";
 import { PurchasesSettingsEditor, purchasesNavNodes } from "../settings/PurchasesSettingsEditor";
@@ -191,6 +192,13 @@ export function SettingsPage() {
               onChange={(v) => set(["access", "groups_act_as"], v || undefined)}
               placeholder={r.calendar_edits?.act_as ?? "admin@team3467.org"}
               hint="A Workspace admin who can see group members. Leave empty to use the “Edit the calendar as” account below."
+            />
+            <GroupTest
+              hasGroups={(savedRaw?.access?.admin_groups ?? []).length + (savedRaw?.access?.mentor_groups ?? []).length > 0}
+              unsaved={
+                JSON.stringify([r.access?.admin_groups ?? [], r.access?.mentor_groups ?? [], r.access?.groups_act_as ?? null, r.calendar_edits?.act_as ?? null]) !==
+                JSON.stringify([savedRaw?.access?.admin_groups ?? [], savedRaw?.access?.mentor_groups ?? [], savedRaw?.access?.groups_act_as ?? null, savedRaw?.calendar_edits?.act_as ?? null])
+              }
             />
             {!(r.access?.admins ?? []).map((a: string) => a.toLowerCase()).includes((me.email ?? "").toLowerCase()) &&
               ((r.access?.admin_groups ?? []).length ? (

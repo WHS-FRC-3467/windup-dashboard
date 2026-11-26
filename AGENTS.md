@@ -116,6 +116,8 @@ and `npm run build`; these are exactly what the deploy workflow runs.
   lists and then Google Groups through the Admin SDK (`src/google/groups.ts`, acting as
   `access.groups_act_as` or `calendar_edits.act_as`), caching answers 15 min in D1 `group_member_cache`.
   `roleForEmail` reads the lists only; use it for config validation, never for an access check.
+  Settings → Dashboard access → **Test group access** (`POST /api/config/groups/test`, `testGroupAccess`)
+  asks Google directly and shows its error with a hint, which is the quickest way to debug group setup.
 - **App switches** → `appEnabled(cfg, id)` (`src/config/schema.ts`). When an app is off, its
   `/api/<id>` and pages 404, its jobs and Slack handlers are skipped (`src/apps/index.ts`).
 - **RSVP side effects** → `afterRsvpChange()` in `src/slack/rsvpClick.ts` (refresh post, slip
@@ -133,8 +135,8 @@ and `npm run build`; these are exactly what the deploy workflow runs.
   `config/config.yaml` to GitHub**, which triggers a deploy. Editing the YAML in the repo works
   too; on deploy the bundled file replaces the active config if its hash changed.
 - **People lists stay private** → the repo is public, so `access.admins`, `access.viewers`,
-  `access.admin_groups`, `access.mentor_groups` and `transport.coordinators` (emails) are kept in the
-  D1 table `private_people`, not in the committed
+  `access.admin_groups`, `access.mentor_groups`, `transport.coordinators` and the single value
+  `access.groups_act_as` (emails) are kept in the D1 table `private_people`, not in the committed
   YAML. `getActiveConfig` merges them in (the Settings page sees and edits them as usual);
   `saveActiveConfig` stores them there and empties them in the YAML it stores and commits
   (`src/config/people.ts`). Lists written in the repo YAML are merged in too (first-admin bootstrap).

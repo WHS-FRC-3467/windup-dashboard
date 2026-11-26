@@ -20,18 +20,16 @@ calendars:
 # people in, but can't change settings, approve or order parts, or cancel events.
 access:
   admins: []
+  viewers: []
   # Google Workspace groups whose members get that role (checked with Google, cached 15 min).
-  # Kept private like the lists above: leave them empty here and edit them in Settings.
+  # Kept private like the lists above: leave them empty here and edit them in Settings, along
+  # with "Read groups as" (`groups_act_as`, default calendar_edits.act_as).
   # Needs domain-wide delegation of admin.directory.group.member.readonly (docs/SETUP.md).
   admin_groups: []
   mentor_groups: []
-  groups_act_as: bhalsey@team3467.org
-  viewers: []
-  # Optional `groups_act_as`: the Workspace admin account the bot reads group members as.
-  # Leave it out to use calendar_edits.act_as.
 
-  # Who is expected to respond. Members of these Slack user groups who have not
-  # answered show as "No response" and get reminder DMs.
+# Who is expected to respond. Members of these Slack user groups who have not
+# answered show as "No response" and get reminder DMs.
 roster:
   default_usergroups:
     - S0CETT508CV
