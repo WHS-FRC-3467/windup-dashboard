@@ -25,6 +25,8 @@ access:
   # Needs domain-wide delegation of admin.directory.group.member.readonly (docs/SETUP.md).
   admin_groups: []
   mentor_groups: []
+  groups_act_as: bhalsey@team3467.org
+  viewers: []
   # Optional `groups_act_as`: the Workspace admin account the bot reads group members as.
   # Leave it out to use calendar_edits.act_as.
 
