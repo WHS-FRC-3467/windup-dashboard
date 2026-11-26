@@ -20,7 +20,6 @@ calendars:
 # people in, but can't change settings, approve or order parts, or cancel events.
 access:
   admins: []
-  viewers: []
   # Google Workspace groups whose members get that role (checked with Google, cached 15 min).
   # Kept private like the lists above: leave them empty here and edit them in Settings, along
   # with "Read groups as" (`groups_act_as`, default calendar_edits.act_as).
