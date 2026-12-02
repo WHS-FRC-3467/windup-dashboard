@@ -32,6 +32,7 @@ import {
 } from "./ops";
 import { zipStore } from "./zip";
 import { disconnect, importOnshapePart, onshapeParts, onshapeStatus } from "./onshape";
+import { renderJob, RENDER_VIEWS } from "./render";
 
 type C = Context<AppEnv>;
 
@@ -163,6 +164,24 @@ camApi.post("/jobs", async (c) => {
 camApi.get("/jobs/:id", async (c) => c.json(await getJob(c.env, c.req.param("id"))));
 
 camApi.post("/jobs/:id/regenerate", async (c) => c.json(await regenerateJob(c.env, await getConfig(c.env), who(c), c.req.param("id")), 201));
+
+const RenderQuery = z.object({
+  view: z.enum(RENDER_VIEWS).default("toolpath"),
+  program: z.enum(["all", "interior", "exterior"]).default("all"),
+});
+
+/** One review picture of a job (PNG): toolpath, removal or diff. */
+camApi.get("/jobs/:id/render", async (c) => {
+  const q = queryParams(c, RenderQuery);
+  const out = await renderJob(c.env, await getConfig(c.env), c.req.param("id"), { views: [q.view], program: q.program });
+  return new Response(out.images[0].png, { headers: { "content-type": "image/png", "cache-control": "private, max-age=300", "x-content-type-options": "nosniff" } });
+});
+
+/** The review numbers of a job: operations, depths, feeds, tabs, over-cut and uncut edges, warnings. */
+camApi.get("/jobs/:id/review", async (c) => {
+  const out = await renderJob(c.env, await getConfig(c.env), c.req.param("id"), { views: ["diff"] });
+  return c.json({ units: out.units, summary: out.summary });
+});
 
 /** Every stored program of a job as one zip (a split export's pair). */
 camApi.get("/jobs/:id/zip", async (c) => jobZip(c, c.req.param("id")));

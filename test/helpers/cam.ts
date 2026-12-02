@@ -2,6 +2,9 @@
 
 export const DXF = "0\nSECTION\n2\nENTITIES\n0\nCIRCLE\n8\n0\n10\n1\n20\n1\n40\n0.5\n0\nENDSEC\n0\nEOF\n";
 
+/** A 1 x 1 PNG, base64. */
+export const TINY_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+
 /** A stand-in for the windup-cam Worker. Records every request body it receives. */
 export function fakeCam(opts: { gcodeBytes?: number } = {}) {
   const calls: { path: string; body: any }[] = [];
@@ -45,6 +48,16 @@ export function fakeCam(opts: { gcodeBytes?: number } = {}) {
           stock: { width: 10, height: 6 },
           parts: body.parts.map((p: any, index: number) => ({ index, name: p.name, place_x: p.place_x, place_y: p.place_y, rotation: p.rotation, bbox: { minX: 0, minY: 0, maxX: 10, maxY: 6 }, num_holes: 5, num_pockets: 1 })),
           settings: { machine_id: "omio_x8", machine_name: "Omio X8 - Mach3", material: body.material, thickness: 0.25, tool_diameter: 0.157, tab_spacing: 6, spindle_speed: 18000, feed_rate: 50, plunge_rate: 14, material_top: 0.25, cut_depth: -0.008 },
+        });
+      }
+      if (path === "/v1/render") {
+        if (!Array.isArray(body.programs) || !body.programs.length) return json({ ok: false, error: "No programs to render." }, 400);
+        const views: string[] = body.views ?? ["toolpath"];
+        return json({
+          ok: true,
+          units: "mm",
+          images: views.map((view) => ({ view, program: body.program ?? "all", width: 1, height: 1, bytes: 68, png_base64: TINY_PNG })),
+          summary: { units: "mm", deepest_z: -0.2, operations: [], tab_moves: 4, warnings: body.warnings ?? [], ...(views.includes("diff") ? { diff: { worst_over_cut: 0, over_cut_area: 0 }, uncut_edges: [] } : {}) },
         });
       }
       if (path === "/v1/onshape/parts" || path === "/v1/onshape/import") {

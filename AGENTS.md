@@ -84,7 +84,7 @@ and `npm run build`; these are exactly what the deploy workflow runs.
 | `src/auth/session.ts` | Sessions (cookies `att_dash` for mentors via Google, `att_student` for students via Slack: dashboard and check-in), `requireMentor` / `requireAdmin` / `requireStudent`, audit log |
 | `src/mcp/` | Claude connector: `server.ts` (JSON-RPC at `/mcp`, which tools a person sees), `oauth.ts` (`@cloudflare/workers-oauth-provider`, `/authorize` consent page, grants in KV `OAUTH_KV`), `api.ts` (`/api/mcp/connections` for Settings), `types.ts` (the tool contract), `jsonSchema.ts` (zod → JSON Schema) |
 | `src/apps/purchases/` | Windup Purchases: `api.ts` (`/api/purchases`, contract in `types.ts`), `db.ts` (rows → DTOs), `ops.ts` (mutations), `spending.ts`, `files.ts` (Drive receipts), `tracking.ts` (17TRACK), `jobs.ts`, `slack.ts`, `vendors/` (Shopify stores, REV feed, other stores, polite fetcher) |
-| `src/apps/cam/` | Windup CAM: `api.ts` (`/api/cam`, contract in `types.ts`), `pages.ts` (the wizard and its calls at `/cam/x`), `ops.ts` (parts, jobs, KV bodies, size-based cleanup, Drive, the team CAM config), `service.ts` (client for the windup-cam Worker), `onshape.ts` (per-person Onshape OAuth, tokens encrypted in D1, import), `zip.ts`, `mcp.ts` |
+| `src/apps/cam/` | Windup CAM: `api.ts` (`/api/cam`, contract in `types.ts`), `pages.ts` (the wizard and its calls at `/cam/x`), `ops.ts` (parts, jobs, KV bodies, size-based cleanup, Drive, the team CAM config), `service.ts` (client for the windup-cam Worker), `onshape.ts` (per-person Onshape OAuth, tokens encrypted in D1, import), `render.ts` (review pictures and checks, cached with the job), `zip.ts`, `mcp.ts` (11 `cam_*` tools; lengths in must carry a unit) |
 | `dashboard/` | React + Vite SPA (dark/gold team theme in `dashboard/src/styles.css`). `App.tsx` is the shell; each app's pages, nav and routes are in `dashboard/src/apps/<id>/` (registry `dashboard/src/apps/index.ts`); hub-wide pages (Home, Settings, Help) stay in `dashboard/src/pages/`. Every app's pages live under its `base` path (e.g. `/attendance/...`); `legacyPrefixes` redirect old URLs |
 | `migrations/` | D1 schema, applied in order by the deploy workflow |
 | `config/config.yaml` | Bot settings (event types, channels, schedules, access lists) |
@@ -213,6 +213,8 @@ and `npm run build`; these are exactly what the deploy workflow runs.
   links or file ids, cap lists at about 100 rows, and treat text they read (emails, notes) as data. A tool
   that changes data is `access: "write"`. Purchases writes are additions only, de-duplicated, and wait
   for a person: recorded orders under "Needs review", part requests (`purchases_create_request`) under Approvals.
+  A tool whose point is something to look at may attach images to its JSON with `withImages()` (`src/mcp/types.ts`);
+  the server sends them as MCP image content (`cam_render_job` does this).
 - **Secrets** live only in Cloudflare (`wrangler secret put`) and GitHub Actions secrets. Never
   commit `.dev.vars`, keys or tokens. `npx wrangler secret list` shows which are set.
 - **Dashboard style** follows team3467.org: dark only, gold `#FFC000` accent, headings

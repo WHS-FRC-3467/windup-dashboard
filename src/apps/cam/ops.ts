@@ -434,7 +434,7 @@ export async function jobPrograms(env: Env, jobId: string): Promise<{ file: JobF
 }
 
 /** Store a rendered image for a job (cached by `role`, its cache key), replacing an older one. */
-export async function saveRender(env: Env, cfg: AppConfig, jobId: string, role: string, filename: string, png: Uint8Array): Promise<JobFileDto> {
+export async function saveRender(env: Env, cfg: AppConfig, jobId: string, role: string, filename: string, png: Uint8Array, contentType = "image/png"): Promise<JobFileDto> {
   const old = await env.DB.prepare("SELECT id FROM cam_files WHERE job_id = ?1 AND kind = 'render' AND role = ?2").bind(jobId, role).all<{ id: string }>();
   for (const o of old.results) {
     await kv(env).delete(`file/${o.id}`);
@@ -442,8 +442,8 @@ export async function saveRender(env: Env, cfg: AppConfig, jobId: string, role: 
   }
   const id = newId("cf");
   await kv(env).put(`file/${id}`, png);
-  await env.DB.prepare("INSERT INTO cam_files (id, job_id, kind, role, filename, content_type, bytes, created_at) VALUES (?1, ?2, 'render', ?3, ?4, 'image/png', ?5, ?6)")
-    .bind(id, jobId, role, filename, png.length, Date.now())
+  await env.DB.prepare("INSERT INTO cam_files (id, job_id, kind, role, filename, content_type, bytes, created_at) VALUES (?1, ?2, 'render', ?3, ?4, ?5, ?6, ?7)")
+    .bind(id, jobId, role, safeFileName(filename, "render"), contentType, png.length, Date.now())
     .run();
   await enforceLimit(env, cfg, jobId);
   return fileDto(await fileRow(env, id));

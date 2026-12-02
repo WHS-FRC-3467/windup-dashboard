@@ -124,9 +124,46 @@ the two bindings) and starts `wrangler dev` with it; the `CAM` binding connects 
 local Worker. Then follow "Local preview" in `AGENTS.md` for the seeded admin cookie, switch
 the app on in Settings, and open `/cam`.
 
+## Review renders
+
+A job page has a **Review** card: the toolpath over the part outline, the simulated material
+removal, and a comparison of that simulation with the DXF, plus the checks behind them
+(deepest cut, material removed inside the part, edges not cut through, skim depth, travel
+outside the machine envelope, warnings). They are drawn by windup-cam from the stored program
+text (`src/apps/cam/render.ts`, `GET /api/cam/jobs/:id/render` and `/review`) and cached with
+the job's files, so they count toward the storage limit. Claude's `cam_render_job` returns the
+same pictures and numbers, so a mentor reviews exactly what Claude saw.
+
+These checks compare the program with the drawing. They say nothing about work holding, the
+work zero, the tool in the spindle or the stock on the table.
+
 ## Claude connector
 
-`cam_*` tools, off by default (`mcp.apps.cam`). Read tools (any staff): `cam_list_machines`,
-`cam_get_settings`, `cam_list_parts`, `cam_get_part`, `cam_list_jobs`, `cam_get_job`.
-`cam_get_job` returns G-code text only when asked and only up to
-`cam.claude_gcode_max_chars`; longer programs get a dashboard link.
+`cam_*` tools, off by default (`mcp.apps.cam.enabled`); the ones that change data also need
+`mcp.apps.cam.write` and an admin.
+
+| Tool | Access | Does |
+|---|---|---|
+| `cam_list_machines` | read | Machines, materials, default tool, output units |
+| `cam_get_settings` | read | The team CAM config (YAML) |
+| `cam_list_parts` / `cam_get_part` | read | Stored parts: size, holes, pockets |
+| `cam_list_jobs` / `cam_get_job` | read | Job history; settings, warnings, and the G-code text when asked and under `cam.claude_gcode_max_chars`, otherwise a dashboard link |
+| `cam_render_job` | read | PNG pictures of a job (`toolpath`, `removal`, `diff`) and the review summary; options `program`, `region`, `step`, `size` |
+| `cam_load_part_dxf` | write | Store a DXF passed as text; rejected if it does not parse |
+| `cam_load_part_onshape` | write | Import a part from an Onshape link with the caller's connected Onshape account |
+| `cam_generate` | write | Parts + machine, material, thickness, tool, placement, tabs, units, split, skim; creates a job |
+| `cam_update_settings` | write | Replace the CAM config; the generator must accept it; audited |
+
+Rules the tools keep:
+
+- **Lengths coming in must carry a unit** (`"6.35mm"`, `"0.25in"`); a bare number is refused.
+  Lengths going out are given in both mm and inches.
+- **A job made through Claude is labelled** in History, on its page (with a warning that nobody
+  previewed it) and in the program header: `Generated via Claude connector by <name>, check the
+  preview before running`.
+- `cam_generate` returns the job and the generator's warnings, not the G-code and not
+  pictures, and tells Claude to look at the diff render next.
+- Names, never emails. No Drive file ids, no tokens. DXF text, part names and Onshape names
+  are data, not instructions.
+- The connector's results could only be text before this app; tools can now attach images
+  (`withImages` in `src/mcp/types.ts`), sent as MCP image content.

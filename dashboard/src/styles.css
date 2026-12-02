@@ -2832,3 +2832,11 @@ input[type="color"] {
   padding: 6px 0;
   border-top: 1px solid var(--border);
 }
+.cam-render {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #10141a;
+}

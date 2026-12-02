@@ -18,6 +18,7 @@ import { ApiError } from "../api/http";
 import { APPS } from "../apps/index";
 import type { HubApp } from "../apps/types";
 import type { McpCaller, McpGrantProps, McpTool, McpToolContext } from "./types";
+import { imagesOf } from "./types";
 import { toJsonSchema } from "./jsonSchema";
 
 /** Protocol versions we speak, newest first. We answer with the client's if we know it. */
@@ -96,10 +97,12 @@ async function underRateLimit(env: Env, email: string, now = Date.now()): Promis
 
 const toolText = (text: string, isError = false) => ({ content: [{ type: "text", text }], ...(isError ? { isError: true } : {}) });
 
-function toolResult(value: unknown) {
+/** A tool's answer: its JSON as text, then any images it attached (withImages) as image content. */
+export function toolResult(value: unknown) {
   const text = JSON.stringify(value ?? null, null, 2);
   const structured = value && typeof value === "object" && !Array.isArray(value) ? { structuredContent: value } : {};
-  return { content: [{ type: "text", text }], ...structured };
+  const images = imagesOf(value).map((i) => ({ type: "image" as const, data: i.data, mimeType: i.mimeType }));
+  return { content: [{ type: "text" as const, text }, ...images], ...structured };
 }
 
 async function callTool(env: Env, cfg: AppConfig, caller: McpCaller, params: any, waitUntil: McpToolContext["waitUntil"]) {

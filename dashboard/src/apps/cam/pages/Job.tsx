@@ -5,6 +5,7 @@ import { api, errorMessage } from "../../../api";
 import { Badge, ErrorBox, Loading, PageHeader, useApi, useFlash } from "../../../components";
 import { fmtDateTime } from "../../../format";
 import { API, bytes, duration, exportLabel, len, MODE_LABEL, ROLE_LABEL, WithCam } from "../shared";
+import { JobReview } from "../JobReview";
 
 /** One job: what it was made from, its files, and what the generator changed or warned about. */
 export function CamJobPage() {
@@ -129,6 +130,8 @@ function JobView({ id, meta }: { id: string; meta: CamMeta }) {
           </ul>
         </section>
       )}
+
+      <JobReview job={job} />
 
       <section className="card">
         <h2>Files</h2>
