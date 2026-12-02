@@ -2771,3 +2771,47 @@ input[type="color"] {
   margin-top: 6px;
 }
 
+/* Windup CAM */
+.cam-frame {
+  display: block;
+  width: 100%;
+  /* The wizard lays out its four panels in the space it is given. */
+  height: calc(100vh - 210px);
+  min-height: 640px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #0a0e14;
+}
+.cam-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 16px;
+  margin: 0;
+}
+.cam-facts dt {
+  color: var(--muted);
+}
+.cam-facts dd {
+  margin: 0;
+}
+.cam-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+/* File names are case-sensitive: don't let the table's header style upper-case them. */
+.cam-file {
+  text-transform: none;
+  letter-spacing: 0;
+  overflow-wrap: anywhere;
+}
+.cam-yaml {
+  width: 100%;
+  font-size: 13px;
+  line-height: 1.45;
+  white-space: pre;
+  overflow-wrap: normal;
+  overflow-x: auto;
+  tab-size: 2;
+}

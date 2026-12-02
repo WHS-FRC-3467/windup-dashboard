@@ -7,6 +7,7 @@
   "type": "module",
   "scripts": {
     "dev": "npm run build:dashboard && wrangler dev",
+    "dev:cam": "node scripts/cam-dev.mjs && npm run build:dashboard && wrangler dev -c wrangler.cam-dev.toml",
     "dev:dashboard": "vite --config dashboard/vite.config.ts",
     "build:dashboard": "vite build --config dashboard/vite.config.ts",
     "build": "npm run build:dashboard",

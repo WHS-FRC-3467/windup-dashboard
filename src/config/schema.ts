@@ -232,6 +232,21 @@ export const PurchasesConfig = z.object({
 });
 export type PurchasesConfig = z.infer<typeof PurchasesConfig>;
 
+/** Windup CAM (docs/CAM_PLAN.md). Everything has a default so existing YAML stays valid. */
+export const CamConfig = z.object({
+  /**
+   * Stored DXF, G-code and render bodies may add up to this much. After every save the oldest
+   * bodies are deleted until the total fits (G-code and renders first, then part DXFs). The job
+   * record stays. Workers KV's free allowance is 1 GB.
+   */
+  storage_limit_mb: z.number().int().min(10).max(900).default(500),
+  /** Shared Drive folder id for "Save to Drive". Empty = saving to Drive is off. */
+  drive_folder_id: z.string().trim().default(""),
+  /** G-code longer than this is not returned to Claude in full; the tool gives a dashboard link instead. */
+  claude_gcode_max_chars: z.number().int().min(1000).max(400_000).default(60_000),
+});
+export type CamConfig = z.infer<typeof CamConfig>;
+
 export const AppConfig = z
   .object({
     timezone: z.string().default("America/New_York"),
@@ -297,6 +312,8 @@ export const AppConfig = z
     transport: TransportConfig.default({}),
     /** Windup Purchases settings. */
     purchases: PurchasesConfig.default({}),
+    /** Windup CAM settings. */
+    cam: CamConfig.default({}),
     /**
      * Edit Google Calendar when an admin cancels or reinstates an event on the dashboard: the title
      * gets a "❌ CANCELLED: " prefix and the reason goes at the top of the description. Needs
@@ -397,7 +414,7 @@ export function eventTypeById(cfg: AppConfig, id: string): EventType | undefined
 }
 
 /** Apps that stay off until switched on in hub.apps (so a deploy never starts DMing students by itself). */
-export const APPS_OFF_BY_DEFAULT: ReadonlySet<string> = new Set(["transport", "purchases"]);
+export const APPS_OFF_BY_DEFAULT: ReadonlySet<string> = new Set(["transport", "purchases", "cam"]);
 
 /** Whether a hub app is switched on. */
 export function appEnabled(cfg: AppConfig, appId: string): boolean {
@@ -410,6 +427,8 @@ export function appEnabled(cfg: AppConfig, appId: string): boolean {
  */
 export const MCP_APP_DEFAULTS: Readonly<Record<string, { enabled: boolean; write: boolean }>> = {
   purchases: { enabled: true, write: true },
+  // G-code that runs a machine: off until an admin switches it on.
+  cam: { enabled: false, write: false },
 };
 
 /** Whether an app's tools are offered on the Claude connector (read) and may change data (write). */

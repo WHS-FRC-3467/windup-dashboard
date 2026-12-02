@@ -4,6 +4,14 @@ export interface Env {
   ASSETS: Fetcher;
   /** OAuth grants and tokens for the Claude connector (src/mcp/oauth.ts), stored hashed by the library. */
   OAUTH_KV: KVNamespace;
+  /**
+   * Windup CAM (src/apps/cam). Both are optional so the dashboard deploys and runs without
+   * them; the CAM app reports "not set up" until they exist (docs/CAM_PLAN.md).
+   * CAM: service binding to the windup-cam Python Worker (stateless G-code generation).
+   * CAM_FILES: KV namespace for DXF, G-code and render bodies.
+   */
+  CAM?: Fetcher;
+  CAM_FILES?: KVNamespace;
 
   /** Public origin of this Worker, e.g. https://attendance.example.workers.dev (no trailing slash). */
   PUBLIC_BASE_URL: string;
