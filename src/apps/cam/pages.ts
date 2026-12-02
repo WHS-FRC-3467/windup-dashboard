@@ -12,9 +12,10 @@ import { ApiError, jsonErrorHandler, sameOriginOnly } from "../../api/http";
 import { consumeOAuthState, createOAuthState, getSession, safeRedirect } from "../../auth/session";
 import { resolveRole } from "../../auth/roles";
 import { getConfig } from "../../config/load";
-import { camStatic, camWizardPage } from "./service";
-import { displayName, driveEnabled, getCamYaml, getPart, MAX_DXF_BYTES, outlineOf, runJob, saveToDrive } from "./ops";
-import { fileResponse, jobZip, who } from "./api";
+import { camMode, camStatic, camWizardPage, notSetUp } from "./service";
+import { displayName, driveEnabled, getCamYaml, getPart, MAX_DXF_BYTES, outlineOf, prepareJob, runJob, saveToDrive, storeBrowserJob } from "./ops";
+import { bootPage, engineBase, engineFile, engineManifest } from "./browser";
+import { fileResponse, JobZ, jobZip, who } from "./api";
 import type { JobInput, JobResult } from "./types";
 import { authorizeUrl, connectWithCode, onshapeConfigured, panelHtml } from "./onshape";
 
@@ -66,7 +67,7 @@ camPages.get("/wizard", async (c) => {
       /* an unknown id is skipped */
     }
   }
-  const html = await camWizardPage(c.env, {
+  const wizard = {
     config_yaml: await getCamYaml(c.env),
     api_base: "/cam/x",
     static_base: "/cam/x/static",
@@ -75,7 +76,18 @@ camPages.get("/wizard", async (c) => {
     user_name: displayName(who(c)),
     drive_enabled: driveEnabled(cfg),
     preload_parts: preload,
-  });
+  };
+  let html: string;
+  if (camMode(c.env) === "worker") {
+    html = await camWizardPage(c.env, wizard);
+  } else {
+    // Browser mode: a small page that starts the engine in this browser, asks it for the
+    // same wizard page, and answers the wizard's generate calls with it (/cam-boot.js).
+    const manifest = await engineManifest(c.env);
+    if (!manifest) throw camMode(c.env) === "none" ? notSetUp(c.env) : new ApiError(503, "cam_not_set_up", "Windup CAM is not set up yet: the CAM engine bundle has not been uploaded. See docs/CAM_PLAN.md.");
+    const base = engineBase(manifest.version);
+    html = bootPage({ engineBase: base, worker: manifest.worker, version: manifest.version, wizard: { ...wizard, static_base: base } });
+  }
   return new Response(html, {
     headers: {
       "content-type": "text/html; charset=utf-8",
@@ -90,6 +102,9 @@ camPages.get("/wizard", async (c) => {
 });
 
 camPages.get("/static/:file", async (c) => camStatic(c.env, c.req.param("file")));
+
+/** The in-browser engine bundle (browser mode). The version segment only defeats stale caches. */
+camPages.get("/engine/:version/:file", async (c) => engineFile(c.env, c.req.param("version"), c.req.param("file")));
 
 // ---------------------------------------------------------------------------
 // Onshape: connect an account (OAuth)
@@ -187,9 +202,8 @@ camPages.post("/part-outline", async (c) => {
   }
 });
 
-/** 2D jobs: one or more parts on a sheet, as one program or an interior/exterior pair. */
-camPages.post("/process-job", async (c) => {
-  try {
+/** The job request in a /process-job form: 2D parts on a sheet. */
+async function jobFormInput(c: C): Promise<JobInput> {
     const fd = await form(c);
     let job: any;
     try {
@@ -218,15 +232,20 @@ camPages.post("/process-job", async (c) => {
       timestamp: String(fd.get("timestamp") ?? "") || undefined,
       parts,
     };
-    return c.json(wizardResult(await runJob(c.env, await getConfig(c.env), who(c), input, "web")));
+    return input;
+}
+
+/** 2D jobs: one or more parts on a sheet, as one program or an interior/exterior pair. */
+camPages.post("/process-job", async (c) => {
+  try {
+    return c.json(wizardResult(await runJob(c.env, await getConfig(c.env), who(c), await jobFormInput(c), "web")));
   } catch (e) {
     return wizardError(c, e);
   }
 });
 
-/** Single-file jobs: tubes (one or two faces) and 2.5D parts. */
-camPages.post("/process", async (c) => {
-  try {
+/** The job request in a /process form: a tube (one or two faces) or a 2.5D part. */
+async function processFormInput(c: C): Promise<JobInput> {
     const fd = await form(c);
     const text = (k: string) => (typeof fd.get(k) === "string" ? String(fd.get(k)) : "");
     const first = await dxfText(fd.get("file"), "Part");
@@ -251,7 +270,44 @@ camPages.post("/process", async (c) => {
       timestamp: text("timestamp") || undefined,
       parts,
     };
-    return c.json(wizardResult(await runJob(c.env, await getConfig(c.env), who(c), input, "web")));
+    return input;
+}
+
+/** Single-file jobs: tubes (one or two faces) and 2.5D parts. */
+camPages.post("/process", async (c) => {
+  try {
+    return c.json(wizardResult(await runJob(c.env, await getConfig(c.env), who(c), await processFormInput(c), "web")));
+  } catch (e) {
+    return wizardError(c, e);
+  }
+});
+
+// Browser mode. The wizard still posts the same forms; /cam-boot.js sends them here to be
+// turned into a complete generate request, runs it in the engine, and posts the result back.
+
+/** A wizard form (as for /process-job or /process) turned into a complete generate request. */
+camPages.post("/prepare/:kind", async (c) => {
+  try {
+    const input = c.req.param("kind") === "process" ? await processFormInput(c) : await jobFormInput(c);
+    const prepared = await prepareJob(c.env, await getConfig(c.env), who(c), input, "web");
+    return c.json({ success: true, input, request: prepared.request });
+  } catch (e) {
+    return wizardError(c, e);
+  }
+});
+
+/** Store what the browser computed for a prepared job; answers in the wizard's shape. */
+camPages.post("/store-job", async (c) => {
+  try {
+    let body: any;
+    try {
+      body = await c.req.json();
+    } catch {
+      throw new ApiError(400, "bad_request", "The request body must be JSON.");
+    }
+    const input = JobZ.safeParse(body?.input);
+    if (!input.success) throw new ApiError(400, "bad_request", "The job that came back with the program is not valid.");
+    return c.json(wizardResult(await storeBrowserJob(c.env, await getConfig(c.env), who(c), input.data, body?.result)));
   } catch (e) {
     return wizardError(c, e);
   }

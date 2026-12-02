@@ -28,11 +28,15 @@ updates the Slack post and may DM a slip prompt.
 circuit breaker on 429/403/5xx/bot pages, 1 h cache). Never add another path to a vendor, never
 crawl a catalog (Shopify `/products.json` answers 429), and never fetch VendorDiff (we only link to it).
 Purchases is off by default (`APPS_OFF_BY_DEFAULT`); students never see spending.
-**Windup CAM makes G-code that runs a machine.** The CAM work is done by a separate stateless
-Worker (`windup-cam`, built from `WHS-FRC-3467/PenguinCAM`) reached through the optional service
-binding `CAM`; file bodies go in the optional KV namespace `CAM_FILES`. Both bindings stay
-commented out in `wrangler.toml` until they exist on Cloudflare (a missing binding fails the deploy),
-and the app answers "not set up" without them. Never weaken a generator check here, never
+**Windup CAM makes G-code that runs a machine.** The generator is PenguinCAM
+(`WHS-FRC-3467/PenguinCAM`). It runs in one of two places, chosen by `camMode()` in
+`src/apps/cam/service.ts`: with only the KV namespace `CAM_FILES` bound, in the signed-in person's
+own browser ("browser mode", free plan; `src/apps/cam/browser.ts`, `dashboard/public/cam-boot.js`);
+with the service binding `CAM` bound as well, in the separate stateless `windup-cam` Worker. Both
+bindings stay commented out in `wrangler.toml` until they exist on Cloudflare (a missing binding
+fails the deploy), and the app answers "not set up" without `CAM_FILES`. A program computed in a
+browser is accepted only in browser mode and only through `storeBrowserJob`/`checkBrowserResult`;
+never loosen those checks or accept one while `CAM` is bound. Never weaken a generator check here, never
 return a program to anyone but staff, and keep new CAM writes going through `src/apps/cam/ops.ts`.
 CAM is off by default, sends no Slack messages, and its connector tools are off by default.
 The Slack app's display name is still "Windham Watcher" until it's renamed in Slack.
@@ -59,6 +63,7 @@ npm run dev               # local Worker on :8787 (needs .dev.vars; see .dev.var
 npm run db:migrate:local  # apply migrations to the local D1
 npm run db:seed:local     # demo data + admin session cookie att_dash=demo-admin-session (LOCAL ONLY)
 npm run dev:cam           # like dev, with the Windup CAM bindings (needs a local windup-cam; docs/CAM_PLAN.md)
+npm run dev:cam:browser   # like dev, with only the CAM file store: CAM runs in the browser (docs/CAM_PLAN.md)
 npx wrangler tail windham-watcher --format pretty   # live production logs, for debugging
 ```
 
@@ -84,7 +89,7 @@ and `npm run build`; these are exactly what the deploy workflow runs.
 | `src/auth/session.ts` | Sessions (cookies `att_dash` for mentors via Google, `att_student` for students via Slack: dashboard and check-in), `requireMentor` / `requireAdmin` / `requireStudent`, audit log |
 | `src/mcp/` | Claude connector: `server.ts` (JSON-RPC at `/mcp`, which tools a person sees), `oauth.ts` (`@cloudflare/workers-oauth-provider`, `/authorize` consent page, grants in KV `OAUTH_KV`), `api.ts` (`/api/mcp/connections` for Settings), `types.ts` (the tool contract), `jsonSchema.ts` (zod → JSON Schema) |
 | `src/apps/purchases/` | Windup Purchases: `api.ts` (`/api/purchases`, contract in `types.ts`), `db.ts` (rows → DTOs), `ops.ts` (mutations), `spending.ts`, `files.ts` (Drive receipts), `tracking.ts` (17TRACK), `jobs.ts`, `slack.ts`, `vendors/` (Shopify stores, REV feed, other stores, polite fetcher) |
-| `src/apps/cam/` | Windup CAM: `api.ts` (`/api/cam`, contract in `types.ts`), `pages.ts` (the wizard and its calls at `/cam/x`), `ops.ts` (parts, jobs, KV bodies, size-based cleanup, Drive, the team CAM config), `service.ts` (client for the windup-cam Worker), `onshape.ts` (per-person Onshape OAuth, tokens encrypted in D1, import), `render.ts` (review pictures and checks, cached with the job), `zip.ts`, `mcp.ts` (11 `cam_*` tools; lengths in must carry a unit) |
+| `src/apps/cam/` | Windup CAM: `api.ts` (`/api/cam`, contract in `types.ts`), `pages.ts` (the wizard and its calls at `/cam/x`), `ops.ts` (parts, jobs, KV bodies, size-based cleanup, Drive, the team CAM config), `service.ts` (client for the windup-cam Worker; `camMode`), `browser.ts` (browser mode: engine bundle from KV, boot page, checks on browser-computed results), `onshape.ts` (per-person Onshape OAuth, tokens encrypted in D1, import), `render.ts` (review pictures and checks, cached with the job), `zip.ts`, `mcp.ts` (11 `cam_*` tools; lengths in must carry a unit) |
 | `dashboard/` | React + Vite SPA (dark/gold team theme in `dashboard/src/styles.css`). `App.tsx` is the shell; each app's pages, nav and routes are in `dashboard/src/apps/<id>/` (registry `dashboard/src/apps/index.ts`); hub-wide pages (Home, Settings, Help) stay in `dashboard/src/pages/`. Every app's pages live under its `base` path (e.g. `/attendance/...`); `legacyPrefixes` redirect old URLs |
 | `migrations/` | D1 schema, applied in order by the deploy workflow |
 | `config/config.yaml` | Bot settings (event types, channels, schedules, access lists) |

@@ -6,6 +6,7 @@ import { Badge, ErrorBox, Loading, PageHeader, useApi, useFlash } from "../../..
 import { fmtDateTime } from "../../../format";
 import { API, bytes, duration, exportLabel, len, MODE_LABEL, ROLE_LABEL, WithCam } from "../shared";
 import { JobReview } from "../JobReview";
+import { callEngine } from "../engine";
 
 /** One job: what it was made from, its files, and what the generator changed or warned about. */
 export function CamJobPage() {
@@ -36,7 +37,16 @@ function JobView({ id, meta }: { id: string; meta: CamMeta }) {
   async function regenerate() {
     setBusy("regen");
     try {
-      const out = await api<JobResult>(`${API}/jobs/${encodeURIComponent(job!.id)}/regenerate`, { method: "POST" });
+      let out: JobResult;
+      if (meta.mode === "browser" && meta.engine) {
+        // The server prepares the request, this browser generates, the server stores the result.
+        const prep = await api<{ input: unknown; request: unknown }>(`${API}/jobs/${encodeURIComponent(job!.id)}/prepare`, { method: "POST" });
+        const result = await callEngine<{ ok: boolean; error?: string }>(meta.engine, "generate", prep.request);
+        if (!result.ok) throw new Error(result.error ?? "Generation failed.");
+        out = await api<JobResult>(`${API}/jobs/store`, { method: "POST", body: { input: prep.input, result } });
+      } else {
+        out = await api<JobResult>(`${API}/jobs/${encodeURIComponent(job!.id)}/regenerate`, { method: "POST" });
+      }
       nav(`/cam/jobs/${encodeURIComponent(out.job.id)}`);
     } catch (e) {
       flash.show("bad", errorMessage(e));
@@ -88,6 +98,8 @@ function JobView({ id, meta }: { id: string; meta: CamMeta }) {
           </dd>
           <dt>Kind</dt>
           <dd>{MODE_LABEL[job.mode]}</dd>
+          <dt>Generated</dt>
+          <dd>{job.engine === "browser" ? "in the maker's browser, then stored here" : "by the CAM service"}</dd>
           <dt>Machine</dt>
           <dd>{job.machineName ?? "—"}</dd>
           <dt>Material</dt>
@@ -131,7 +143,7 @@ function JobView({ id, meta }: { id: string; meta: CamMeta }) {
         </section>
       )}
 
-      <JobReview job={job} />
+      <JobReview job={job} meta={meta} />
 
       <section className="card">
         <h2>Files</h2>

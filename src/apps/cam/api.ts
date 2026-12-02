@@ -22,8 +22,11 @@ import {
   listJobs,
   listParts,
   outlineOf,
+  jobInputOf,
+  prepareJob,
   regenerateJob,
   runJob,
+  storeBrowserJob,
   safeFileName,
   saveSettings,
   savePart,
@@ -32,7 +35,9 @@ import {
 } from "./ops";
 import { zipStore } from "./zip";
 import { disconnect, importOnshapePart, onshapeParts, onshapeStatus } from "./onshape";
-import { renderJob, RENDER_VIEWS } from "./render";
+import { renderJob, renderRequest, RENDER_VIEWS } from "./render";
+import { DescribeResultZ } from "./browser";
+import type { WorkerDescribe } from "./types";
 
 type C = Context<AppEnv>;
 
@@ -97,9 +102,14 @@ camApi.post("/settings/check", requireAdmin, async (c) => {
   return c.json(await describeConfig(c.env, yaml));
 });
 
+/**
+ * Save the config. `summary` is only for browser mode, where the admin's browser has run the
+ * generator's check and sends what it read; with the windup-cam service it is ignored and
+ * the service checks the file itself.
+ */
 camApi.put("/settings", requireAdmin, async (c) => {
-  const { yaml } = await jsonBody(c, z.object({ yaml: z.string() }));
-  return c.json(await saveSettings(c.env, who(c), yaml));
+  const { yaml, summary } = await jsonBody(c, z.object({ yaml: z.string(), summary: DescribeResultZ.optional() }));
+  return c.json(await saveSettings(c.env, who(c), yaml, summary as WorkerDescribe | undefined));
 });
 
 camApi.get("/machines", async (c) => c.json(await describeConfig(c.env)));
@@ -161,7 +171,38 @@ camApi.post("/jobs", async (c) => {
   return c.json(await runJob(c.env, await getConfig(c.env), who(c), input, "web"), 201);
 });
 
+// Browser mode: the server prepares the complete request for the generator, the person's
+// browser runs it, and the result comes back to be stored (./browser.ts).
+
+/** The complete generate request for a new job. Nothing is generated or stored. */
+camApi.post("/jobs/prepare", async (c) => {
+  const input = await jsonBody(c, JobZ);
+  const prepared = await prepareJob(c.env, await getConfig(c.env), who(c), input, "web");
+  return c.json({ input, request: prepared.request });
+});
+
+/** Store a job whose program this person's browser computed. Refused unless in browser mode. */
+camApi.post("/jobs/store", async (c) => {
+  const b = await jsonBody(c, z.object({ input: JobZ, result: z.unknown() }));
+  return c.json(await storeBrowserJob(c.env, await getConfig(c.env), who(c), b.input, b.result), 201);
+});
+
 camApi.get("/jobs/:id", async (c) => c.json(await getJob(c.env, c.req.param("id"))));
+
+/** The complete generate request that makes a stored job again (for browser mode). */
+camApi.post("/jobs/:id/prepare", async (c) => {
+  const input = await jobInputOf(c.env, c.req.param("id"));
+  const prepared = await prepareJob(c.env, await getConfig(c.env), who(c), input, "web");
+  // Stored parts are named by id, so the browser can send this same input back with its result.
+  return c.json({ input, request: prepared.request });
+});
+
+/** The complete render request for a stored job (for browser mode). */
+camApi.get("/jobs/:id/render-request", async (c) => {
+  const q = queryParams(c, z.object({ views: z.string().default("toolpath"), program: z.enum(["all", "interior", "exterior"]).default("all") }));
+  const views = q.views.split(",").filter((v): v is (typeof RENDER_VIEWS)[number] => (RENDER_VIEWS as readonly string[]).includes(v));
+  return c.json({ request: await renderRequest(c.env, c.req.param("id"), { views, program: q.program }) });
+});
 
 camApi.post("/jobs/:id/regenerate", async (c) => c.json(await regenerateJob(c.env, await getConfig(c.env), who(c), c.req.param("id")), 201));
 

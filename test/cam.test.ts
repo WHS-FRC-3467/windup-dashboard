@@ -127,7 +127,8 @@ describe("Windup CAM", () => {
       const meta = await call("GET", "/api/cam/meta", admin);
       expect(meta.status).toBe(200);
       expect(meta.data.ready).toBe(false);
-      expect(meta.data.missing).toHaveLength(2);
+      expect(meta.data.missing).toHaveLength(1); // the file store; without it nothing can run
+      expect(meta.data.mode).toBe("none");
       // Mentors are told it is not ready, but not the infrastructure details.
       expect((await call("GET", "/api/cam/meta", viewer)).data.missing).toEqual([]);
       const r = await call("POST", "/api/cam/jobs", admin, job());

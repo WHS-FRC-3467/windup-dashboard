@@ -1,5 +1,6 @@
 import { useEffect, useId, useState } from "react";
-import type { CamSettingsDto, WorkerDescribe } from "../../../../../src/apps/cam/types";
+import type { CamMeta, CamSettingsDto, WorkerDescribe } from "../../../../../src/apps/cam/types";
+import { callEngine } from "../engine";
 import { api, errorMessage } from "../../../api";
 import { Badge, ErrorBox, Loading, PageHeader, useApi, useFlash, useIsAdmin } from "../../../components";
 import { fmtDateTime } from "../../../format";
@@ -14,12 +15,12 @@ export function CamConfigPage() {
   return (
     <>
       <PageHeader title="Machine config" />
-      <WithCam>{() => <ConfigEditor />}</WithCam>
+      <WithCam>{(meta) => <ConfigEditor meta={meta} />}</WithCam>
     </>
   );
 }
 
-function ConfigEditor() {
+function ConfigEditor({ meta }: { meta: CamMeta }) {
   const { data, error, loading, reload, setData } = useApi<CamSettingsDto>(`${API}/settings`);
   const isAdmin = useIsAdmin();
   const flash = useFlash();
@@ -38,10 +39,18 @@ function ConfigEditor() {
   const dirty = yaml !== data.yaml;
   const summary = checked ?? data.summary;
 
+  /** Ask the generator what it reads in the text: on the server, or in this browser. */
+  async function describe(): Promise<WorkerDescribe> {
+    if (meta.mode !== "browser" || !meta.engine) return api<WorkerDescribe>(`${API}/settings/check`, { method: "POST", body: { yaml } });
+    const out = await callEngine<WorkerDescribe | { ok: false; error: string }>(meta.engine, "describe_config", { config_yaml: yaml });
+    if (!out.ok) throw new Error(out.error);
+    return out;
+  }
+
   async function check() {
     setBusy("check");
     try {
-      setChecked(await api<WorkerDescribe>(`${API}/settings/check`, { method: "POST", body: { yaml } }));
+      setChecked(await describe());
       flash.show("good", "The generator accepts this config. It is not saved yet.");
     } catch (e) {
       setChecked(null);
@@ -54,7 +63,9 @@ function ConfigEditor() {
   async function save() {
     setBusy("save");
     try {
-      const saved = await api<CamSettingsDto>(`${API}/settings`, { method: "PUT", body: { yaml } });
+      // In browser mode the generator's check runs here, and what it read is saved with the file.
+      const summary = meta.mode === "browser" ? await describe() : undefined;
+      const saved = await api<CamSettingsDto>(`${API}/settings`, { method: "PUT", body: { yaml, summary } });
       setData(saved);
       setChecked(null);
       flash.show("good", "Saved. New jobs use this config.");
@@ -161,7 +172,8 @@ function ConfigEditor() {
             <button type="button" className="btn" disabled={busy !== null || !yaml.trim()} onClick={check}>
               {busy === "check" ? "Checking…" : "Check"}
             </button>
-            <button type="button" className="btn btn-primary" disabled={busy !== null || !dirty} onClick={save}>
+            {/* Browser mode with no stored summary yet: saving again records what the generator reads. */}
+            <button type="button" className="btn btn-primary" disabled={busy !== null || !(dirty || (meta.mode === "browser" && !data.summary && !!yaml.trim()))} onClick={save}>
               {busy === "save" ? "Saving…" : "Save"}
             </button>
             {dirty && (

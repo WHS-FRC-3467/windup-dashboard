@@ -22,7 +22,7 @@ export function NotSetUp({ meta }: { meta: CamMeta }) {
         <strong>Windup CAM is not set up yet.</strong>
         {meta.missing.length > 0 ? (
           <>
-            <p className="small">Still missing on Cloudflare:</p>
+            <p className="small">Still missing:</p>
             <ul className="small">
               {meta.missing.map((m) => (
                 <li key={m}>{m}</li>

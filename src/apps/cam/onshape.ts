@@ -24,7 +24,8 @@ const SCOPE = "OAuth2Read";
 /** Refresh this long before the access token expires. */
 const REFRESH_SKEW_MS = 5 * 60_000;
 
-export const onshapeConfigured = (env: Env) => !!(env.ONSHAPE_CLIENT_ID && env.ONSHAPE_CLIENT_SECRET);
+/** Onshape import runs PenguinCAM's Onshape client in the windup-cam service, so it needs that service too. */
+export const onshapeConfigured = (env: Env) => !!(env.CAM && env.ONSHAPE_CLIENT_ID && env.ONSHAPE_CLIENT_SECRET);
 export const redirectUri = (env: Env) => `${env.PUBLIC_BASE_URL}/cam/x/onshape/callback`;
 
 function needConfigured(env: Env): void {

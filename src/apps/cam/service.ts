@@ -9,22 +9,38 @@ import type { WorkerError } from "./types";
 
 const ORIGIN = "https://windup-cam.internal";
 
+/**
+ * Where the CAM work is done:
+ *   "worker"  the windup-cam service does it (needs the CAM binding);
+ *   "browser" the signed-in person's own browser does it (./browser.ts), which needs only
+ *             the file store, so it works on Cloudflare's free plan;
+ *   "none"    there is no file store yet, so nothing can run.
+ */
+export type CamMode = "worker" | "browser" | "none";
+
+export function camMode(env: Env): CamMode {
+  if (!env.CAM_FILES) return "none";
+  return env.CAM ? "worker" : "browser";
+}
+
 /** What is missing before Windup CAM can run, in words an admin can act on. */
 export function camMissing(env: Env): string[] {
-  const missing: string[] = [];
-  if (!env.CAM) missing.push("the CAM service binding (CAM, the windup-cam Worker)");
-  if (!env.CAM_FILES) missing.push("the file store (KV namespace CAM_FILES)");
-  return missing;
+  return env.CAM_FILES ? [] : ["the file store (KV namespace CAM_FILES)"];
 }
 
 export const camReady = (env: Env) => camMissing(env).length === 0;
 
 export function notSetUp(env: Env): ApiError {
-  return new ApiError(503, "cam_not_set_up", `Windup CAM is not set up yet: missing ${camMissing(env).join(" and ")}. See docs/CAM_PLAN.md.`);
+  return new ApiError(503, "cam_not_set_up", `Windup CAM is not set up yet: missing ${camMissing(env).join(" and ") || "the CAM engine"}. See docs/CAM_PLAN.md.`);
+}
+
+/** For work only the windup-cam service can do (there is no browser to do it in). */
+export function needsService(what: string): ApiError {
+  return new ApiError(503, "cam_browser_mode", `${what} needs the windup-cam service, and this dashboard runs CAM in the browser instead. Do it from the Windup CAM pages in the dashboard.`);
 }
 
 function service(env: Env): Fetcher {
-  if (!env.CAM) throw notSetUp(env);
+  if (!env.CAM) throw env.CAM_FILES ? needsService("That") : notSetUp(env);
   return env.CAM;
 }
 

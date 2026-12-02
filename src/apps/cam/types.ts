@@ -112,8 +112,14 @@ export interface WorkerGenerate {
 // ---------------------------------------------------------------------------
 
 export interface CamMeta {
-  /** False until the CAM service binding and the file store exist (docs/CAM_PLAN.md). */
+  /** False until Windup CAM can run (docs/CAM_PLAN.md). */
   ready: boolean;
+  /** "worker": the windup-cam service generates. "browser": this browser does (see `engine`). */
+  mode: "worker" | "browser" | "none";
+  /** Browser mode: where the engine bundle is served from, and its version. */
+  engine: { version: string; base: string; worker: string } | null;
+  /** Whether Onshape import can be offered (it needs the windup-cam service). */
+  onshape: boolean;
   /** What is missing when not ready, for admins. */
   missing: string[];
   isAdmin: boolean;
@@ -176,6 +182,8 @@ export interface JobDto {
   cycleTimeSeconds: number | null;
   stock: { width: number; height: number } | null;
   source: JobSource;
+  /** Where the program was computed: the windup-cam service, or the maker's own browser. */
+  engine: "worker" | "browser";
   createdByName: string;
   createdAt: number;
   /** The settings the job ran with (inches), as stored for regeneration. */

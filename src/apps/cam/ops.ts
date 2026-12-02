@@ -13,7 +13,8 @@ import { ApiError } from "../../api/http";
 import { audit } from "../../auth/session";
 import { randomId } from "../../lib/crypto";
 import { uploadToDrive } from "../../google/drive";
-import { camCall, camCallOrThrow, camReady, notSetUp } from "./service";
+import { camCall, camCallOrThrow, camMode, needsService, notSetUp } from "./service";
+import { checkBrowserResult, engineBase, engineManifest } from "./browser";
 import type {
   CamMeta,
   CamSettingsDto,
@@ -105,6 +106,7 @@ interface JobRow {
   stock_width: number | null;
   stock_height: number | null;
   source: JobSource;
+  engine?: "worker" | "browser";
   created_by: string;
   created_by_name: string | null;
   created_at: number;
@@ -189,6 +191,7 @@ async function jobDtos(env: Env, rows: JobRow[]): Promise<JobDto[]> {
       cycleTimeSeconds: r.cycle_time_seconds,
       stock: r.stock_width !== null && r.stock_height !== null ? { width: r.stock_width, height: r.stock_height } : null,
       source: r.source,
+      engine: r.engine === "browser" ? "browser" : "worker",
       createdByName: displayName({ name: r.created_by_name }),
       createdAt: r.created_at,
       settings: parseJson<Record<string, unknown>>(r.settings, {}),
@@ -261,37 +264,67 @@ export async function getCamYaml(env: Env): Promise<string> {
   return row?.config_yaml ?? "";
 }
 
-/** The team config as the generator reads it (machines, materials, export defaults). */
+/** The summary stored with the saved config (what the generator read when it was saved). */
+async function storedSummary(env: Env): Promise<WorkerDescribe | null> {
+  const row = await env.DB.prepare("SELECT summary FROM cam_settings WHERE id = 1").first<{ summary: string | null }>();
+  return row?.summary ? parseJson<WorkerDescribe | null>(row.summary, null) : null;
+}
+
+/**
+ * The team config as the generator reads it (machines, materials, export defaults). With the
+ * windup-cam service it is asked afresh. In browser mode there is no generator here, so the
+ * summary stored at the last save is returned, and a `yaml` that is not the saved one cannot
+ * be checked.
+ */
 export async function describeConfig(env: Env, yaml?: string): Promise<WorkerDescribe> {
-  return camCallOrThrow<WorkerDescribe>(env, "/v1/config/describe", { config_yaml: yaml ?? (await getCamYaml(env)) });
+  if (camMode(env) === "worker") return camCallOrThrow<WorkerDescribe>(env, "/v1/config/describe", { config_yaml: yaml ?? (await getCamYaml(env)) });
+  if (yaml !== undefined) throw needsService("Checking a config on the server");
+  const summary = await storedSummary(env);
+  if (!summary) throw new ApiError(409, "no_config", "No machine config has been saved yet. Save one under Windup CAM, Machine config.");
+  return summary;
 }
 
 export async function getSettings(env: Env): Promise<CamSettingsDto> {
   const row = await env.DB.prepare("SELECT config_yaml, updated_by, updated_at FROM cam_settings WHERE id = 1").first<{ config_yaml: string; updated_by: string; updated_at: number }>();
   let summary: WorkerDescribe | null = null;
   let error: string | null = null;
-  if (camReady(env)) {
+  if (camMode(env) === "worker") {
     try {
       summary = await describeConfig(env, row?.config_yaml ?? "");
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
     }
+  } else {
+    summary = await storedSummary(env);
   }
   // updated_by is an email; show the part before the @ only.
   return { yaml: row?.config_yaml ?? "", updatedByName: row ? row.updated_by.split("@")[0] : null, updatedAt: row?.updated_at ?? null, summary, error };
 }
 
-/** Save the team CAM config. The generator must accept it first. Admins only (checked by callers). */
-export async function saveSettings(env: Env, who: Who, yaml: string): Promise<CamSettingsDto> {
+/**
+ * Save the team CAM config. Admins only (checked by callers). With the windup-cam service the
+ * generator must accept the file first. In browser mode the admin's browser has run the same
+ * check and sends its summary (`browserSummary`); the server stores both and cannot repeat it.
+ */
+export async function saveSettings(env: Env, who: Who, yaml: string, browserSummary?: WorkerDescribe): Promise<CamSettingsDto> {
   if (enc.encode(yaml).length > MAX_CONFIG_BYTES) throw new ApiError(400, "bad_request", "That config is over 256 KB.");
-  const summary = await describeConfig(env, yaml); // throws a 400 with the generator's reason
+  const mode = camMode(env);
+  let summary: WorkerDescribe;
+  if (mode === "worker") {
+    summary = await describeConfig(env, yaml); // throws a 400 with the generator's reason
+  } else if (mode === "browser") {
+    if (!browserSummary) throw new ApiError(400, "needs_check", "Check the config first. This dashboard runs the generator in the browser, so the check happens on the Machine config page before saving.");
+    summary = browserSummary;
+  } else {
+    throw notSetUp(env);
+  }
   const now = Date.now();
   await env.DB.prepare(
-    "INSERT INTO cam_settings (id, config_yaml, updated_by, updated_at) VALUES (1, ?1, ?2, ?3) ON CONFLICT(id) DO UPDATE SET config_yaml = ?1, updated_by = ?2, updated_at = ?3",
+    "INSERT INTO cam_settings (id, config_yaml, updated_by, updated_at, summary) VALUES (1, ?1, ?2, ?3, ?4) ON CONFLICT(id) DO UPDATE SET config_yaml = ?1, updated_by = ?2, updated_at = ?3, summary = ?4",
   )
-    .bind(yaml, who.email, now)
+    .bind(yaml, who.email, now, JSON.stringify(summary))
     .run();
-  await audit(env, who.email, "cam.settings", { bytes: yaml.length, machines: Object.keys(summary.machines), team: summary.team_number });
+  await audit(env, who.email, "cam.settings", { bytes: yaml.length, machines: Object.keys(summary.machines), team: summary.team_number, checkedBy: mode });
   return { yaml, updatedByName: who.email.split("@")[0], updatedAt: now, summary, error: null };
 }
 
@@ -325,6 +358,7 @@ export async function getPartDxf(env: Env, id: string): Promise<{ part: PartDto;
 
 /** Outline, size and hole/pocket counts of a DXF, from the generator. Nothing is stored. */
 export async function outlineOf(env: Env, dxf: string, name: string): Promise<WorkerOutline> {
+  if (camMode(env) !== "worker") throw needsService("Reading a DXF on the server");
   return camCallOrThrow<WorkerOutline>(env, "/v1/part/outline", { dxf, name, config_yaml: await getCamYaml(env) });
 }
 
@@ -476,13 +510,31 @@ function workerRequest<E extends Record<string, unknown>>(input: JobInput, parts
   };
 }
 
+interface ResolvedPart {
+  name: string;
+  dxf: string;
+  partId: string | null;
+  place_x: number;
+  place_y: number;
+  rotation: number;
+  mirror: boolean;
+}
+
+/** A job ready to generate: its parts as DXF text and the complete request for the generator. */
+export interface PreparedJob {
+  name: string;
+  resolved: ResolvedPart[];
+  /** The request for cam_core.generate (config, parts, settings, who and when). */
+  request: Record<string, unknown> & { mode: string; split: boolean; skim?: unknown; parts: unknown[] };
+}
+
 /**
- * Generate a job and store it: the parts (by content), the job record and its program(s).
- * Throws a 400 ApiError (code cam_rejected, extra.partErrors) when the generator refuses the
- * request; nothing is stored then.
+ * Turn a job request into the complete request for the generator: stored parts are read
+ * back as DXF text, and the team config, the maker's name and the time are filled in.
+ * Nothing is generated or stored.
  */
-export async function runJob(env: Env, cfg: AppConfig, who: Who, input: JobInput, source: JobSource): Promise<JobResult> {
-  if (!camReady(env)) throw notSetUp(env);
+export async function prepareJob(env: Env, cfg: AppConfig, who: Who, input: JobInput, source: JobSource): Promise<PreparedJob> {
+  if (camMode(env) === "none") throw notSetUp(env);
   if (!Array.isArray(input.parts) || !input.parts.length) throw new ApiError(400, "bad_request", "The job has no parts.");
   if (input.parts.length > MAX_JOB_PARTS) throw new ApiError(400, "bad_request", `A job can hold at most ${MAX_JOB_PARTS} parts.`);
 
@@ -515,8 +567,39 @@ export async function runJob(env: Env, cfg: AppConfig, who: Who, input: JobInput
       header_note: source === "claude" ? `Generated via Claude connector by ${person}, check the preview before running` : undefined,
     },
   );
-  const out = await camCall<WorkerGenerate>(env, "/v1/generate", request);
+  return { name, resolved, request };
+}
+
+/**
+ * Generate a job with the windup-cam service and store it: the parts (by content), the job
+ * record and its program(s). Throws a 400 ApiError (code cam_rejected, extra.partErrors)
+ * when the generator refuses the request; nothing is stored then.
+ */
+export async function runJob(env: Env, cfg: AppConfig, who: Who, input: JobInput, source: JobSource): Promise<JobResult> {
+  if (camMode(env) === "none") throw notSetUp(env);
+  if (camMode(env) !== "worker") throw needsService("Generating on the server");
+  const prepared = await prepareJob(env, cfg, who, input, source);
+  const out = await camCall<WorkerGenerate>(env, "/v1/generate", prepared.request);
   if (!out.ok) throw new ApiError(400, "cam_rejected", out.error, { partErrors: out.errors ?? [] });
+  return persistJob(env, cfg, who, source, "worker", prepared, out);
+}
+
+/**
+ * Browser mode: store a job whose program the signed-in person's browser computed from the
+ * request prepareJob gave it. The result is checked for shape, size and that it answers this
+ * request; it is never accepted while the windup-cam service is available.
+ */
+export async function storeBrowserJob(env: Env, cfg: AppConfig, who: Who, input: JobInput, result: unknown): Promise<JobResult> {
+  if (camMode(env) === "none") throw notSetUp(env);
+  if (camMode(env) !== "browser") throw new ApiError(409, "not_browser_mode", "This dashboard generates on the server; programs computed in a browser are not accepted.");
+  const prepared = await prepareJob(env, cfg, who, input, "web");
+  const out = checkBrowserResult(result, prepared.request);
+  return persistJob(env, cfg, who, "web", "browser", prepared, out);
+}
+
+async function persistJob(env: Env, cfg: AppConfig, who: Who, source: JobSource, engine: "worker" | "browser", prepared: PreparedJob, out: WorkerGenerate): Promise<JobResult> {
+  const { name, resolved } = prepared;
+  const request = prepared.request;
 
   // Store the parts. Sizes and feature counts come from the generator's answer when it gave them.
   const partIds: string[] = [];
@@ -538,8 +621,8 @@ export async function runJob(env: Env, cfg: AppConfig, who: Who, input: JobInput
   const settings = { ...stored, resolved: out.settings };
   const stmts: D1PreparedStatement[] = [
     env.DB.prepare(
-      `INSERT INTO cam_jobs (id, name, mode, machine_id, machine_name, material, output_units, split, skim, settings, warnings, cycle_time_seconds, stock_width, stock_height, source, created_by, created_by_name, created_at)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)`,
+      `INSERT INTO cam_jobs (id, name, mode, machine_id, machine_name, material, output_units, split, skim, settings, warnings, cycle_time_seconds, stock_width, stock_height, source, created_by, created_by_name, created_at, engine)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)`,
     ).bind(
       jobId,
       name,
@@ -559,6 +642,7 @@ export async function runJob(env: Env, cfg: AppConfig, who: Who, input: JobInput
       who.email,
       who.name,
       now,
+      engine,
     ),
   ];
   resolved.forEach((p, i) => {
@@ -585,7 +669,7 @@ export async function runJob(env: Env, cfg: AppConfig, who: Who, input: JobInput
     programs.push({ fileId, role: p.role, filename: safeFileName(p.filename, "program.nc"), gcode: p.gcode, cycleTime: p.cycle_time, cycleTimeSeconds: p.cycle_time_seconds });
   }
   await env.DB.batch(stmts);
-  await audit(env, who.email, "cam.job", { job: jobId, name, source, mode: out.mode, machine: out.settings.machine_id, units: out.output_units, split: out.split, parts: resolved.length });
+  await audit(env, who.email, "cam.job", { job: jobId, name, source, engine, mode: out.mode, machine: out.settings.machine_id, units: out.output_units, split: out.split, parts: resolved.length });
   await enforceLimit(env, cfg, jobId);
 
   return {
@@ -600,8 +684,8 @@ export async function runJob(env: Env, cfg: AppConfig, who: Who, input: JobInput
   };
 }
 
-/** Generate a stored job again from its parts and settings (a new job; the old one is kept). */
-export async function regenerateJob(env: Env, cfg: AppConfig, who: Who, jobId: string, source: JobSource = "web"): Promise<JobResult> {
+/** The job request that makes a stored job again, from its parts and settings. */
+export async function jobInputOf(env: Env, jobId: string): Promise<JobInput> {
   const job = await getJob(env, jobId);
   if (!job.canRegenerate) throw new ApiError(409, "parts_removed", "A part of this job no longer has its DXF, so it can't be generated again. Add the part again and make a new job.");
   const s = job.settings as Record<string, any>;
@@ -619,7 +703,12 @@ export async function regenerateJob(env: Env, cfg: AppConfig, who: Who, jobId: s
     tube: s.tube ? { height: s.tube.height, squareEnd: !!s.tube.square_end, cutToLength: !!s.tube.cut_to_length } : undefined,
     parts: job.parts.map((p) => ({ partId: p.partId, name: p.name, placeX: p.placeX, placeY: p.placeY, rotation: p.rotation, mirror: p.mirror })),
   };
-  return runJob(env, cfg, who, input, source);
+  return input;
+}
+
+/** Generate a stored job again with the windup-cam service (a new job; the old one is kept). */
+export async function regenerateJob(env: Env, cfg: AppConfig, who: Who, jobId: string, source: JobSource = "web"): Promise<JobResult> {
+  return runJob(env, cfg, who, await jobInputOf(env, jobId), source);
 }
 
 // ---------------------------------------------------------------------------
@@ -650,8 +739,14 @@ export async function saveToDrive(env: Env, cfg: AppConfig, who: Who, fileId: st
 export async function camMeta(env: Env, cfg: AppConfig, who: Who, missing: string[]): Promise<CamMeta> {
   const usage = await storageUsage(env);
   const row = await env.DB.prepare("SELECT 1 AS x FROM cam_settings WHERE id = 1").first();
+  const mode = camMode(env);
+  const manifest = mode === "browser" ? await engineManifest(env) : null;
+  if (mode === "browser" && !manifest) missing = [...missing, "the CAM engine bundle (build and upload it from the PenguinCAM repo: browser/README.md)"];
   return {
     ready: missing.length === 0,
+    mode,
+    engine: manifest ? { version: manifest.version, base: engineBase(manifest.version), worker: manifest.worker } : null,
+    onshape: mode === "worker" && !!(env.ONSHAPE_CLIENT_ID && env.ONSHAPE_CLIENT_SECRET),
     missing: who.role === "admin" ? missing : [],
     isAdmin: who.role === "admin",
     driveEnabled: driveEnabled(cfg),

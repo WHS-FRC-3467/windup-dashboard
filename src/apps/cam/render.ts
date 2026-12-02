@@ -9,7 +9,7 @@
 import type { Env } from "../../env";
 import type { AppConfig } from "../../config/schema";
 import { ApiError } from "../../api/http";
-import { camCallOrThrow } from "./service";
+import { camCallOrThrow, camMode, needsService } from "./service";
 import { findRender, getCamYaml, getJob, getPartDxf, jobPrograms, saveRender } from "./ops";
 
 export const RENDER_VIEWS = ["toolpath", "removal", "diff"] as const;
@@ -103,6 +103,35 @@ export async function renderJob(env: Env, cfg: AppConfig, jobId: string, options
     return { units: job.outputUnits, images: cached.map(({ view, png }) => ({ view, png })), summary: mergeSummaries(cached.map((c) => c.summary)) };
   }
 
+  if (camMode(env) !== "worker") throw needsService("Drawing a job on the server");
+  const request = await renderRequest(env, jobId, options);
+  const out = await camCallOrThrow<WorkerRender>(env, "/v1/render", request);
+
+  const images: RenderedImage[] = [];
+  const summaryBytes = enc.encode(JSON.stringify(out.summary));
+  for (const image of out.images) {
+    const png = fromBase64(image.png_base64);
+    images.push({ view: image.view, png });
+    const key = await cacheKey(image.view, options);
+    try {
+      await saveRender(env, cfg, jobId, key, `${job.name}_${image.view}.png`, png, "image/png");
+      await saveRender(env, cfg, jobId, `${key}:summary`, `${job.name}_${image.view}.json`, summaryBytes, "application/json");
+    } catch (e) {
+      console.error("cam: could not cache a render", e); // a cache miss next time, nothing worse
+    }
+  }
+  return { units: out.units, images, summary: out.summary };
+}
+
+/**
+ * The complete request for cam_render.render for a stored job: its program text, its parts
+ * and the team config. The windup-cam service draws from it, or, in browser mode, the
+ * engine in the person's browser does.
+ */
+export async function renderRequest(env: Env, jobId: string, options: RenderOptions): Promise<Record<string, unknown>> {
+  const views = [...new Set(options.views)];
+  if (!views.length) throw new ApiError(400, "bad_request", "Choose at least one view.");
+  const job = await getJob(env, jobId);
   const programs = await jobPrograms(env, jobId);
   if (!programs.length) throw new ApiError(410, "file_removed", "This job's program was removed to free space. Generate the job again to render it.");
   // Parts give the outline and what the diff compares against. A part whose DXF is gone is left out.
@@ -119,7 +148,7 @@ export async function renderJob(env: Env, cfg: AppConfig, jobId: string, options
   if (missingParts && views.includes("diff")) throw new ApiError(410, "file_removed", "A part of this job no longer has its DXF, so the program can't be compared with it. The toolpath and removal views still work.");
 
   const r = options.region;
-  const out = await camCallOrThrow<WorkerRender>(env, "/v1/render", {
+  return {
     programs: programs.map((p) => ({ role: p.file.role, gcode: p.gcode })),
     views,
     program: options.program ?? "all",
@@ -130,20 +159,5 @@ export async function renderJob(env: Env, cfg: AppConfig, jobId: string, options
     step: options.step,
     size: options.size,
     warnings: job.warnings,
-  });
-
-  const images: RenderedImage[] = [];
-  const summaryBytes = enc.encode(JSON.stringify(out.summary));
-  for (const image of out.images) {
-    const png = fromBase64(image.png_base64);
-    images.push({ view: image.view, png });
-    const key = await cacheKey(image.view, options);
-    try {
-      await saveRender(env, cfg, jobId, key, `${job.name}_${image.view}.png`, png, "image/png");
-      await saveRender(env, cfg, jobId, `${key}:summary`, `${job.name}_${image.view}.json`, summaryBytes, "application/json");
-    } catch (e) {
-      console.error("cam: could not cache a render", e); // a cache miss next time, nothing worse
-    }
-  }
-  return { units: out.units, images, summary: out.summary };
+  };
 }

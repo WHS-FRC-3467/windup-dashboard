@@ -16,6 +16,17 @@ Windup Dashboard Worker (this repo)        sign-in, roles, storage, Drive, Claud
 windup-cam Worker (Python)                 stateless: DXF + settings in, G-code out
 ```
 
+## Two ways to run it
+
+| Mode | Who generates | Needs | Chosen when |
+|---|---|---|---|
+| **Browser** | The signed-in person's own browser (the generator in Pyodide) | Only the `CAM_FILES` KV namespace. Works on Cloudflare's free plan. | `CAM_FILES` is bound and `CAM` is not |
+| **Service** | The windup-cam Worker | `CAM_FILES` and the `CAM` service binding. Workers Paid (generation needs more than the free plan's 10 ms of CPU). | Both are bound |
+
+The diagram above is service mode. Browser mode is described under "Browser mode" below. The
+wizard, history, storage, Drive save and the machine config work in both. **Onshape import and
+the Claude connector's generate and render tools need service mode.**
+
 ## What is in this repo
 
 | Path | What it is |
@@ -24,13 +35,17 @@ windup-cam Worker (Python)                 stateless: DXF + settings in, G-code 
 | `src/apps/cam/ops.ts` | Parts, jobs, file bodies, size-based cleanup, Drive, the team CAM config |
 | `src/apps/cam/api.ts` | `/api/cam`: meta, settings, parts, jobs, files |
 | `src/apps/cam/pages.ts` | `/cam/x`: the wizard page and the calls the wizard makes |
-| `src/apps/cam/service.ts` | Client for the windup-cam Worker |
+| `src/apps/cam/service.ts` | Client for the windup-cam Worker, and which mode the app is in |
+| `src/apps/cam/browser.ts` | Browser mode: serves the engine bundle, the page that starts it, and checks what the browser computed |
+| `dashboard/public/cam-boot.js` | Browser mode: starts the engine in the wizard page and answers the wizard's generate calls with it |
+| `dashboard/src/apps/cam/engine.ts` | Browser mode: the engine for the React pages (config check, review, generate again) |
 | `src/apps/cam/onshape.ts` | Onshape: connect an account (OAuth), encrypted token storage, import, the panel page |
 | `src/apps/cam/mcp.ts` | `cam_*` tools for the Claude connector |
 | `src/apps/cam/types.ts` | DTOs and the windup-cam JSON contract |
 | `dashboard/src/apps/cam/` | Pages: New job (the wizard, in a frame), History, a job, Machine config |
 | `migrations/0016_cam.sql` | `cam_parts`, `cam_jobs`, `cam_job_parts`, `cam_files`, `cam_settings` |
 | `migrations/0017_cam_onshape.sql` | `cam_onshape_tokens` |
+| `migrations/0018_cam_browser_engine.sql` | `cam_jobs.engine`, `cam_settings.summary` |
 
 ## How it works
 
@@ -46,6 +61,39 @@ windup-cam Worker (Python)                 stateless: DXF + settings in, G-code 
   it before it is saved, and the save is audited.
 - **Export options** come from the generator: millimeter output for machines whose profile
   says so, split export (interior file, then exterior file) and an optional skim pass.
+
+### Browser mode
+
+With no windup-cam service, the CAM work runs on the mentor's own computer, in the browser
+tab. The engine is the same Python the service runs, loaded into Pyodide in a web worker. It
+is built in the PenguinCAM repo (`browser/`) as a bundle of about 22 MB that includes the
+Python runtime and every package, so the page loads nothing from any other site. The bundle
+lives in `CAM_FILES` under `bundle/<file>` and is served to signed-in staff from
+`/cam/x/engine/<version>/`. The first visit downloads it; after that the browser caches it and
+the engine starts in a few seconds.
+
+How a job is made:
+
+1. The wizard posts its form as usual. `cam-boot.js` sends it to `POST /cam/x/prepare/job`,
+   where the server reads the files and returns one complete request for the generator: the
+   DXF text, the team config, the maker's name and the time.
+2. The engine in the browser runs that request. Nothing is uploaded for this step.
+3. The result goes to `POST /cam/x/store-job`. The server checks it and stores the parts, the
+   job and its programs exactly as in service mode. Downloads, the zip, Drive and History work
+   the same.
+
+**What the server checks, and what it cannot.** A result must have the generator's shape, one
+or two programs with the roles the job asked for, plain ASCII G-code that ends with `M30`, and
+sane sizes; anything else is refused and nothing is stored. The server cannot confirm that a
+program is what the generator makes from the stored DXF, because it does not run the
+generator. Jobs made this way are stored with `engine = "browser"` and say so on the job page.
+Every route is staff-only, so this trusts mentors' own computers, not the public. Results
+computed in a browser are **refused** whenever the windup-cam service is bound.
+
+The machine config is checked by the admin's browser before saving, and what the generator
+read is stored with it (`cam_settings.summary`) so pages and connector tools can show machines
+and materials without a generator. The review pictures on a job page are drawn by the browser
+from the stored program text and are not cached.
 
 ### Onshape
 
@@ -94,6 +142,24 @@ everything returned to Claude use the person's display name.
 
 Nothing below has been done yet. Until it is, the app's pages say "not set up".
 
+### On the free plan (browser mode)
+
+1. **Create the file store:** `npx wrangler kv namespace create CAM_FILES`.
+2. **Uncomment only the `[[kv_namespaces]] CAM_FILES` block** in `wrangler.toml`, with the id
+   from step 1. Leave the `[[services]] CAM` block commented out.
+3. **Upload the engine bundle.** In the PenguinCAM repo:
+   `python browser/build_browser.py --kv`, then
+   `npx wrangler kv bulk put browser/dist/kv-bulk.json --namespace-id <id> --remote`.
+   Repeat this whenever the generator changes; the job pages show the engine version.
+4. Merge and deploy, then **switch the app on:** Settings → Hub apps → Windup CAM.
+5. **Paste the team config** under Windup CAM → Machine config, press Check, then Save.
+6. Optional: the Drive folder (step 7 below). Then the machine check (step 8 below).
+
+Going to service mode later is steps 1 and 3 below: deploy windup-cam and uncomment the
+`CAM` binding. Nothing else changes, and the stored jobs stay.
+
+### With the windup-cam service (Workers Paid)
+
 1. **Deploy windup-cam.** In `WHS-FRC-3467/PenguinCAM`, run the "Deploy Windup CAM Worker"
    workflow (it needs `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` secrets there, and the
    account on Workers Paid: generation needs more CPU than the free plan's 10 ms).
@@ -118,8 +184,11 @@ Nothing below has been done yet. Until it is, the app's pages say "not set up".
 
 ## Local preview
 
-In the PenguinCAM repo: `cd worker`, then follow its README to run `wrangler dev --port 8799`.
-Here: `npm run dev:cam`. That writes `wrangler.cam-dev.toml` (git-ignored: `wrangler.toml` plus
+Browser mode: `npm run dev:cam:browser`, after loading the bundle into the local KV store with
+`npx wrangler kv bulk put <PenguinCAM>/browser/dist/kv-bulk.json --binding CAM_FILES --local -c wrangler.cam-dev.toml`.
+
+Service mode: in the PenguinCAM repo, `cd worker`, then follow its README to run
+`wrangler dev --port 8799`. Here: `npm run dev:cam`. That writes `wrangler.cam-dev.toml` (git-ignored: `wrangler.toml` plus
 the two bindings) and starts `wrangler dev` with it; the `CAM` binding connects to the other
 local Worker. Then follow "Local preview" in `AGENTS.md` for the seeded admin cookie, switch
 the app on in Settings, and open `/cam`.
@@ -140,7 +209,10 @@ work zero, the tool in the spindle or the stock on the table.
 ## Claude connector
 
 `cam_*` tools, off by default (`mcp.apps.cam.enabled`); the ones that change data also need
-`mcp.apps.cam.write` and an admin.
+`mcp.apps.cam.write` and an admin. In browser mode the tools that only read stored data work
+(machines, config, parts, jobs and their G-code); `cam_generate`, `cam_render_job`,
+`cam_load_part_dxf`, `cam_load_part_onshape` and `cam_update_settings` answer that they need
+the windup-cam service, because Claude has no browser to run the engine in.
 
 | Tool | Access | Does |
 |---|---|---|

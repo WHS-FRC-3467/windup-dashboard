@@ -1,6 +1,8 @@
-import { useState } from "react";
-import type { JobDto } from "../../../../src/apps/cam/types";
-import { ErrorBox, Loading, useApi } from "../../components";
+import { useEffect, useState } from "react";
+import type { CamMeta, JobDto } from "../../../../src/apps/cam/types";
+import { api, errorMessage } from "../../api";
+import { ErrorBox, Loading } from "../../components";
+import { callEngine, onEngineProgress } from "./engine";
 import { API } from "./shared";
 
 type View = "toolpath" | "removal" | "diff";
@@ -11,34 +13,106 @@ const VIEWS: { id: View; label: string; note: string }[] = [
   { id: "diff", label: "Compare with the DXF", note: "Red: material removed inside the part. Yellow: material left in a hole or pocket (a contoured pocket's slug is yellow by design)." },
 ];
 
+interface Summary {
+  warnings?: string[];
+  deepest_z?: number;
+  tab_moves?: number;
+  skim_depth?: number | null;
+  travel_outside_envelope?: number | null;
+  diff?: { worst_over_cut: number; over_cut_area: number };
+  uncut_edges?: { feature: string; part: string; longest_uncut: number; uncut_stretches: number }[];
+}
+
 interface Review {
   units: "inch" | "mm";
-  summary: {
-    warnings?: string[];
-    deepest_z?: number;
-    tab_moves?: number;
-    skim_depth?: number | null;
-    travel_outside_envelope?: number | null;
-    diff?: { worst_over_cut: number; over_cut_area: number };
-    uncut_edges?: { feature: string; part: string; longest_uncut: number; uncut_stretches: number }[];
-    operations?: { name: string; part: string | null; file: string; deepest_z: number; cut_feeds: number[]; straight_plunges: number }[];
-  };
+  summary: Summary;
+}
+
+interface EngineRender {
+  ok: boolean;
+  error?: string;
+  units: "inch" | "mm";
+  images: { view: View; png_base64: string }[];
+  summary: Summary;
 }
 
 /**
- * Pictures and numbers for checking a job before it is run. They are drawn by the generator
- * from the stored program text, the same ones the Claude connector's cam_render_job returns.
+ * Pictures and numbers for checking a job before it is run, drawn by the generator from the
+ * stored program text. With the windup-cam service they come from the server (the same ones
+ * the Claude connector's cam_render_job returns); in browser mode this tab's engine draws
+ * them from the same stored text.
  */
-export function JobReview({ job }: { job: JobDto }) {
+export function JobReview({ job, meta }: { job: JobDto; meta: CamMeta }) {
   const [open, setOpen] = useState(false);
   const [view, setView] = useState<View>("toolpath");
   const [program, setProgram] = useState<"all" | "interior" | "exterior">("all");
-  const [failed, setFailed] = useState<string | null>(null);
-  const review = useApi<Review>(open ? `${API}/jobs/${encodeURIComponent(job.id)}/review` : null);
+  const [picture, setPicture] = useState<{ key: string; src: string } | null>(null);
+  const [pictureError, setPictureError] = useState<string | null>(null);
+  const [review, setReview] = useState<Review | null>(null);
+  const [reviewError, setReviewError] = useState<string | null>(null);
+  const [progress, setProgress] = useState("");
+  const [tick, setTick] = useState(0);
+  const browser = meta.mode === "browser" && !!meta.engine;
   const hasFiles = job.files.some((f) => f.kind === "gcode" && f.hasFile);
   const current = VIEWS.find((v) => v.id === view)!;
-  const u = review.data?.units === "mm" ? "mm" : "in";
-  const s = review.data?.summary;
+  const shownProgram = view === "diff" ? "all" : program;
+  const key = `${view}-${shownProgram}`;
+  const jobPath = `${API}/jobs/${encodeURIComponent(job.id)}`;
+
+  useEffect(() => (browser ? onEngineProgress(setProgress) : undefined), [browser]);
+
+  // The checks: always from the diff of the whole job.
+  useEffect(() => {
+    if (!open) return;
+    let live = true;
+    setReviewError(null);
+    (async () => {
+      try {
+        if (!browser) {
+          const out = await api<Review>(`${jobPath}/review`);
+          if (live) setReview(out);
+          return;
+        }
+        const { request } = await api<{ request: unknown }>(`${jobPath}/render-request?views=diff`);
+        const out = await callEngine<EngineRender>(meta.engine!, "render", request);
+        if (!out.ok) throw new Error(out.error ?? "The checks could not be run.");
+        if (live) setReview({ units: out.units, summary: out.summary });
+      } catch (e) {
+        if (live) setReviewError(errorMessage(e));
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [open, browser, jobPath, tick]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // The picture for the chosen view.
+  useEffect(() => {
+    if (!open) return;
+    setPictureError(null);
+    if (!browser) {
+      setPicture({ key, src: `${jobPath}/render?view=${view}&program=${shownProgram}` });
+      return;
+    }
+    let live = true;
+    setPicture(null);
+    (async () => {
+      try {
+        const { request } = await api<{ request: unknown }>(`${jobPath}/render-request?views=${view}&program=${shownProgram}`);
+        const out = await callEngine<EngineRender>(meta.engine!, "render", request);
+        if (!out.ok || !out.images[0]) throw new Error(out.error ?? "This view could not be drawn.");
+        if (live) setPicture({ key, src: `data:image/png;base64,${out.images[0].png_base64}` });
+      } catch (e) {
+        if (live) setPictureError(errorMessage(e));
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [open, browser, jobPath, key]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const u = review?.units === "mm" ? "mm" : "in";
+  const s = review?.summary;
 
   return (
     <section className="card">
@@ -50,20 +124,20 @@ export function JobReview({ job }: { job: JobDto }) {
           <button type="button" className="btn btn-small btn-primary" onClick={() => setOpen(true)}>
             Show the toolpath and checks
           </button>{" "}
-          <span className="muted small">Drawn from the stored program, so it shows what the machine will run.</span>
+          <span className="muted small">Drawn from the stored program, so it shows what the machine will run{browser ? ". The drawing is done on this computer." : "."}</span>
         </p>
       ) : (
         <>
           <div className="toolbar" role="group" aria-label="View">
             {VIEWS.map((v) => (
-              <button key={v.id} type="button" className={`btn btn-small${view === v.id ? " btn-primary" : ""}`} aria-pressed={view === v.id} onClick={() => (setView(v.id), setFailed(null))}>
+              <button key={v.id} type="button" className={`btn btn-small${view === v.id ? " btn-primary" : ""}`} aria-pressed={view === v.id} onClick={() => setView(v.id)}>
                 {v.label}
               </button>
             ))}
             {job.split && view !== "diff" && (
               <label className="inline-field">
                 File
-                <select value={program} onChange={(e) => (setProgram(e.target.value as typeof program), setFailed(null))}>
+                <select value={program} onChange={(e) => setProgram(e.target.value as typeof program)}>
                   <option value="all">Both</option>
                   <option value="interior">1: interior</option>
                   <option value="exterior">2: exterior</option>
@@ -72,24 +146,25 @@ export function JobReview({ job }: { job: JobDto }) {
             )}
           </div>
           <p className="muted small">{current.note}</p>
-          {failed ? (
-            <ErrorBox message={failed} />
-          ) : (
+          {pictureError ? (
+            <ErrorBox message={pictureError} />
+          ) : picture && picture.key === key ? (
             <img
               className="cam-render"
-              key={`${view}-${program}`}
               alt={`${current.label} of ${job.name}`}
-              src={`${API}/jobs/${encodeURIComponent(job.id)}/render?view=${view}&program=${view === "diff" ? "all" : program}`}
-              onError={() => setFailed("This view could not be drawn. If a part's DXF was removed to free space, the comparison is not available.")}
+              src={picture.src}
+              onError={() => setPictureError("This view could not be drawn. If a part's DXF was removed to free space, the comparison is not available.")}
             />
+          ) : (
+            <Loading label={progress || "Drawing…"} />
           )}
 
           <h3>Checks</h3>
-          {review.loading && !review.data ? (
-            <Loading label="Simulating…" />
-          ) : review.error ? (
-            <ErrorBox message={review.error} onRetry={review.reload} />
-          ) : s ? (
+          {reviewError ? (
+            <ErrorBox message={reviewError} onRetry={() => setTick((t) => t + 1)} />
+          ) : !s ? (
+            <Loading label={progress || "Simulating…"} />
+          ) : (
             <>
               {(s.warnings ?? []).length > 0 ? (
                 <div className="alert alert-warn" role="alert">
@@ -134,7 +209,7 @@ export function JobReview({ job }: { job: JobDto }) {
               </dl>
               <p className="muted small">These checks compare the program with the drawing. They do not check work holding, the work zero, the tool in the spindle or the stock on the table.</p>
             </>
-          ) : null}
+          )}
         </>
       )}
     </section>
