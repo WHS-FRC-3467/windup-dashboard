@@ -316,6 +316,11 @@ export function HelpPage() {
           <dd>The scheduled length of every event the person checked in to. All-day events count a set number of hours per day (for example 8).</dd>
           <dt>Attendance</dt>
           <dd>Check-ins divided by the past posted events they were expected at, counted from when they first used the bot.</dd>
+          <dt>Not productive</dt>
+          <dd>
+            How many check-ins an admin marked <Ui>Not productive</Ui> on an event page. The person still counts as checked in (and as attending), but that
+            event gives them no hours. Students don't see the mark. To undo it, click <Ui>Mark productive</Ui>.
+          </dd>
         </dl>
         <p>
           To get hours for a date range (for awards or letters), set <Ui>Hours from</Ui> and <Ui>to</Ui>, then click <Ui>Download hours CSV</Ui>. It opens in

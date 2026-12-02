@@ -100,7 +100,13 @@ export async function loadUsers(env: Env, ids?: Iterable<string>): Promise<(id: 
 
 export function checkinInfo(r: CheckinRow | undefined): CheckinInfo | null {
   if (!r) return null;
-  return { at: r.checked_in_at, late: !!r.late, method: r.method, byEmail: r.by_email };
+  return {
+    at: r.checked_in_at,
+    late: !!r.late,
+    method: r.method,
+    byEmail: r.by_email,
+    notProductive: r.not_productive_by ? { by: r.not_productive_by, at: r.not_productive_at ?? null } : null,
+  };
 }
 
 export function slipInfo(r: SlipRow | undefined): SlipInfo | null {
@@ -287,7 +293,8 @@ export interface PeopleStatsResult {
 }
 
 /**
- * Hours = sum of scheduled length (end − start) of checked-in, non-cancelled events whose type counts_for_hours.
+ * Hours = sum of scheduled length (end − start) of checked-in, non-cancelled events whose type counts_for_hours,
+ * except check-ins an admin marked "Not Productive" (those still count as check-ins and as attended).
  * Check-ins = check-ins at non-cancelled events.
  * Attendance rate = eligible events attended ÷ eligible events, where an event is eligible for a person if it is
  * published, not cancelled, already started, its type counts_for_hours, the person is an expected responder of the
@@ -356,6 +363,7 @@ export async function computePeopleStats(env: Env, cfg: AppConfig, opts: StatsOp
       attending: 0,
       checkins: 0,
       hours: 0,
+      notProductive: 0,
       eligibleEvents: 0,
       attendedEligible: 0,
       attendanceRate: null,
@@ -376,8 +384,11 @@ export async function computePeopleStats(env: Env, cfg: AppConfig, opts: StatsOp
       const cancelled = ev.status === "cancelled";
       // Cancelled events keep their check-in rows (reinstating restores them) but count for nothing.
       if (c && !cancelled) s.checkins++;
+      // "Not Productive" (admin mark): still checked in and attended, but no hours for this event.
+      const notProductive = !!c?.not_productive_by;
+      if (notProductive && !cancelled) s.notProductive++;
       const counts = !!t?.counts_for_hours && !cancelled;
-      const hrs = c && counts ? creditedHours(cfg, ev) : 0;
+      const hrs = c && counts && !notProductive ? creditedHours(cfg, ev) : 0;
       s.hours += hrs;
       const eligible =
         counts &&

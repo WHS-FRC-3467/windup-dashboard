@@ -64,6 +64,9 @@ export interface CheckinInfo {
   late: boolean;
   method: "qr" | "manual";
   byEmail: string | null;
+  /** Marked "Not Productive" by an admin: still checked in, but the event credits no hours.
+   *  Staff API only; the student API always sends null (students never see the mark). */
+  notProductive: { by: string | null; at: number | null } | null;
 }
 
 export interface SlipInfo {
@@ -161,6 +164,8 @@ export interface PersonStats {
   attending: number;
   checkins: number;
   hours: number;
+  /** Check-ins (non-cancelled events) an admin marked "Not Productive"; they credit no hours. */
+  notProductive: number;
   eligibleEvents: number;
   attendedEligible: number;
   /** 0..1, or null when there are no eligible events yet. */

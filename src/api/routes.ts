@@ -224,6 +224,21 @@ apiRoutes.delete("/events/:id/checkins/:userId", async (c) => {
   return c.json({ ok: true, removed: r.meta.changes > 0 });
 });
 
+// Admins only: mark a check-in "Not Productive" (still checked in, but no hours for this event), or clear the mark.
+const NotProductiveBody = z.object({ notProductive: z.boolean() });
+apiRoutes.put("/events/:id/checkins/:userId/not-productive", requireAdmin, async (c) => {
+  const user = c.get("user")!;
+  const { id, userId } = c.req.param();
+  const { notProductive } = await jsonBody(c, NotProductiveBody);
+  await loadEvent(c, id);
+  const r = await c.env.DB.prepare("UPDATE checkins SET not_productive_by = ?3, not_productive_at = ?4 WHERE event_id = ?1 AND user_id = ?2")
+    .bind(id, userId, notProductive ? user.email : null, notProductive ? Date.now() : null)
+    .run();
+  if (r.meta.changes === 0) throw new ApiError(400, "not_checked_in", "Only someone who checked in can be marked Not Productive.");
+  await audit(c.env, user.email, notProductive ? "checkin_not_productive" : "checkin_not_productive_undo", { eventId: id, userId });
+  return c.json({ ok: true, notProductive });
+});
+
 const SlipBody = z.object({
   status: z.enum(["submitted", "verified", "rejected"]),
   note: z.string().max(1000).optional(),

@@ -75,6 +75,9 @@ export interface CheckinRow {
   method: "qr" | "manual";
   late: number;
   by_email: string | null;
+  /** Admin who marked this check-in "Not Productive" (no hours for the event); null/absent = not marked. */
+  not_productive_by?: string | null;
+  not_productive_at?: number | null;
 }
 
 export interface SlipRow {

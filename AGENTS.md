@@ -131,6 +131,11 @@ and `npm run build`; these are exactly what the deploy workflow runs.
   `src/google/calendarEdit.ts`, domain-wide delegation as `act_as`; the only calendar write the bot
   makes), and calls every app's `onEventCancelled`. Anything that counts attendance must
   skip `status = 'cancelled'` events (check-in rows are kept so reinstating restores them).
+- **Not Productive** → an admin can mark a check-in Not Productive on the event page
+  (`PUT /api/events/:id/checkins/:userId/not-productive`, columns `checkins.not_productive_by/_at`).
+  The person stays checked in and attended, but the event credits **no hours**; hours are counted only
+  in `computePeopleStats` (`src/api/data.ts`), so new hour totals must go through it. The mark is
+  staff-only: the student API sends `notProductive: null`. Undoing the check-in removes the mark.
 - **Config flow** → Settings page saves to D1 (applies immediately) **and commits
   `config/config.yaml` to GitHub**, which triggers a deploy. Editing the YAML in the repo works
   too; on deploy the bundled file replaces the active config if its hash changed.
