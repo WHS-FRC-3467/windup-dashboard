@@ -211,6 +211,7 @@ describe("polite fetcher", () => {
     expect(vendorForSku("WCP-2114", vendors)).toBe("wcp");
     expect(vendorForSku("  am-0028", vendors)).toBe("andymark");
     expect(vendorForSku("REV-21-1650", vendors)).toBe("rev");
+    expect(vendorForSku("TTB-0123", vendors)).toBe("thriftybot");
     expect(vendorForSku("am-", vendors)).toBeNull();
     expect(vendorForSku("amp", vendors)).toBeNull();
     expect(vendorForSku("Kraken X60", vendors)).toBeNull();

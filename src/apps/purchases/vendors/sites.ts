@@ -25,7 +25,7 @@ export const VENDORS: readonly VendorSite[] = [
   { key: "rev", name: "REV Robotics", platform: "rev", hosts: ["revrobotics.com"], vendordiffSlug: "rev", skuPrefixes: ["rev-"] },
   { key: "sds", name: "Swerve Drive Specialties", platform: "shopify", hosts: ["swervedrivespecialties.com"], vendordiffSlug: "sds" },
   { key: "swyft", name: "Swyft Robotics", platform: "shopify", hosts: ["shop.swyftrobotics.com", "swyftrobotics.com"], vendordiffSlug: "swyft" },
-  { key: "thriftybot", name: "The Thrifty Bot", platform: "shopify", hosts: ["thethriftybot.com"], vendordiffSlug: "thriftybot" },
+  { key: "thriftybot", name: "The Thrifty Bot", platform: "shopify", hosts: ["thethriftybot.com"], vendordiffSlug: "thriftybot", skuPrefixes: ["ttb-"] },
   { key: "wcp", name: "WCP", platform: "shopify", hosts: ["wcproducts.com"], vendordiffSlug: "wcp", skuPrefixes: ["wcp-"] },
 ];
 
