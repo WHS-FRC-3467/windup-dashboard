@@ -16,6 +16,13 @@ export { VENDORS, vendorByKey, vendorOfUrl, historyUrl, cartPermalink, resolveVe
 
 const HOUR = 3_600_000;
 
+/**
+ * Cache key version. Bump it when what we read from a vendor (or how we read it) changes, so rows
+ * saved by older code are never served, not even as the "vendor is busy" fallback (kept 7 days).
+ * v2: SKU search fields + preorder stock (currentlyNotInStock).
+ */
+const CACHE_V = "v2";
+
 export async function vendorList(env: Env): Promise<VendorInfo[]> {
   const now = Date.now();
   return Promise.all(VENDORS.map(async (v) => vendorInfo(v, await hostAvailable(env, v.platform === "rev" ? REV_FEED_HOST : apiHost(v), now))));
@@ -65,7 +72,7 @@ export async function searchVendor(env: Env, cfg: AppConfig | undefined, vendorK
       const results = searchRevProducts(revProducts(feed.value, feed.fetchedAt, feed.stale), q).map(revHit);
       return { results, stale: feed.stale, note: feed.stale ? ageNote(v, feed.fetchedAt, now) : null };
     }
-    const r = await cached<SearchHit[]>(env, v.key, `search:${q}`, () => searchShopify(env, cfg, v, q, opts.timeoutMs));
+    const r = await cached<SearchHit[]>(env, v.key, `search:${CACHE_V}:${q}`, () => searchShopify(env, cfg, v, q, opts.timeoutMs));
     let results = r?.value ?? [];
     if (!results.length && SKU_LIKE.test(q)) {
       // Some stores hide parts from their search (WCP's "reference only" pages) but still name
@@ -98,7 +105,7 @@ export async function productFor(
   }
   const handle = by.handle ?? (by.url ? handleOfUrl(new URL(by.url)) : null);
   if (!handle) return null;
-  const r = await cached<ProductDto>(env, v.key, `product:${handle}`, () => productShopify(env, cfg, v, handle, opts.timeoutMs), { ttlMs: opts.fresh ? 5 * 60_000 : HOUR });
+  const r = await cached<ProductDto>(env, v.key, `product:${CACHE_V}:${handle}`, () => productShopify(env, cfg, v, handle, opts.timeoutMs), { ttlMs: opts.fresh ? 5 * 60_000 : HOUR });
   if (!r) return null;
   return { ...r.value, fetchedAt: r.fetchedAt, stale: r.stale };
 }

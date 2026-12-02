@@ -19,7 +19,7 @@ import { parseProductPage, isPublicUrl, storeNameForHost } from "../src/apps/pur
 import { cartPermalink, vendorByKey, vendorOfUrl, storeKey, historyUrl, VENDORS, vendorInfo } from "../src/apps/purchases/vendors/sites";
 import { vendorForSku } from "../dashboard/src/apps/purchases/logic";
 import { takeToken, vendorFetch, VendorBusy, VendorError, cached, looksLikeChallenge } from "../src/apps/purchases/vendors/fetcher";
-import { searchVendor } from "../src/apps/purchases/vendors/index";
+import { productFor, searchVendor } from "../src/apps/purchases/vendors/index";
 import { allocate } from "../src/apps/purchases/spending";
 import { requestStatus, seasonFor, guessCarrier } from "../src/apps/purchases/db";
 import { parseTrackInfo, refreshShipments } from "../src/apps/purchases/tracking";
@@ -204,6 +204,21 @@ describe("polite fetcher", () => {
     seen.length = 0;
     expect((await searchVendor(env, testConfig(), "wcp", "needle bearing")).results).toEqual([]);
     expect(seen.some((u) => u.includes("graphql.json"))).toBe(false);
+  });
+
+  it("never serves products cached by older code", async () => {
+    // A row the previous release saved: preorder shown as in stock.
+    const old = { vendorKey: "wcp", vendorName: "WCP", handle: "wcp-3001", name: "Old", url: null, imageUrl: null, variants: [{ variantId: "1", sku: "WCP-3001", label: null, priceCents: 299, inStock: true }], historyUrl: null, fetchedAt: Date.now(), stale: false };
+    await cached(env, "wcp", "product:wcp-3001", async () => old);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        json({ data: { product: { id: "gid://shopify/Product/3", title: "Fresh", handle: "wcp-3001", featuredImage: null, variants: { nodes: [{ id: "gid://shopify/ProductVariant/1", title: "Default Title", sku: "WCP-3001", price: { amount: "2.99" }, availableForSale: true, currentlyNotInStock: true }] } } } }),
+      ),
+    );
+    const p = await productFor(env, testConfig(), "wcp", { handle: "wcp-3001" });
+    expect(p?.name).toBe("Fresh");
+    expect(p?.variants[0].inStock).toBe(false);
   });
 
   it("picks the store from a SKU prefix", () => {
