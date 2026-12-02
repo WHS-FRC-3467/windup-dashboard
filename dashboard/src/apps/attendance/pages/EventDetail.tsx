@@ -385,6 +385,7 @@ export function EventDetailPage() {
                     <th scope="col">Name</th>
                     <th scope="col">Responded</th>
                     <th scope="col">Check-in</th>
+                    <th scope="col">Productivity</th>
                     {ev.slipRequired && <th scope="col">Permission slip</th>}
                   </tr>
                 </thead>
@@ -468,31 +469,35 @@ function PersonRow(props: {
             </Badge>
             {p.checkin.late && <Badge tone="warn">Late</Badge>}
             {p.checkin.method === "manual" && <Badge>Manual</Badge>}
-            {np && (
-              <Badge tone="bad" title={`No hours for this event${np.by ? `. Marked by ${np.by}` : ""}${np.at ? ` · ${fmtDateTime(np.at)}` : ""}`}>
-                Not productive
-              </Badge>
-            )}
             {canUndo && (
               <button type="button" className="btn-link small" disabled={busy} onClick={props.onUndo} aria-label={`Undo ${p.name}'s check-in`}>
                 Undo
-              </button>
-            )}
-            {admin && (
-              <button
-                type="button"
-                className="btn-link small"
-                disabled={busy}
-                onClick={() => props.onNotProductive(!np)}
-                aria-label={np ? `Undo Not Productive for ${p.name}` : `Mark ${p.name} Not Productive`}
-              >
-                {np ? "Mark productive" : "Not productive"}
               </button>
             )}
           </span>
         ) : canCheckIn && !cancelled ? (
           <button type="button" className="btn btn-small" disabled={busy} onClick={props.onCheckIn} aria-label={`Check in ${p.name}`}>
             Check in
+          </button>
+        ) : (
+          <span className="muted">—</span>
+        )}
+      </td>
+      <td>
+        {np ? (
+          <span className="badges">
+            <Badge tone="bad" title={`No hours for this event${np.by ? `. Marked by ${np.by}` : ""}${np.at ? ` · ${fmtDateTime(np.at)}` : ""}`}>
+              Not productive
+            </Badge>
+            {admin && (
+              <button type="button" className="btn btn-small" disabled={busy} onClick={() => props.onNotProductive(false)} aria-label={`Undo Not Productive for ${p.name}`}>
+                Undo
+              </button>
+            )}
+          </span>
+        ) : p.checkin && admin ? (
+          <button type="button" className="btn btn-small" disabled={busy} onClick={() => props.onNotProductive(true)} aria-label={`Mark ${p.name} Not Productive`}>
+            Not productive
           </button>
         ) : (
           <span className="muted">—</span>
