@@ -319,7 +319,7 @@ export function HelpPage() {
           <dt>Not productive</dt>
           <dd>
             How many check-ins an admin marked <Ui>Not productive</Ui> on an event page. The person still counts as checked in (and as attending), but that
-            event gives them no hours. Students don't see the mark. To undo it, click <Ui>Mark productive</Ui>.
+            event gives them no hours. Students don't see the mark. To undo it, click <Ui>Undo</Ui> in the event page's <Ui>Productivity</Ui> column.
           </dd>
         </dl>
         <p>
