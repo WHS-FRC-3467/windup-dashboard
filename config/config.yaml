@@ -134,7 +134,7 @@ hub:
     # Off until the windup-cam service and its file store exist on Cloudflare, and the
     # machine check in the plan has passed.
     cam:
-      enabled: false
+      enabled: true
 
 # Claude connector (MCP server at /mcp; see docs/MCP_PLAN.md). Mentors on the access list connect
 # Claude to Windup Dashboard with their Google sign-in and use each app's tools with their own role.
