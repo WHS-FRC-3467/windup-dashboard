@@ -147,7 +147,8 @@ everything returned to Claude use the person's display name.
 
 ## Switching it on
 
-Nothing below has been done yet. Until it is, the app's pages say "not set up".
+Steps 1 to 3 of the free-plan list were done on 2026-12-02 (namespace created, bound in
+`wrangler.toml`, engine bundle `854fdeb48bcc` uploaded). The rest has not been done.
 
 ### On the free plan (browser mode)
 

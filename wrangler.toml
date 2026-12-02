@@ -36,19 +36,20 @@ migrations_dir = "migrations"
 binding = "OAUTH_KV"
 id = "4a3f5a4bf0bf429cb5e987863a17053a"
 
-# Windup CAM (docs/CAM_PLAN.md). Left commented out on purpose: `wrangler deploy` fails if a
-# bound service or namespace does not exist, and every push to main deploys. Uncomment both
-# once the windup-cam Worker is deployed (WHS-FRC-3467/PenguinCAM, worker/) and the namespace
-# is created with `npx wrangler kv namespace create CAM_FILES`. Until then the CAM app
-# answers "not set up".
+# Windup CAM (docs/CAM_PLAN.md). CAM_FILES holds jobs and the browser engine bundle
+# (keys bundle/<file>, uploaded with `npx wrangler kv bulk put ... --remote`). With only this
+# namespace bound the app runs in browser mode: programs are generated in the user's browser.
+[[kv_namespaces]]
+binding = "CAM_FILES"
+id = "b9ac70640a99448abd3496e47b80c2d9"
+
+# The windup-cam Worker (WHS-FRC-3467/PenguinCAM, worker/) is not deployed. Left commented out
+# on purpose: `wrangler deploy` fails if a bound service does not exist, and every push to main
+# deploys. Uncomment once that Worker is deployed to switch the app to worker mode.
 #
 # [[services]]
 # binding = "CAM"
 # service = "windup-cam"
-#
-# [[kv_namespaces]]
-# binding = "CAM_FILES"
-# id = "<id printed by wrangler kv namespace create CAM_FILES>"
 
 [vars]
 PUBLIC_BASE_URL = "https://windham-watcher.team3467.workers.dev"

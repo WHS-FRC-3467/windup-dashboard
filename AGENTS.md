@@ -32,9 +32,10 @@ Purchases is off by default (`APPS_OFF_BY_DEFAULT`); students never see spending
 (`WHS-FRC-3467/PenguinCAM`). It runs in one of two places, chosen by `camMode()` in
 `src/apps/cam/service.ts`: with only the KV namespace `CAM_FILES` bound, in the signed-in person's
 own browser ("browser mode", free plan; `src/apps/cam/browser.ts`, `dashboard/public/cam-boot.js`);
-with the service binding `CAM` bound as well, in the separate stateless `windup-cam` Worker. Both
-bindings stay commented out in `wrangler.toml` until they exist on Cloudflare (a missing binding
-fails the deploy), and the app answers "not set up" without `CAM_FILES`. A program computed in a
+with the service binding `CAM` bound as well, in the separate stateless `windup-cam` Worker.
+`CAM_FILES` is bound and holds the engine bundle; the `CAM` binding stays commented out in
+`wrangler.toml` until windup-cam exists on Cloudflare (a missing binding fails the deploy). The
+app answers "not set up" without `CAM_FILES`. A program computed in a
 browser is accepted only in browser mode and only through `storeBrowserJob`/`checkBrowserResult`;
 never loosen those checks or accept one while `CAM` is bound. Never weaken a generator check here, never
 return a program to anyone but staff, and keep new CAM writes going through `src/apps/cam/ops.ts`.
