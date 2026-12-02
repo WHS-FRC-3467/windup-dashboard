@@ -13,10 +13,11 @@ vi.mock("../src/google/auth", () => ({
 }));
 
 import { purchasesApp } from "../src/apps/purchases/index";
-import { parseProduct, parseSuggest } from "../src/apps/purchases/vendors/shopify";
+import { parseProduct, parseSuggest, variantInStock } from "../src/apps/purchases/vendors/shopify";
 import { parseRevFeed, revProducts, searchRevProducts, splitRevName } from "../src/apps/purchases/vendors/rev";
 import { parseProductPage, isPublicUrl, storeNameForHost } from "../src/apps/purchases/vendors/generic";
-import { cartPermalink, vendorByKey, vendorOfUrl, storeKey, historyUrl } from "../src/apps/purchases/vendors/sites";
+import { cartPermalink, vendorByKey, vendorOfUrl, storeKey, historyUrl, VENDORS, vendorInfo } from "../src/apps/purchases/vendors/sites";
+import { vendorForSku } from "../dashboard/src/apps/purchases/logic";
 import { takeToken, vendorFetch, VendorBusy, VendorError, cached, looksLikeChallenge } from "../src/apps/purchases/vendors/fetcher";
 import { searchVendor } from "../src/apps/purchases/vendors/index";
 import { allocate } from "../src/apps/purchases/spending";
@@ -175,6 +176,53 @@ describe("polite fetcher", () => {
     const r = await searchVendor(env, testConfig(), "wcp", "kraken");
     expect(r.results).toEqual([]);
     expect(r.note).toMatch(/WCP isn't answering/);
+  });
+
+  it("finds a part by SKU when the store's search hides it, and shows preorder as not in stock", async () => {
+    const seen: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (u: string, init?: RequestInit) => {
+        seen.push(String(u));
+        if (String(u).includes("suggest.json")) return json({ resources: { results: { products: [] } } });
+        if (String(u).includes("graphql.json") && JSON.parse(String(init?.body)).variables.handle === "wcp-2114")
+          return json({
+            data: { product: { id: "gid://shopify/Product/9", title: '0.3125" ID x 0.500" OD x 0.4375" WD (Needle Bearing)', handle: "wcp-2114", featuredImage: null, variants: { nodes: [{ id: "gid://shopify/ProductVariant/77", title: "Default Title", sku: "WCP-2114", price: { amount: "2.99" }, availableForSale: true, currentlyNotInStock: true }] } } },
+          });
+        return json({ data: { product: null } });
+      }),
+    );
+    const r = await searchVendor(env, testConfig(), "wcp", "WCP-2114");
+    expect(seen.some((u) => u.includes("suggest.json") && u.includes("variants.sku"))).toBe(true);
+    expect(r.results).toHaveLength(1);
+    const h = r.results[0];
+    expect(h.sku).toBe("WCP-2114");
+    expect(h.priceCents).toBe(299);
+    expect(h.inStock).toBe(false);
+    expect(h.product?.variants[0].inStock).toBe(false);
+    // Words never trigger the handle fallback.
+    seen.length = 0;
+    expect((await searchVendor(env, testConfig(), "wcp", "needle bearing")).results).toEqual([]);
+    expect(seen.some((u) => u.includes("graphql.json"))).toBe(false);
+  });
+
+  it("picks the store from a SKU prefix", () => {
+    const vendors = VENDORS.map((v) => vendorInfo(v, true));
+    expect(vendorForSku("WCP-2114", vendors)).toBe("wcp");
+    expect(vendorForSku("  am-0028", vendors)).toBe("andymark");
+    expect(vendorForSku("REV-21-1650", vendors)).toBe("rev");
+    expect(vendorForSku("TTB-0123", vendors)).toBe("thriftybot");
+    expect(vendorForSku("am-", vendors)).toBeNull();
+    expect(vendorForSku("amp", vendors)).toBeNull();
+    expect(vendorForSku("Kraken X60", vendors)).toBeNull();
+  });
+
+  it("reads stock from availableForSale and currentlyNotInStock", () => {
+    expect(variantInStock({ availableForSale: true, currentlyNotInStock: false })).toBe(true);
+    expect(variantInStock({ availableForSale: true })).toBe(true);
+    expect(variantInStock({ availableForSale: true, currentlyNotInStock: true })).toBe(false);
+    expect(variantInStock({ availableForSale: false })).toBe(false);
+    expect(variantInStock({})).toBeNull();
   });
 });
 

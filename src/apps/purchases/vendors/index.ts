@@ -28,6 +28,28 @@ function ageNote(v: VendorSite, fetchedAt: number, now: number): string {
   return `${v.name} isn't answering right now; showing results from ${h} h ago.`;
 }
 
+/** "wcp-2114", "am-0028", "sds-mk4i": letters, a dash, then a code with digits. */
+export const SKU_LIKE = /^[a-z]{2,5}-(?=[a-z0-9-]*\d)[a-z0-9-]{2,30}$/;
+
+/** A search hit that already carries its product (opens without a second lookup). */
+export function hitOfProduct(p: ProductDto, sku: string): SearchHit {
+  const match = p.variants.find((x) => x.sku?.toLowerCase() === sku.toLowerCase());
+  const prices = p.variants.map((x) => x.priceCents).filter((x): x is number => x !== null);
+  const stock = p.variants.map((x) => x.inStock);
+  return {
+    vendorKey: p.vendorKey,
+    handle: p.handle,
+    name: p.name,
+    url: p.url,
+    imageUrl: p.imageUrl,
+    sku: match?.sku ?? (p.variants.length === 1 ? p.variants[0].sku : null),
+    priceCents: match?.priceCents ?? (prices.length ? Math.min(...prices) : null),
+    priceMaxCents: match?.priceCents ?? (prices.length ? Math.max(...prices) : null),
+    inStock: match ? match.inStock : stock.some((s) => s === true) ? true : stock.every((s) => s === false) && stock.length ? false : null,
+    product: p,
+  };
+}
+
 /**
  * Search one vendor. Cache-first (1 h per normalized query). Over budget or backing off:
  * cached results with a note, or an empty list with a note (never an error).
@@ -44,7 +66,13 @@ export async function searchVendor(env: Env, cfg: AppConfig | undefined, vendorK
       return { results, stale: feed.stale, note: feed.stale ? ageNote(v, feed.fetchedAt, now) : null };
     }
     const r = await cached<SearchHit[]>(env, v.key, `search:${q}`, () => searchShopify(env, cfg, v, q, opts.timeoutMs));
-    const results = r?.value ?? [];
+    let results = r?.value ?? [];
+    if (!results.length && SKU_LIKE.test(q)) {
+      // Some stores hide parts from their search (WCP's "reference only" pages) but still name
+      // the page after the SKU: wcproducts.com/products/wcp-2114.
+      const p = await productFor(env, cfg, v.key, { handle: q }, { timeoutMs: opts.timeoutMs }).catch(() => null);
+      if (p) results = [hitOfProduct(p, q)];
+    }
     return { results, stale: !!r?.stale, note: r?.stale ? ageNote(v, r.fetchedAt, now) : null };
   } catch (e) {
     const busy = e instanceof VendorBusy;

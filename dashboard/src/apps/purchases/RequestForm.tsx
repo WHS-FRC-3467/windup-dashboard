@@ -4,7 +4,7 @@ import type { LookupResponse, NewItem, NewRequest, ProductDto, PurchasesMeta, Se
 import { api, errorMessage } from "../../api";
 import { Badge, ErrorBox } from "../../components";
 import { relative } from "../../format";
-import { centsToInput, draftIsEmpty, draftToRequest, itemStore, lineTotal, money, parseDollars, saveDraft, type RequestDraft } from "./logic";
+import { centsToInput, draftIsEmpty, draftToRequest, itemStore, lineTotal, money, parseDollars, saveDraft, vendorForSku, type RequestDraft } from "./logic";
 import { API, ExtLink, HistoryLink, StockBadge, TagPicker, Thumb } from "./shared";
 
 const OTHER = "other";
@@ -234,6 +234,8 @@ function PartFinder({ meta, onAdd }: { meta: PurchasesMeta; onAdd: (i: NewItem) 
   const [link, setLink] = useState("");
   const [linkBusy, setLinkBusy] = useState(false);
   const [linkProblem, setLinkProblem] = useState<string | null>(null);
+  /** Search text carried over when a SKU prefix switched the store ("WCP-2114" typed under AndyMark). */
+  const [carried, setCarried] = useState<{ q: string; from: string } | null>(null);
   const v = meta.vendors.find((x) => x.key === vendor);
 
   const lookupLink = async (e: React.FormEvent) => {
@@ -282,6 +284,7 @@ function PartFinder({ meta, onAdd }: { meta: PurchasesMeta; onAdd: (i: NewItem) 
             value={vendor}
             onChange={(e) => {
               setVendor(e.target.value);
+              setCarried(null);
               setProduct(null);
               if (e.target.value !== OTHER) setManual(null);
             }}
@@ -317,6 +320,13 @@ function PartFinder({ meta, onAdd }: { meta: PurchasesMeta; onAdd: (i: NewItem) 
           vendorKey={v.key}
           vendorName={v.name}
           available={v.available}
+          vendors={meta.vendors}
+          initialQuery={carried?.q ?? ""}
+          switchedFrom={carried?.from ?? null}
+          onSkuVendor={(key, q) => {
+            setCarried({ q, from: v.name });
+            setVendor(key);
+          }}
           onPick={(p) => setProduct({ p, source: "vendor" })}
         />
       ) : null}
@@ -324,9 +334,37 @@ function PartFinder({ meta, onAdd }: { meta: PurchasesMeta; onAdd: (i: NewItem) 
   );
 }
 
-function VendorSearch({ vendorKey, vendorName, available, onPick }: { vendorKey: string; vendorName: string; available: boolean; onPick: (p: ProductDto) => void }) {
+function VendorSearch({
+  vendorKey,
+  vendorName,
+  available,
+  vendors,
+  initialQuery,
+  switchedFrom,
+  onSkuVendor,
+  onPick,
+}: {
+  vendorKey: string;
+  vendorName: string;
+  available: boolean;
+  vendors: PurchasesMeta["vendors"];
+  initialQuery: string;
+  switchedFrom: string | null;
+  onSkuVendor: (vendorKey: string, query: string) => void;
+  onPick: (p: ProductDto) => void;
+}) {
   const uid = useId();
-  const [q, setQ] = useState("");
+  const [q, setQ] = useState(initialQuery);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  // After a SKU switched the store, keep typing where they were.
+  useEffect(() => {
+    if (switchedFrom) inputRef.current?.focus();
+  }, [switchedFrom]);
+  const onType = (text: string) => {
+    const other = vendorForSku(text, vendors);
+    if (other && other !== vendorKey) onSkuVendor(other, text);
+    else setQ(text);
+  };
   const [res, setRes] = useState<SearchResponse | null>(null);
   const [searching, setSearching] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -389,7 +427,8 @@ function VendorSearch({ vendorKey, vendorName, available, onPick }: { vendorKey:
       {!available && <p className="alert alert-warn">{vendorName} isn't answering right now, so results come from what we saw earlier and may be out of date.</p>}
       <div className="field">
         <label htmlFor={`${uid}-q`}>Search {vendorName}</label>
-        <input id={`${uid}-q`} type="search" autoComplete="off" placeholder="Part name or SKU, e.g. Kraken X60" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input id={`${uid}-q`} type="search" autoComplete="off" placeholder="Part name or SKU, e.g. Kraken X60" value={q} ref={inputRef} onChange={(e) => onType(e.target.value)} />
+        {switchedFrom && <p className="hint">Switched from {switchedFrom} to {vendorName} because of the SKU.</p>}
         <p className="hint" aria-live="polite">
           {searching ? "Searching…" : q.trim().length > 0 && q.trim().length < MIN_QUERY ? `Type at least ${MIN_QUERY} letters.` : res ? `${res.results.length} results` : ""}
         </p>
