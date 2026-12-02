@@ -66,6 +66,8 @@ export interface VendorInfo {
   url: string;
   /** VendorDiff slug, for "price & stock history" links. */
   vendordiffSlug: string;
+  /** SKU prefixes only this vendor uses, e.g. ["wcp-"]; typing one in search switches to this store. */
+  skuPrefixes: string[];
   /** False while this vendor's circuit breaker is open (search serves cached results). */
   available: boolean;
 }

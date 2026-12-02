@@ -171,6 +171,18 @@ export function requestToDraft(r: RequestDto, vendors: VendorInfo[]): RequestDra
   };
 }
 
+/**
+ * The store whose SKU prefix a search starts with ("WCP-2114" → WCP, "am-0028" → AndyMark).
+ * Needs the prefix plus at least one more character, so typing "am" alone never switches.
+ */
+export function vendorForSku(query: string, vendors: Pick<VendorInfo, "key" | "skuPrefixes">[]): string | null {
+  const q = query.trim().toLowerCase();
+  for (const v of vendors) {
+    if ((v.skuPrefixes ?? []).some((p) => q.length > p.length && q.startsWith(p.toLowerCase()))) return v.key;
+  }
+  return null;
+}
+
 /** Store label for a draft item. */
 export function itemStore(i: NewItem, vendors: VendorInfo[]): string {
   return vendors.find((v) => v.key === i.vendorKey)?.name ?? i.storeName ?? "Other store";

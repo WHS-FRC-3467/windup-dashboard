@@ -12,19 +12,21 @@ export interface VendorSite {
   hosts: string[];
   /** VendorDiff's slug for the vendor (history links only; we never fetch VendorDiff). */
   vendordiffSlug: string;
+  /** SKU prefixes only this vendor uses ("WCP-"), so typing one switches the store. Case-insensitive. */
+  skuPrefixes?: string[];
 }
 
 export const VENDORS: readonly VendorSite[] = [
-  { key: "andymark", name: "AndyMark", platform: "shopify", hosts: ["andymark.com"], vendordiffSlug: "andymark" },
+  { key: "andymark", name: "AndyMark", platform: "shopify", hosts: ["andymark.com"], vendordiffSlug: "andymark", skuPrefixes: ["am-"] },
   { key: "armabot", name: "Armabot", platform: "shopify", hosts: ["armabot.com"], vendordiffSlug: "armabot" },
   { key: "ctre", name: "CTRE", platform: "shopify", hosts: ["store.ctr-electronics.com", "ctr-electronics.com"], vendordiffSlug: "ctre" },
   { key: "lastanvil", name: "Last Anvil", platform: "shopify", hosts: ["lastanvil.com"], vendordiffSlug: "lastanvil" },
   { key: "limelight", name: "Limelight", platform: "shopify", hosts: ["limelightvision.io"], vendordiffSlug: "limelight" },
-  { key: "rev", name: "REV Robotics", platform: "rev", hosts: ["revrobotics.com"], vendordiffSlug: "rev" },
+  { key: "rev", name: "REV Robotics", platform: "rev", hosts: ["revrobotics.com"], vendordiffSlug: "rev", skuPrefixes: ["rev-"] },
   { key: "sds", name: "Swerve Drive Specialties", platform: "shopify", hosts: ["swervedrivespecialties.com"], vendordiffSlug: "sds" },
   { key: "swyft", name: "Swyft Robotics", platform: "shopify", hosts: ["shop.swyftrobotics.com", "swyftrobotics.com"], vendordiffSlug: "swyft" },
   { key: "thriftybot", name: "The Thrifty Bot", platform: "shopify", hosts: ["thethriftybot.com"], vendordiffSlug: "thriftybot" },
-  { key: "wcp", name: "WCP", platform: "shopify", hosts: ["wcproducts.com"], vendordiffSlug: "wcp" },
+  { key: "wcp", name: "WCP", platform: "shopify", hosts: ["wcproducts.com"], vendordiffSlug: "wcp", skuPrefixes: ["wcp-"] },
 ];
 
 export const VENDORDIFF_URL = "https://public-vendordiff.vercel.app";
@@ -84,7 +86,7 @@ export function resolveVendor(vendorKey: string | undefined | null, storeName: s
 }
 
 export function vendorInfo(v: VendorSite, available: boolean): VendorInfo {
-  return { key: v.key, name: v.name, platform: v.platform, url: storeUrl(v), vendordiffSlug: v.vendordiffSlug, available };
+  return { key: v.key, name: v.name, platform: v.platform, url: storeUrl(v), vendordiffSlug: v.vendordiffSlug, skuPrefixes: v.skuPrefixes ?? [], available };
 }
 
 /** Shopify cart permalink that fills the store's cart: https://<store>/cart/<variant>:<qty>,... */

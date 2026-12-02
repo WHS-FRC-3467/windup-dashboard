@@ -47,7 +47,14 @@ export function parseSuggest(v: VendorSite, body: unknown): SearchHit[] {
 }
 
 export async function searchShopify(env: Env, cfg: AppConfig | undefined, v: VendorSite, q: string, timeoutMs?: number): Promise<SearchHit[]> {
-  const qs = new URLSearchParams({ q, "resources[type]": "product", "resources[limit]": "10", "resources[options][unavailable_products]": "last" });
+  const qs = new URLSearchParams({
+    q,
+    "resources[type]": "product",
+    "resources[limit]": "10",
+    "resources[options][unavailable_products]": "last",
+    // Shopify's default fields leave out SKUs, so "WCP-2114" found nothing.
+    "resources[options][fields]": "title,product_type,variants.title,variants.sku,vendor,tag",
+  });
   const r = await vendorFetch(env, cfg, `https://${apiHost(v)}/search/suggest.json?${qs}`, { expect: "json", timeoutMs });
   if (r.status !== 200) throw new VendorError(apiHost(v), r.status, `search HTTP ${r.status}`);
   return parseSuggest(v, JSON.parse(r.text));
@@ -57,7 +64,7 @@ const PRODUCT_QUERY = `query ($handle: String!) {
   product(handle: $handle) {
     id title handle onlineStoreUrl
     featuredImage { url }
-    variants(first: 250) { nodes { id title sku price { amount } availableForSale } }
+    variants(first: 250) { nodes { id title sku price { amount } availableForSale currentlyNotInStock } }
   }
 }`;
 
@@ -65,6 +72,16 @@ const numericId = (gid: unknown): string | null => {
   const m = typeof gid === "string" ? /(\d+)$/.exec(gid) : null;
   return m ? m[1] : null;
 };
+
+/**
+ * In stock = can be bought AND isn't on backorder. `availableForSale` is also true for preorder
+ * items (stock 0, selling anyway), which `currentlyNotInStock` flags.
+ */
+export function variantInStock(n: any): boolean | null {
+  if (typeof n?.availableForSale !== "boolean") return null;
+  if (!n.availableForSale) return false;
+  return n.currentlyNotInStock === true ? false : true;
+}
 
 /** Parse a Storefront API `product(handle:)` response. Null when the product doesn't exist. */
 export function parseProduct(v: VendorSite, body: unknown, now: number): ProductDto | null {
@@ -75,7 +92,7 @@ export function parseProduct(v: VendorSite, body: unknown, now: number): Product
     sku: typeof n.sku === "string" && n.sku.trim() ? n.sku.trim() : null,
     label: typeof n.title === "string" && n.title !== "Default Title" ? n.title : null,
     priceCents: toCents(n.price?.amount),
-    inStock: typeof n.availableForSale === "boolean" ? n.availableForSale : null,
+    inStock: variantInStock(n),
   }));
   const handle = typeof p.handle === "string" ? p.handle : null;
   const firstSku = variants.find((x) => x.sku)?.sku ?? null;
