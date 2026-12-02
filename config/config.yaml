@@ -130,6 +130,11 @@ hub:
     # Windup Purchases: part requests, approvals, vendor carts, tracking, spending.
     purchases:
       enabled: true
+    # Windup CAM: G-code for the CNC router from DXF parts (docs/CAM_PLAN.md). Staff only.
+    # Off until the windup-cam service and its file store exist on Cloudflare, and the
+    # machine check in the plan has passed.
+    cam:
+      enabled: false
 
 # Claude connector (MCP server at /mcp; see docs/MCP_PLAN.md). Mentors on the access list connect
 # Claude to Windup Dashboard with their Google sign-in and use each app's tools with their own role.
@@ -147,6 +152,11 @@ mcp:
     # Rides and drivers for events: student data, off until your rules allow it.
     transport:
       enabled: false
+    # Load DXF parts, generate G-code, read job history and renders. Off until switched on;
+    # `write` lets admins generate and change the CAM config through Claude.
+    cam:
+      enabled: false
+      write: false
 
 # Windup Transport: how students get to and from events.
 transport:
@@ -227,3 +237,14 @@ purchases:
   vendor_limits:
     per_minute: 20
     per_day: 500
+
+# Windup CAM (docs/CAM_PLAN.md). The machine config (machines, materials, feeds) is edited in
+# the app under Windup CAM -> Machine config and kept in the database, not here.
+cam:
+  # Stored DXF, G-code and preview images may add up to this much; then the oldest files are
+  # removed first. Job records stay.
+  storage_limit_mb: 500
+  # Shared Drive folder id for "Save to Drive". Empty = off.
+  drive_folder_id: ""
+  # G-code longer than this is not sent to Claude in full.
+  claude_gcode_max_chars: 60000

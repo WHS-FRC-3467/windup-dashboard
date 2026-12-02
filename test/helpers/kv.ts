@@ -1,6 +1,6 @@
 /** In-memory Workers KV for tests (get/put/delete/list/getWithMetadata, TTLs, metadata, cursors). */
 export class TestKV {
-  private store = new Map<string, { value: string; metadata?: unknown; expiration?: number }>();
+  private store = new Map<string, { value: string | Uint8Array; metadata?: unknown; expiration?: number }>();
 
   private live(key: string) {
     const e = this.store.get(key);
@@ -12,10 +12,17 @@ export class TestKV {
     return e;
   }
 
-  private decode(value: string, type?: string): any {
-    if (type === "json") return JSON.parse(value);
-    if (type === "arrayBuffer") return new TextEncoder().encode(value).buffer;
-    return value;
+  private decode(value: string | Uint8Array, type?: string): any {
+    if (type === "stream") {
+      const bytes = typeof value === "string" ? new TextEncoder().encode(value) : value;
+      return new Response(bytes).body;
+    }
+    if (type === "arrayBuffer") {
+      const bytes = typeof value === "string" ? new TextEncoder().encode(value) : value;
+      return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+    }
+    const text = typeof value === "string" ? value : new TextDecoder().decode(value);
+    return type === "json" ? JSON.parse(text) : text;
   }
 
   async get(key: string, opts?: string | { type?: string }): Promise<any> {
@@ -30,8 +37,14 @@ export class TestKV {
     return { value: this.decode(e.value, typeof opts === "string" ? opts : opts?.type), metadata: e.metadata ?? null };
   }
 
-  async put(key: string, value: string | ArrayBuffer, opts: { expiration?: number; expirationTtl?: number; metadata?: unknown } = {}): Promise<void> {
-    const v = typeof value === "string" ? value : new TextDecoder().decode(value);
+  async put(key: string, value: string | ArrayBuffer | ArrayBufferView, opts: { expiration?: number; expirationTtl?: number; metadata?: unknown } = {}): Promise<void> {
+    // Binary values are kept as bytes (a PNG does not survive a UTF-8 round trip).
+    const v =
+      typeof value === "string"
+        ? value
+        : value instanceof ArrayBuffer
+          ? new Uint8Array(value.slice(0))
+          : new Uint8Array(value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength));
     const expiration = opts.expiration ?? (opts.expirationTtl ? Math.floor(Date.now() / 1000) + opts.expirationTtl : undefined);
     this.store.set(key, { value: v, metadata: opts.metadata, expiration });
   }

@@ -4,3 +4,4 @@ dashboard/dist/
 .dev.vars
 *.log
 coverage/
+wrangler.cam-dev.toml
