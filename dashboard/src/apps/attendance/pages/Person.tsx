@@ -34,6 +34,7 @@ export function PersonPage() {
         <Stat label="Hours" value={hrs(s.hours)} />
         <Stat label="Attendance" value={pct(s.attendanceRate)} hint={`${s.attendedEligible} of ${s.eligibleEvents}`} />
         <Stat label="Check-ins" value={String(s.checkins)} />
+        <Stat label="Not productive" value={String(s.notProductive)} />
         <Stat label="Responses" value={String(s.responses)} />
         <Stat label="Said attending" value={String(s.attending)} />
       </div>
@@ -86,6 +87,11 @@ export function PersonPage() {
                         <Badge tone="good">✔ {fmtTime(t.checkin.at)}</Badge>
                         {t.checkin.late && <Badge tone="warn">Late</Badge>}
                         {t.checkin.method === "manual" && <Badge>Manual</Badge>}
+                        {t.checkin.notProductive && (
+                          <Badge tone="bad" title="No hours for this event">
+                            Not productive
+                          </Badge>
+                        )}
                       </span>
                     ) : t.eligible ? (
                       <Badge tone="bad">Missed</Badge>

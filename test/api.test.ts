@@ -340,7 +340,7 @@ describe("people stats", () => {
     expect((await call("/api/people/UNKNOWN", { as: VIEWER })).status).toBe(404);
 
     const csv = await (await call(`/api/export/hours.csv?from=${base - DAY}&to=${now}`, { as: VIEWER })).text();
-    expect(csv).toContain("U1,,2,1,2,50,");
+    expect(csv).toContain("U1,,2,1,0,2,50,");
   });
 });
 

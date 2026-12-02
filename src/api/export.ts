@@ -130,6 +130,7 @@ exportRoutes.get("/hours.csv", async (c) => {
     s.usergroups.join(" "),
     s.hours,
     s.checkins,
+    s.notProductive,
     s.eligibleEvents,
     s.attendanceRate === null ? "" : Math.round(s.attendanceRate * 1000) / 10,
     s.responses,
@@ -138,7 +139,7 @@ exportRoutes.get("/hours.csv", async (c) => {
   const range = `${q.from ? isoDate(cfg.timezone, q.from) : "start"}_to_${q.to ? isoDate(cfg.timezone, q.to) : "now"}`;
   return csvResponse(
     `hours_${range}.csv`,
-    ["Name", "Slack id", "Groups", "Hours", "Check-ins", "Eligible events", "Attendance rate %", "Responses", "Attending"],
+    ["Name", "Slack id", "Groups", "Hours", "Check-ins", "Not productive", "Eligible events", "Attendance rate %", "Responses", "Attending"],
     rows,
   );
 });

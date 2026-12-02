@@ -3,7 +3,8 @@
  *
  * They reuse the dashboard's read functions (src/api/data.ts, src/api/activity.ts), so the same
  * rules apply: cancelled events count for nothing, all-day events credit all_day_hours_per_day,
- * locks honor admin overrides (effectiveLockTime), slips are counted for the roster only.
+ * locks honor admin overrides (effectiveLockTime), slips are counted for the roster only, and
+ * check-ins an admin marked "Not Productive" count as check-ins but credit no hours.
  *
  * Privacy (§9): people are identified by name and Slack id only. No emails (manual check-in
  * "by", slip verifier, slip_log by_email), no phone numbers, no slip file/Drive ids, no avatars,
@@ -112,6 +113,7 @@ function detailOut(cfg: AppConfig, ev: EventRow, d: EventDetail) {
         atMs: p.checkin!.at,
         late: p.checkin!.late,
         method: p.checkin!.method,
+        notProductive: !!p.checkin!.notProductive,
         rsvp: p.rsvp === "attending" ? "yes" : p.rsvp === "not_attending" ? "no" : null,
       })),
   );
@@ -291,7 +293,7 @@ const person = defineTool({
     "recent events (newest first, at most 50) with their answer, check-in (late or not), slip status and hours credited. " +
     "Give a name (matched case-insensitively against Slack names; partial names work) or a Slack user id. If several people " +
     "match the name, it returns the candidates instead of guessing: ask the user which one, then call again with slackUserId. " +
-    "Cancelled events never count.",
+    "Cancelled events never count. A check-in an admin marked \"Not Productive\" still counts as attended but credits no hours.",
   access: "read",
   input: z.object({
     name: z.string().min(1).max(100).optional().describe("The person's name or part of it, e.g. \"Sam\" or \"Sam Smith\". Use this or slackUserId."),
@@ -333,6 +335,7 @@ const person = defineTool({
       stats: {
         hours: s!.hours,
         checkins: s!.checkins,
+        notProductive: s!.notProductive,
         responses: s!.responses,
         saidYes: s!.attending,
         eligibleEvents: s!.eligibleEvents,
@@ -355,6 +358,7 @@ const person = defineTool({
         answerChanges: t.changes,
         checkedInAt: iso(cfg, t.checkin?.at),
         late: t.checkin ? t.checkin.late : null,
+        notProductive: t.checkin ? !!t.checkin.notProductive : null,
         slip: t.slipRequired ? (slipOut(cfg, t.slip) ?? { status: "missing" }) : null,
         hours: t.hours,
       })),
@@ -369,7 +373,8 @@ const hoursReport = defineTool({
     "Hours and attendance for everyone (the same numbers as the dashboard's hours.csv export): hours, check-ins, eligible events, " +
     "attendance rate, RSVPs. Filter by date range, by a Slack user group, or to people below an hours threshold (e.g. who is short " +
     "of the hours needed for a letter). Hours come from check-ins at non-cancelled events whose type counts for hours; all-day " +
-    "events credit the configured hours per day. Returns at most 100 people, sorted by hours.",
+    "events credit the configured hours per day. Check-ins an admin marked \"Not Productive\" count as check-ins but credit no " +
+    "hours (notProductive is how many). Returns at most 100 people, sorted by hours.",
   access: "read",
   input: z.object({
     from: DateStr.optional().describe("Only events starting on or after this day, YYYY-MM-DD in the team's timezone. Leave out for all time."),
@@ -420,6 +425,7 @@ const hoursReport = defineTool({
         usergroups: s.usergroups,
         hours: s.hours,
         checkins: s.checkins,
+        notProductive: s.notProductive,
         eligibleEvents: s.eligibleEvents,
         attendedEligible: s.attendedEligible,
         attendanceRatePercent: pct(s.attendanceRate),

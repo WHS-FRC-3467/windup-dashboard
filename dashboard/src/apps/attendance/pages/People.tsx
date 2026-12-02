@@ -4,7 +4,7 @@ import type { PersonStats } from "../../../../../src/api/types";
 import { Avatar, ErrorBox, Loading, PageHeader, useApi } from "../../../components";
 import { dayStart, hrs, pct } from "../../../format";
 
-type SortKey = "name" | "hours" | "attendanceRate" | "responses" | "checkins";
+type SortKey = "name" | "hours" | "attendanceRate" | "responses" | "checkins" | "notProductive";
 const DAY = 86_400_000;
 
 export function PeoplePage() {
@@ -78,6 +78,7 @@ export function PeoplePage() {
                 {header("hours", "Hours")}
                 {header("attendanceRate", "Attendance")}
                 {header("checkins", "Check-ins")}
+                {header("notProductive", "Not productive")}
                 {header("responses", "Responses")}
               </tr>
             </thead>
@@ -98,6 +99,7 @@ export function PeoplePage() {
                     {pct(p.attendanceRate)}
                   </td>
                   <td className="num">{p.checkins}</td>
+                  <td className="num">{p.notProductive || <span className="muted">0</span>}</td>
                   <td className="num">{p.responses}</td>
                 </tr>
               ))}
@@ -106,7 +108,7 @@ export function PeoplePage() {
         </div>
       )}
       <p className="muted small">
-        Hours: scheduled length of each event someone checked in to (all-day events count a set number of hours per day). Attendance: check-ins ÷ past posted
+        Hours: scheduled length of each event someone checked in to (all-day events count a set number of hours per day), except check-ins an admin marked Not productive, which give no hours. Attendance: check-ins ÷ past posted
         events they were expected at, since they first used the bot.
       </p>
     </>

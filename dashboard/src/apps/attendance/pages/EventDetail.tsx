@@ -61,6 +61,15 @@ export function EventDetailPage() {
     if (!confirm(`Remove ${p.name}'s check-in?`)) return;
     void act(`ci:${p.userId}`, () => api(`${base}/checkins/${encodeURIComponent(p.userId)}`, { method: "DELETE" }), `Removed ${p.name}'s check-in.`);
   };
+  /** Admins: still checked in, but this event gives them no hours. */
+  const setNotProductive = (p: EventPerson, on: boolean) => {
+    if (on && !confirm(`Mark ${p.name} Not Productive? They stay checked in, but this event gives them no hours.`)) return;
+    void act(
+      `ci:${p.userId}`,
+      () => api(`${base}/checkins/${encodeURIComponent(p.userId)}/not-productive`, { method: "PUT", body: { notProductive: on } }),
+      on ? `Marked ${p.name} Not Productive.` : `${p.name} is no longer marked Not Productive.`,
+    );
+  };
   const setSlip = (p: EventPerson, status: "verified" | "rejected", label: string) => {
     let note: string | undefined;
     if (status === "rejected") {
@@ -391,6 +400,7 @@ export function EventDetailPage() {
                       busy={busy === `ci:${p.userId}` || busy === `slip:${p.userId}`}
                       onCheckIn={() => checkIn(p)}
                       onUndo={() => undoCheckIn(p)}
+                      onNotProductive={(on) => setNotProductive(p, on)}
                       onSlip={(s, label) => setSlip(p, s, label)}
                       onClearSlip={() => clearSlip(p)}
                     />
@@ -423,10 +433,12 @@ function PersonRow(props: {
   busy: boolean;
   onCheckIn: () => void;
   onUndo: () => void;
+  onNotProductive: (on: boolean) => void;
   onSlip: (s: "verified" | "rejected", label: string) => void;
   onClearSlip: () => void;
 }) {
-  const { ev, p, canCheckIn, canUndo, busy } = props;
+  const { ev, p, admin, canCheckIn, canUndo, busy } = props;
+  const np = p.checkin?.notProductive ?? null;
   const cancelled = ev.status === "cancelled";
   return (
     <tr>
@@ -456,9 +468,25 @@ function PersonRow(props: {
             </Badge>
             {p.checkin.late && <Badge tone="warn">Late</Badge>}
             {p.checkin.method === "manual" && <Badge>Manual</Badge>}
+            {np && (
+              <Badge tone="bad" title={`No hours for this event${np.by ? `. Marked by ${np.by}` : ""}${np.at ? ` · ${fmtDateTime(np.at)}` : ""}`}>
+                Not productive
+              </Badge>
+            )}
             {canUndo && (
-              <button type="button" className="btn-link small" disabled={busy} onClick={props.onUndo}>
+              <button type="button" className="btn-link small" disabled={busy} onClick={props.onUndo} aria-label={`Undo ${p.name}'s check-in`}>
                 Undo
+              </button>
+            )}
+            {admin && (
+              <button
+                type="button"
+                className="btn-link small"
+                disabled={busy}
+                onClick={() => props.onNotProductive(!np)}
+                aria-label={np ? `Undo Not Productive for ${p.name}` : `Mark ${p.name} Not Productive`}
+              >
+                {np ? "Mark productive" : "Not productive"}
               </button>
             )}
           </span>
