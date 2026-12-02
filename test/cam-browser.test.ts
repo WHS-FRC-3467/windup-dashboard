@@ -366,3 +366,11 @@ describe("Windup CAM: browser mode", () => {
     });
   });
 });
+
+describe("Windup CAM: browser result size", () => {
+  it("refuses a program over 2 MB before reading it", () => {
+    const gcode = "G1 X1.0000 Y1.0000\n".repeat(120_000) + "M30\n"; // about 2.2 MB
+    const result = { ok: true, mode: "2d", split: false, programs: [{ role: "single", filename: "a.nc", gcode }] };
+    expect(() => checkBrowserResult(result, { mode: "2d", split: false, parts: [1] })).toThrow(/over 2 MB/);
+  });
+});

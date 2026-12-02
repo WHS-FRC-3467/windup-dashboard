@@ -18,7 +18,12 @@ import { ApiError } from "../../api/http";
 import type { WorkerGenerate } from "./types";
 
 const BUNDLE_PREFIX = "bundle/";
-const MAX_GCODE_BYTES = 8 * 1024 * 1024;
+/**
+ * Largest program accepted from a browser. Checking and storing one costs the server about
+ * 2 ms of CPU per MB, and Cloudflare's free plan allows 10 ms a request, so two programs of
+ * this size still fit. A real plate is 10 to 50 KB.
+ */
+const MAX_GCODE_BYTES = 2 * 1024 * 1024;
 
 export interface EngineManifest {
   version: string;
@@ -50,7 +55,8 @@ export const engineBase = (version: string) => `/cam/x/engine/${version}`;
 /** One file of the engine bundle. Staff only (the route checks); long-cached per version. */
 export async function engineFile(env: Env, version: string, file: string): Promise<Response> {
   if (!env.CAM_FILES || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,120}$/.test(file)) return new Response("Not found", { status: 404 });
-  const body = await env.CAM_FILES.get(`${BUNDLE_PREFIX}${file}`, "arrayBuffer");
+  // Streamed, so a 10 MB file passes through without being copied into the Worker's memory.
+  const body = await env.CAM_FILES.get(`${BUNDLE_PREFIX}${file}`, "stream");
   if (!body) return new Response("Not found", { status: 404 });
   const ext = file.slice(file.lastIndexOf(".") + 1).toLowerCase();
   const isManifest = file === "manifest.json";
@@ -117,7 +123,7 @@ const Program = z.object({
   gcode: z
     .string()
     .min(20)
-    .refine((g) => g.length <= MAX_GCODE_BYTES, "The program is over 8 MB.")
+    .refine((g) => g.length <= MAX_GCODE_BYTES, "The program is over 2 MB.")
     .refine((g) => GCODE_TEXT.test(g), "The program has characters a G-code file cannot contain.")
     .refine((g) => /(^|\n)M30\b/.test(g), "The program has no end (M30)."),
   cycle_time: z.string().max(40).nullable().optional(),
@@ -171,6 +177,11 @@ export const GenerateResultZ = z.object({
 
 /** Check a browser-computed generate result against the request it answers. */
 export function checkBrowserResult(raw: unknown, request: { mode: string; split: boolean; parts: unknown[] }): WorkerGenerate {
+  // Refuse an oversized program before anything scans its text.
+  const programs = (raw as { programs?: unknown } | null)?.programs;
+  if (Array.isArray(programs) && programs.some((p) => typeof p?.gcode === "string" && p.gcode.length > MAX_GCODE_BYTES)) {
+    throw new ApiError(400, "bad_result", "The program from the browser was not accepted: it is over 2 MB.");
+  }
   const r = GenerateResultZ.safeParse(raw);
   if (!r.success) {
     const why = r.error.issues.map((i) => `${i.path.join(".") || "(result)"}: ${i.message}`).slice(0, 4).join("; ");

@@ -84,7 +84,7 @@ How a job is made:
 
 **What the server checks, and what it cannot.** A result must have the generator's shape, one
 or two programs with the roles the job asked for, plain ASCII G-code that ends with `M30`, and
-sane sizes; anything else is refused and nothing is stored. The server cannot confirm that a
+sane sizes (at most 2 MB a program); anything else is refused and nothing is stored. The server cannot confirm that a
 program is what the generator makes from the stored DXF, because it does not run the
 generator. Jobs made this way are stored with `engine = "browser"` and say so on the job page.
 Every route is staff-only, so this trusts mentors' own computers, not the public. Results
@@ -94,6 +94,13 @@ The machine config is checked by the admin's browser before saving, and what the
 read is stored with it (`cam_settings.summary`) so pages and connector tools can show machines
 and materials without a generator. The review pictures on a job page are drawn by the browser
 from the stored program text and are not cached.
+
+**Server CPU on the free plan.** The free plan allows 10 ms of CPU a request. Measured on the
+parts of these routes that scale with size (reading the request, the checks, encoding, the zip):
+about 2 ms per MB of program when storing a job and 1.5 ms per MB when building the zip. The
+sample plates make programs of about 10 KB, so a normal job uses well under 1 ms; the 2 MB cap
+keeps the worst case inside the limit. Engine files are streamed from KV, not buffered. These
+are timings from Node on a desktop, not from Cloudflare.
 
 ### Onshape
 

@@ -13,6 +13,10 @@ export class TestKV {
   }
 
   private decode(value: string | Uint8Array, type?: string): any {
+    if (type === "stream") {
+      const bytes = typeof value === "string" ? new TextEncoder().encode(value) : value;
+      return new Response(bytes).body;
+    }
     if (type === "arrayBuffer") {
       const bytes = typeof value === "string" ? new TextEncoder().encode(value) : value;
       return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
