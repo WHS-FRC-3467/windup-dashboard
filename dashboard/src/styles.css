@@ -2815,3 +2815,20 @@ input[type="color"] {
   overflow-x: auto;
   tab-size: 2;
 }
+.cam-link {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+.cam-onshape-parts {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+}
+.cam-onshape-parts li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 0;
+  border-top: 1px solid var(--border);
+}

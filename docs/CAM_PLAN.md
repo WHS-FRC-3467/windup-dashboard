@@ -25,10 +25,12 @@ windup-cam Worker (Python)                 stateless: DXF + settings in, G-code 
 | `src/apps/cam/api.ts` | `/api/cam`: meta, settings, parts, jobs, files |
 | `src/apps/cam/pages.ts` | `/cam/x`: the wizard page and the calls the wizard makes |
 | `src/apps/cam/service.ts` | Client for the windup-cam Worker |
+| `src/apps/cam/onshape.ts` | Onshape: connect an account (OAuth), encrypted token storage, import, the panel page |
 | `src/apps/cam/mcp.ts` | `cam_*` tools for the Claude connector |
 | `src/apps/cam/types.ts` | DTOs and the windup-cam JSON contract |
 | `dashboard/src/apps/cam/` | Pages: New job (the wizard, in a frame), History, a job, Machine config |
 | `migrations/0016_cam.sql` | `cam_parts`, `cam_jobs`, `cam_job_parts`, `cam_files`, `cam_settings` |
+| `migrations/0017_cam_onshape.sql` | `cam_onshape_tokens` |
 
 ## How it works
 
@@ -45,6 +47,26 @@ windup-cam Worker (Python)                 stateless: DXF + settings in, G-code 
 - **Export options** come from the generator: millimeter output for machines whose profile
   says so, split export (interior file, then exterior file) and an optional skim pass.
 
+### Onshape
+
+"Import a part from Onshape" on the New job page. Each staff member connects their own Onshape
+account once (OAuth, read-only scope `OAuth2Read`). Their tokens are kept in
+`cam_onshape_tokens`, encrypted with a key derived from `SESSION_SECRET`, and refreshed when
+they expire; if Onshape stops accepting them they are deleted and the page offers Connect
+again. For an import the dashboard passes a fresh access token to windup-cam, which runs
+PenguinCAM's Onshape client, exports the part's largest flat face as a DXF and returns it. The
+part is stored like any other, with its Onshape link. Nothing is ever written to Onshape.
+
+Paste the address of a Part Studio tab, pick the part, and it is added to the job. The model's
+thickness is shown when it can be read, but is not filled in: the person still enters the
+stock thickness under Setup. Flat (2D) parts only.
+
+**One click from Onshape:** an Onshape "element right panel" extension pointing at
+`<dashboard>/cam/x/onshape/panel?documentId={$documentId}&workspaceId={$workspaceId}&versionId={$versionId}&elementId={$elementId}`
+shows a small page with one button that opens `/cam/new?onshape=<this tab's address>` in a
+new tab. The panel itself does nothing else and needs no sign-in, because the dashboard's
+session cookie is not sent inside Onshape's frame.
+
 ### Storage
 
 DXF, G-code and render bodies are in the KV namespace `CAM_FILES` (`part/<id>`, `file/<id>`).
@@ -60,6 +82,7 @@ Drive are never touched.
 | Action | Who |
 |---|---|
 | Open the wizard, generate jobs, download, save to Drive | Mentors and admins |
+| Connect their own Onshape account, import parts | Mentors and admins |
 | Change the machine config | Admins |
 | Students | No access (every route needs a Google staff session) |
 
@@ -82,9 +105,14 @@ Nothing below has been done yet. Until it is, the app's pages say "not set up".
 4. **Switch the app on:** Settings → Hub apps → Windup CAM.
 5. **Paste the team config** under Windup CAM → Machine config (start from
    `config/windup-3467.yaml` in the PenguinCAM repo).
-6. Optional: set the Drive folder under Settings → Windup CAM, and add the dashboard's service
+6. Optional, for Onshape import: create an OAuth application in the Onshape developer portal
+   (redirect URL `<dashboard>/cam/x/onshape/callback`, permission to read documents) and set
+   its id and secret: `npx wrangler secret put ONSHAPE_CLIENT_ID`, then `ONSHAPE_CLIENT_SECRET`.
+   For one click from Onshape, add an element right panel extension to that application with
+   the panel URL above. Until the secrets exist, the import box is hidden.
+7. Optional: set the Drive folder under Settings → Windup CAM, and add the dashboard's service
    account to that Shared Drive as Content manager.
-7. **Before cutting metal:** the machine check in PenguinCAM's `docs/WINDUP_PLAN.md` (self-test
+8. **Before cutting metal:** the machine check in PenguinCAM's `docs/WINDUP_PLAN.md` (self-test
    program in mm, an air cut, a plywood part). The machine profile's values have not been
    verified on the team's Omio.
 

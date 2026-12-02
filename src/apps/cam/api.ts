@@ -31,6 +31,7 @@ import {
   type Who,
 } from "./ops";
 import { zipStore } from "./zip";
+import { disconnect, importOnshapePart, onshapeParts, onshapeStatus } from "./onshape";
 
 type C = Context<AppEnv>;
 
@@ -122,6 +123,29 @@ camApi.get("/parts/:id", async (c) => c.json(await getPart(c.env, c.req.param("i
 camApi.get("/parts/:id/dxf", async (c) => {
   const { part, dxf } = await getPartDxf(c.env, c.req.param("id"));
   return new Response(dxf, { headers: { "content-type": "application/dxf", "content-disposition": attachment(`${safeFileName(part.name)}.dxf`), "x-content-type-options": "nosniff" } });
+});
+
+// --- Onshape ---------------------------------------------------------------
+
+camApi.get("/onshape/status", async (c) => c.json(await onshapeStatus(c.env, who(c))));
+
+camApi.post("/onshape/disconnect", async (c) => {
+  await disconnect(c.env, who(c));
+  return c.json({ ok: true });
+});
+
+const OnshapeLink = z.string().trim().min(10).max(500);
+
+/** The parts in the Part Studio a link points at. */
+camApi.post("/onshape/parts", async (c) => {
+  const b = await jsonBody(c, z.object({ link: OnshapeLink }));
+  return c.json(await onshapeParts(c.env, who(c), b.link));
+});
+
+/** Import one part (its largest flat face) and store it. */
+camApi.post("/onshape/import", async (c) => {
+  const b = await jsonBody(c, z.object({ link: OnshapeLink, bodyId: z.string().trim().min(1).max(40).optional() }));
+  return c.json(await importOnshapePart(c.env, await getConfig(c.env), who(c), b.link, b.bodyId), 201);
 });
 
 // --- jobs ------------------------------------------------------------------

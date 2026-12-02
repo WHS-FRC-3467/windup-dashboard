@@ -8,6 +8,8 @@ export function fakeCam(opts: { gcodeBytes?: number } = {}) {
   const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json" } });
   const fetcher = {
     calls,
+    /** Make the Onshape endpoints answer "token refused". */
+    onshapeRefuses: false,
     /** Size of each generated program; change it between calls. */
     gcodeBytes: opts.gcodeBytes ?? 64,
     /** Machines returned by /v1/config/describe; set it to test a richer config. */
@@ -44,6 +46,12 @@ export function fakeCam(opts: { gcodeBytes?: number } = {}) {
           parts: body.parts.map((p: any, index: number) => ({ index, name: p.name, place_x: p.place_x, place_y: p.place_y, rotation: p.rotation, bbox: { minX: 0, minY: 0, maxX: 10, maxY: 6 }, num_holes: 5, num_pockets: 1 })),
           settings: { machine_id: "omio_x8", machine_name: "Omio X8 - Mach3", material: body.material, thickness: 0.25, tool_diameter: 0.157, tab_spacing: 6, spindle_speed: 18000, feed_rate: 50, plunge_rate: 14, material_top: 0.25, cut_depth: -0.008 },
         });
+      }
+      if (path === "/v1/onshape/parts" || path === "/v1/onshape/import") {
+        if (fetcher.onshapeRefuses || !body.access_token) return json({ ok: false, error: "Onshape did not accept the sign-in.", code: "onshape_auth" }, 401);
+        if (path.endsWith("/parts")) return json({ ok: true, context: {}, parts: [{ body_id: "JHD", name: "Side plate", faces: 8, planar_faces: 6 }, { body_id: "JHH", name: "Spacer", faces: 3, planar_faces: 0 }] });
+        if (body.body_id === "JHH") return json({ ok: false, error: "Could not find a flat face on that part to export.", code: "no_face" }, 400);
+        return json({ ok: true, name: "Side plate", dxf: DXF, thickness: 0.25, body_id: body.body_id ?? "JHD", face_id: "JHDtop", context: {}, bytes: DXF.length, width: 10, height: 6, outline: [], holes: [], inner: [], num_holes: 5, num_pockets: 1, layers: 0 });
       }
       return json({ ok: false, error: "Not found." }, 404);
     },

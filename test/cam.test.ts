@@ -109,7 +109,7 @@ describe("Windup CAM", () => {
       // A page load without a session goes to Google sign-in instead of showing JSON.
       const page = await call("GET", "/cam/x/wizard", null);
       expect(page.status).toBe(302);
-      expect(page.headers.get("location")).toBe("/auth/google/login?redirect=%2Fcam");
+      expect(page.headers.get("location")).toBe("/auth/google/login?redirect=%2Fcam%2Fnew");
       expect(cam.calls).toHaveLength(0);
     });
 

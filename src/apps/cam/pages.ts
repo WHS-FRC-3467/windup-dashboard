@@ -9,13 +9,14 @@
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import type { AppEnv } from "../../env";
 import { ApiError, jsonErrorHandler, sameOriginOnly } from "../../api/http";
-import { getSession } from "../../auth/session";
+import { consumeOAuthState, createOAuthState, getSession, safeRedirect } from "../../auth/session";
 import { resolveRole } from "../../auth/roles";
 import { getConfig } from "../../config/load";
 import { camStatic, camWizardPage } from "./service";
 import { displayName, driveEnabled, getCamYaml, getPart, MAX_DXF_BYTES, outlineOf, runJob, saveToDrive } from "./ops";
 import { fileResponse, jobZip, who } from "./api";
 import type { JobInput, JobResult } from "./types";
+import { authorizeUrl, connectWithCode, onshapeConfigured, panelHtml } from "./onshape";
 
 type C = Context<AppEnv>;
 
@@ -23,11 +24,27 @@ export const camPages = new Hono<AppEnv>();
 camPages.onError(jsonErrorHandler);
 camPages.use("*", sameOriginOnly);
 
+/**
+ * The page Onshape shows in its right-hand panel. No sign-in: the dashboard's session cookie
+ * is not sent inside Onshape's frame, and the page holds nothing but a link to /cam/new.
+ */
+camPages.get("/onshape/panel", (c) => {
+  return new Response(panelHtml(c.env, c.req.query()), {
+    headers: {
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": "no-store",
+      "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors https://cad.onshape.com https://*.onshape.com",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "no-referrer",
+    },
+  });
+});
+
 /** Staff only. A page load without a session goes to sign-in; anything else gets JSON. */
 const staff: MiddlewareHandler<AppEnv> = async (c, next) => {
-  const isPage = c.req.method === "GET" && c.req.path.endsWith("/wizard");
+  const isPage = c.req.method === "GET" && /\/(wizard|onshape\/connect|onshape\/callback)$/.test(c.req.path);
   const s = await getSession(c, "google");
-  if (!s) return isPage ? c.redirect(`/auth/google/login?redirect=${encodeURIComponent("/cam")}`) : c.json({ error: "unauthenticated", message: "Sign in again." }, 401);
+  if (!s) return isPage ? c.redirect(`/auth/google/login?redirect=${encodeURIComponent("/cam/new")}`) : c.json({ error: "unauthenticated", message: "Sign in again." }, 401);
   const role = await resolveRole(c.env, await getConfig(c.env), s.subject);
   if (!role) return isPage ? c.text("Your account is not on the dashboard access list.", 403) : c.json({ error: "forbidden", message: "Your account is not on the dashboard allowlist." }, 403);
   c.set("user", { email: s.subject, name: s.name, role });
@@ -73,6 +90,41 @@ camPages.get("/wizard", async (c) => {
 });
 
 camPages.get("/static/:file", async (c) => camStatic(c.env, c.req.param("file")));
+
+// ---------------------------------------------------------------------------
+// Onshape: connect an account (OAuth)
+// ---------------------------------------------------------------------------
+
+/** Where to return to after connecting: a page of this app only. */
+const backTo = (path: string | null | undefined) => {
+  const p = safeRedirect(path, "/cam/new");
+  return p.startsWith("/cam") ? p : "/cam/new";
+};
+const withFlag = (path: string, flag: string) => `${path}${path.includes("?") ? "&" : "?"}onshape_result=${flag}`;
+
+/** Start connecting: send the person to Onshape to approve read access to their documents. */
+camPages.get("/onshape/connect", async (c) => {
+  const back = backTo(c.req.query("redirect"));
+  if (!onshapeConfigured(c.env)) return c.redirect(withFlag(back, "not_set_up"));
+  // The state is tied to the person who started, so someone else's browser can't finish it.
+  const state = await createOAuthState(c.env, "cam-onshape", back, who(c).email);
+  return c.redirect(authorizeUrl(c.env, state));
+});
+
+camPages.get("/onshape/callback", async (c) => {
+  const saved = await consumeOAuthState(c.env, c.req.query("state") ?? "", "cam-onshape");
+  const back = backTo(saved?.redirect);
+  const code = c.req.query("code");
+  if (!saved || saved.nonce !== who(c).email) return c.redirect(withFlag(back, "expired"));
+  if (c.req.query("error") || !code) return c.redirect(withFlag(back, "declined"));
+  try {
+    await connectWithCode(c.env, who(c), code);
+  } catch (e) {
+    console.error("Onshape connect failed", e instanceof ApiError ? e.message : e);
+    return c.redirect(withFlag(back, "failed"));
+  }
+  return c.redirect(withFlag(back, "connected"));
+});
 
 // ---------------------------------------------------------------------------
 // The wizard's own calls
