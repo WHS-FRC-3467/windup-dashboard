@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { PartDto } from "../../../../src/apps/cam/types";
 import { api, ApiError, errorMessage } from "../../api";
 import { useApi, useFlash } from "../../components";
@@ -25,9 +25,10 @@ const RESULT_TEXT: Record<string, ["good" | "bad" | "warn", string]> = {
 /**
  * Import a part straight from an Onshape Part Studio: connect once, paste the tab's address
  * (or arrive from the Onshape panel with it filled in), pick the part. The part's largest
- * flat face is exported as a DXF and added to the job.
+ * flat face is exported as a DXF and added to the job. Arriving from the panel with a face
+ * selected there (`initialFace`) imports that face straight away.
  */
-export function OnshapeImport({ initialLink, result, onImported }: { initialLink: string; result: string | null; onImported: (part: PartDto, thicknessInches: number | null) => void }) {
+export function OnshapeImport({ initialLink, initialFace, result, onImported }: { initialLink: string; initialFace: string | null; result: string | null; onImported: (part: PartDto, thicknessInches: number | null) => void }) {
   const status = useApi<Status>(`${API}/onshape/status`);
   const flash = useFlash();
   const [link, setLink] = useState(initialLink);
@@ -35,6 +36,7 @@ export function OnshapeImport({ initialLink, result, onImported }: { initialLink
   const [busy, setBusy] = useState<string | null>(null);
   const [open, setOpen] = useState(!!initialLink || !!result);
   const linkId = useId();
+  const faceTried = useRef(false);
 
   useEffect(() => {
     const r = result ? RESULT_TEXT[result] : null;
@@ -42,9 +44,20 @@ export function OnshapeImport({ initialLink, result, onImported }: { initialLink
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [result]);
 
+  // The face picked in Onshape's panel: import it once, as soon as the account is connected.
+  useEffect(() => {
+    if (!initialFace || !initialLink || !status.data?.connected || faceTried.current) return;
+    faceTried.current = true;
+    void bring({ faceId: initialFace });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialFace, initialLink, status.data?.connected]);
+
   if (!status.data?.configured) return null;
   const connected = status.data.connected;
-  const connectHref = `/cam/x/onshape/connect?redirect=${encodeURIComponent(`/cam/new${link ? `?onshape=${encodeURIComponent(link)}` : ""}`)}`;
+  const back = new URLSearchParams();
+  if (link) back.set("onshape", link);
+  if (link === initialLink && initialFace) back.set("face", initialFace);
+  const connectHref = `/cam/x/onshape/connect?redirect=${encodeURIComponent(`/cam/new${back.toString() ? `?${back}` : ""}`)}`;
 
   function failed(e: unknown) {
     if (e instanceof ApiError && e.code === "onshape_reconnect") status.reload();
@@ -66,10 +79,10 @@ export function OnshapeImport({ initialLink, result, onImported }: { initialLink
     }
   }
 
-  async function bring(p: OnshapePart) {
-    setBusy(p.bodyId);
+  async function bring(what: { bodyId: string } | { faceId: string }) {
+    setBusy("bodyId" in what ? what.bodyId : "face");
     try {
-      const out = await api<{ part: PartDto; thickness: number | null }>(`${API}/onshape/import`, { method: "POST", body: { link, bodyId: p.bodyId } });
+      const out = await api<{ part: PartDto; thickness: number | null }>(`${API}/onshape/import`, { method: "POST", body: { link, ...what } });
       onImported(out.part, out.thickness);
     } catch (e) {
       failed(e);
@@ -99,6 +112,11 @@ export function OnshapeImport({ initialLink, result, onImported }: { initialLink
         </button>
       </h2>
       {flash.node}
+      {busy === "face" && (
+        <p className="muted" role="status">
+          Importing the face you selected in Onshape…
+        </p>
+      )}
       {open &&
         (connected ? (
           <>
@@ -121,7 +139,7 @@ export function OnshapeImport({ initialLink, result, onImported }: { initialLink
                   <li key={p.bodyId}>
                     <span>{p.name}</span>
                     {p.flatFaces > 0 ? (
-                      <button type="button" className="btn btn-small" disabled={busy !== null} onClick={() => bring(p)}>
+                      <button type="button" className="btn btn-small" disabled={busy !== null} onClick={() => bring({ bodyId: p.bodyId })}>
                         {busy === p.bodyId ? "Importing…" : "Add to job"}
                       </button>
                     ) : (
@@ -137,7 +155,9 @@ export function OnshapeImport({ initialLink, result, onImported }: { initialLink
             <a className="btn btn-small btn-primary" href={connectHref}>
               Connect Onshape
             </a>{" "}
-            <span className="muted small">One time. Windup CAM asks to read your documents and never changes them.</span>
+            <span className="muted small">
+              One time. Windup CAM asks to read your documents and never changes them.{initialFace ? " The face you selected is imported once you're connected." : ""}
+            </span>
           </p>
         ))}
     </section>

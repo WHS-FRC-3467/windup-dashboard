@@ -8,7 +8,7 @@ import { len, WithCam } from "../shared";
  * The CAM wizard: setup, parts, layout, preview. It is the PenguinCAM wizard, served by the
  * windup-cam service under /cam/x and shown here in a frame. ?part=<id> (repeatable) opens
  * it with stored parts already loaded; ?onshape=<link> (from the panel inside Onshape) fills
- * in the import box.
+ * in the import box, and &face=<face id> (a face selected in that panel) imports that face.
  */
 export function CamNewJobPage() {
   const [params, setParams] = useSearchParams();
@@ -32,6 +32,7 @@ export function CamNewJobPage() {
             </p>
             <OnshapeImport
               initialLink={params.get("onshape") ?? ""}
+              initialFace={params.get("face")}
               result={params.get("onshape_result")}
               onImported={(part, thickness) => {
                 // Reload the wizard with the new part added to the ones already there.

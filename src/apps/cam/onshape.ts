@@ -1,8 +1,9 @@
 /**
  * Windup CAM: Onshape. Each staff member connects their own Onshape account once (OAuth);
- * the dashboard keeps their tokens, encrypted, and passes a fresh access token to the
- * windup-cam Worker for each import. That Worker runs PenguinCAM's Onshape client and stores
- * nothing. See docs/CAM_PLAN.md.
+ * the dashboard keeps their tokens, encrypted. In service mode a fresh access token goes to the
+ * windup-cam Worker for each import, which runs PenguinCAM's Onshape client and stores nothing;
+ * in browser mode this Worker makes the same two Onshape requests itself. Either way a part can
+ * come from a face picked in the panel inside Onshape. See docs/CAM_PLAN.md.
  *
  * Needs the secrets ONSHAPE_CLIENT_ID and ONSHAPE_CLIENT_SECRET (an OAuth application made in
  * the Onshape developer portal, redirect URL `<PUBLIC_BASE_URL>/cam/x/onshape/callback`,
@@ -13,8 +14,8 @@ import type { AppConfig } from "../../config/schema";
 import { ApiError } from "../../api/http";
 import { audit } from "../../auth/session";
 import { base64urlDecode, base64urlEncode } from "../../lib/crypto";
-import { camCall } from "./service";
-import { getCamYaml, savePart, type Who } from "./ops";
+import { camCall, camMode } from "./service";
+import { getCamYaml, MAX_DXF_BYTES, savePart, type PartFacts, type Who } from "./ops";
 import type { PartDto, WorkerError, WorkerOutline } from "./types";
 
 const AUTHORIZE_URL = "https://oauth.onshape.com/oauth/authorize";
@@ -24,8 +25,11 @@ const SCOPE = "OAuth2Read";
 /** Refresh this long before the access token expires. */
 const REFRESH_SKEW_MS = 5 * 60_000;
 
-/** Onshape import runs PenguinCAM's Onshape client in the windup-cam service, so it needs that service too. */
-export const onshapeConfigured = (env: Env) => !!(env.CAM && env.ONSHAPE_CLIENT_ID && env.ONSHAPE_CLIENT_SECRET);
+/**
+ * Onshape import works in both CAM modes (service: windup-cam asks Onshape; browser: this
+ * Worker does), so it needs the Onshape OAuth application and a working CAM app.
+ */
+export const onshapeConfigured = (env: Env) => camMode(env) !== "none" && !!(env.ONSHAPE_CLIENT_ID && env.ONSHAPE_CLIENT_SECRET);
 export const redirectUri = (env: Env) => `${env.PUBLIC_BASE_URL}/cam/x/onshape/callback`;
 
 function needConfigured(env: Env): void {
@@ -157,6 +161,17 @@ export async function accessTokenFor(env: Env, who: Who): Promise<string> {
 // ---------------------------------------------------------------------------
 // Import
 // ---------------------------------------------------------------------------
+//
+// Service mode: windup-cam runs PenguinCAM's own Onshape client (cam_onshape.py).
+// Browser mode: there is no server-side generator, so this Worker asks Onshape itself. That is
+// two requests (the Part Studio's body details, then the face exported as a DXF), the same ones
+// PenguinCAM makes; Onshape draws the DXF, so the Worker only waits and passes text on. The
+// outline is worked out later by the browser engine when the wizard loads the part.
+
+/** Onshape's ids for bodies and faces ("JHD", "JFC"). Also the shape of a face picked in the panel. */
+export const ONSHAPE_ENTITY_ID = /^[A-Za-z0-9+/_-]{1,40}$/;
+const M_TO_IN = 39.3701;
+const ONSHAPE_API = "https://cad.onshape.com/api/v13";
 
 interface WorkerOnshapeError extends WorkerError {
   code?: string;
@@ -190,6 +205,12 @@ export function cleanOnshapeLink(link: string): string {
   return `https://cad.onshape.com/documents/${m[1]}/${m[2]}/${m[3]}/e/${m[4]}`;
 }
 
+function checkIds(bodyId?: string, faceId?: string): void {
+  if (bodyId !== undefined && !ONSHAPE_ENTITY_ID.test(bodyId)) throw new ApiError(400, "bad_request", "That is not an Onshape part id.");
+  if (faceId !== undefined && !ONSHAPE_ENTITY_ID.test(faceId)) throw new ApiError(400, "bad_request", "That is not an Onshape face id.");
+}
+
+/** Through windup-cam (service mode). */
 async function onshapeCall<T extends { ok: true }>(env: Env, who: Who, path: string, body: Record<string, unknown>): Promise<T> {
   const access_token = await accessTokenFor(env, who);
   const out = (await camCall<T>(env, path, { ...body, access_token })) as T | WorkerOnshapeError;
@@ -203,30 +224,234 @@ async function onshapeCall<T extends { ok: true }>(env: Env, who: Who, path: str
   return out;
 }
 
-/** The parts in the Part Studio a link points at. */
-export async function onshapeParts(env: Env, who: Who, link: string): Promise<{ link: string; parts: { bodyId: string; name: string; flatFaces: number }[] }> {
-  const url = cleanOnshapeLink(link);
-  const out = await onshapeCall<WorkerOnshapeParts>(env, who, "/v1/onshape/parts", { url });
-  return { link: url, parts: out.parts.map((p) => ({ bodyId: p.body_id, name: p.name, flatFaces: p.planar_faces })) };
+// --- Straight to Onshape (browser mode) ------------------------------------
+
+interface Vec {
+  x?: number;
+  y?: number;
+  z?: number;
+}
+export interface BodyDetails {
+  bodies?: { id?: string; properties?: { name?: string }; faces?: { id?: string; area?: number; surface?: { type?: string; normal?: Vec; origin?: Vec } }[] }[];
+}
+
+/** `d/<did>/<w|v|m>/<id>/e/<eid>` for a cleaned link. */
+const linkPath = (url: string) => url.replace("https://cad.onshape.com/documents/", "d/");
+
+/** One request to Onshape's API as this person. A refused token drops the connection. */
+async function onshapeApi(env: Env, who: Who, token: string, method: "GET" | "POST", path: string, body?: unknown): Promise<Response> {
+  let res: Response;
+  try {
+    res = await fetch(`${ONSHAPE_API}${path}`, {
+      method,
+      headers: { authorization: `Bearer ${token}`, accept: method === "GET" ? "application/json" : "*/*", ...(body ? { "content-type": "application/json" } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  } catch (e) {
+    console.error("Onshape API request failed", e);
+    throw new ApiError(502, "onshape_unreachable", "Could not reach Onshape. Try again in a moment.");
+  }
+  if (res.status === 401) {
+    await forget(env, who.email);
+    throw reconnect("Onshape no longer accepts your connection. Connect it again.");
+  }
+  if (res.status === 403 || res.status === 404) throw new ApiError(400, "onshape_no_access", "Onshape would not open that tab with your account. Check that you can open the document and that the tab is a Part Studio.");
+  if (!res.ok) {
+    console.error(`Onshape API ${method} answered ${res.status}`, (await res.text()).slice(0, 200));
+    throw new ApiError(502, "onshape_error", `Onshape had a problem (${res.status}). Try again in a moment.`);
+  }
+  return res;
+}
+
+async function bodyDetails(env: Env, who: Who, token: string, url: string): Promise<NonNullable<BodyDetails["bodies"]>> {
+  const res = await onshapeApi(env, who, token, "GET", `/partstudios/${linkPath(url)}/bodydetails`);
+  let data: BodyDetails;
+  try {
+    data = (await res.json()) as BodyDetails;
+  } catch {
+    throw new ApiError(502, "onshape_error", "Onshape gave an unexpected answer.");
+  }
+  const bodies = (data.bodies ?? []).filter((b) => typeof b.id === "string" && b.id);
+  if (!bodies.length) throw new ApiError(400, "no_parts", "Onshape returned no parts for that tab. It must be a Part Studio you can open, with at least one solid part.");
+  return bodies;
+}
+
+const isPlane = (f: { surface?: { type?: string } }) => (f.surface?.type ?? "").toUpperCase() === "PLANE";
+const partName = (b: { properties?: { name?: string } }) => b.properties?.name || "Onshape part";
+
+/** The parts in a Part Studio, from its body details (as cam_onshape.list_parts). */
+export function partsFromDetails(bodies: NonNullable<BodyDetails["bodies"]>): { bodyId: string; name: string; flatFaces: number }[] {
+  return bodies.filter((b) => b.id).map((b) => ({ bodyId: b.id!, name: b.properties?.name || "Unnamed part", flatFaces: (b.faces ?? []).filter(isPlane).length }));
+}
+
+export interface PickedFace {
+  faceId: string;
+  bodyId: string;
+  name: string;
+  normal: Vec;
+  origin: Vec | null;
 }
 
 /**
- * Import one part from Onshape (its largest flat face) and store it as a CAM part.
+ * Which face to export (as cam_onshape.import_part): the face the person picked, or else the
+ * largest flat face of the chosen part. With no part chosen the Part Studio must have one.
+ */
+export function pickFace(bodies: NonNullable<BodyDetails["bodies"]>, want: { bodyId?: string; faceId?: string }): PickedFace {
+  if (want.faceId) {
+    for (const b of bodies) {
+      const f = (b.faces ?? []).find((x) => x.id === want.faceId);
+      if (!f) continue;
+      if (!isPlane(f) || !f.surface?.normal) throw new ApiError(400, "no_face", "That face is not flat. Pick the flat top (or bottom) face of a plate.");
+      return { faceId: want.faceId, bodyId: b.id!, name: partName(b), normal: f.surface.normal, origin: f.surface.origin ?? null };
+    }
+    throw new ApiError(400, "no_face", "That face is not in the Part Studio any more. Pick it again.");
+  }
+  let pool = bodies;
+  if (want.bodyId) {
+    pool = bodies.filter((b) => b.id === want.bodyId);
+    if (!pool.length) throw new ApiError(400, "no_face", "That part is not in the Part Studio any more.");
+  } else if (bodies.length > 1) {
+    const names = bodies.slice(0, 12).map((b) => b.properties?.name || b.id).join(", ");
+    throw new ApiError(400, "choose_part", `That Part Studio has ${bodies.length} parts (${names}). Choose which one to import.`);
+  }
+  let best: PickedFace | null = null;
+  let bestArea = -1;
+  for (const b of pool) {
+    for (const f of b.faces ?? []) {
+      if (!f.id || !isPlane(f)) continue;
+      const area = f.area ?? 0;
+      if (area > bestArea) {
+        bestArea = area;
+        best = { faceId: f.id, bodyId: b.id!, name: partName(b), normal: f.surface?.normal ?? { z: 1 }, origin: f.surface?.origin ?? null };
+      }
+    }
+  }
+  if (!best) throw new ApiError(400, "no_face", "Could not find a flat face on that part to export. Windup CAM imports flat plates.");
+  return best;
+}
+
+/**
+ * The view that looks straight at a face, as Onshape's export wants it: a row-major 4x4 matrix
+ * whose rows are right, up and the normal (PenguinCAM's _calculate_view_matrix).
+ */
+export function viewMatrix(normal: Vec): string {
+  const TOP = "1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1";
+  let nx = normal.x ?? 0;
+  let ny = normal.y ?? 0;
+  let nz = normal.z ?? 1;
+  const mag = Math.hypot(nx, ny, nz);
+  if (mag < 1e-6) return TOP;
+  [nx, ny, nz] = [nx / mag, ny / mag, nz / mag];
+  const [ux, uy, uz] = Math.abs(nz) < 0.9 ? [0, 0, 1] : [0, 1, 0];
+  let [rx, ry, rz] = [uy * nz - uz * ny, uz * nx - ux * nz, ux * ny - uy * nx];
+  const rmag = Math.hypot(rx, ry, rz);
+  if (rmag < 1e-6) return TOP;
+  [rx, ry, rz] = [rx / rmag, ry / rmag, rz / rmag];
+  const [ax, ay, az] = [ny * rz - nz * ry, nz * rx - nx * rz, nx * ry - ny * rx];
+  return [rx, ry, rz, 0, ax, ay, az, 0, nx, ny, nz, 0, 0, 0, 0, 1].map((v) => String(v)).join(",");
+}
+
+/**
+ * The part's thickness along the face's normal, in inches: the distance between its farthest
+ * flat faces parallel to the picked one (PenguinCAM's detect_stock_thickness). Null when the
+ * part has only one such depth.
+ */
+export function thicknessInches(bodies: NonNullable<BodyDetails["bodies"]>, picked: PickedFace): number | null {
+  if (!picked.origin) return null;
+  const n = picked.normal;
+  const [rx, ry, rz] = [n.x ?? 0, n.y ?? 0, n.z ?? 1];
+  const rmag = Math.hypot(rx, ry, rz);
+  if (rmag < 1e-9) return null;
+  const o = picked.origin;
+  const depths: number[] = [];
+  for (const f of bodies.find((b) => b.id === picked.bodyId)?.faces ?? []) {
+    if (!isPlane(f) || !f.surface?.normal) continue;
+    const fn = f.surface.normal;
+    const fmag = Math.hypot(fn.x ?? 0, fn.y ?? 0, fn.z ?? 1);
+    if (fmag < 1e-9) continue;
+    const dot = ((fn.x ?? 0) * rx + (fn.y ?? 0) * ry + (fn.z ?? 1) * rz) / (fmag * rmag);
+    if (Math.abs(dot) <= 0.9) continue;
+    const fo = f.surface.origin ?? {};
+    const d = (((fo.x ?? 0) - (o.x ?? 0)) * rx + ((fo.y ?? 0) - (o.y ?? 0)) * ry + ((fo.z ?? 0) - (o.z ?? 0)) * rz) / rmag;
+    depths.push(d * M_TO_IN);
+  }
+  if (depths.length < 2) return null;
+  const t = Math.max(...depths) - Math.min(...depths);
+  return t > 0.01 ? t : null;
+}
+
+/** The face as a DXF, drawn by Onshape (the export its own web page uses; flattened, in inches). */
+async function exportFaceDxf(env: Env, who: Who, token: string, url: string, face: PickedFace): Promise<string> {
+  const res = await onshapeApi(env, who, token, "POST", `/documents/${linkPath(url)}/exportinternal`, {
+    format: "DXF",
+    view: viewMatrix(face.normal),
+    version: "2013",
+    units: "inch",
+    flatten: "true",
+    includeBendCenterlines: "true",
+    includeSketches: "true",
+    splinesAsPolylines: "true",
+    triggerAutoDownload: "true",
+    storeInDocument: "false",
+    // For a Part Studio, Onshape's "partIds" takes the face id.
+    partIds: face.faceId,
+  });
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  if (bytes.length > MAX_DXF_BYTES) throw new ApiError(400, "no_dxf", "The DXF from Onshape is over 8 MB.");
+  let text: string;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes);
+  } catch {
+    // An old-style 8-bit file: keep each byte as its Latin-1 character (DXF syntax is ASCII).
+    text = "";
+    for (let i = 0; i < bytes.length; i += 8192) text += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  }
+  if (!/^\s*0\s*[\r\n]+\s*SECTION/.test(text)) throw new ApiError(400, "no_dxf", "Onshape returned no DXF for that face.");
+  return text;
+}
+
+// --- Both modes ------------------------------------------------------------
+
+/** The parts in the Part Studio a link points at. */
+export async function onshapeParts(env: Env, who: Who, link: string): Promise<{ link: string; parts: { bodyId: string; name: string; flatFaces: number }[] }> {
+  const url = cleanOnshapeLink(link);
+  if (camMode(env) === "worker") {
+    const out = await onshapeCall<WorkerOnshapeParts>(env, who, "/v1/onshape/parts", { url });
+    return { link: url, parts: out.parts.map((p) => ({ bodyId: p.body_id, name: p.name, flatFaces: p.planar_faces })) };
+  }
+  needConfigured(env);
+  const token = await accessTokenFor(env, who);
+  return { link: url, parts: partsFromDetails(await bodyDetails(env, who, token, url)) };
+}
+
+/**
+ * Import one part from Onshape and store it as a CAM part: the face the person picked
+ * (`faceId`, from the panel inside Onshape), or else the largest flat face of the part.
  * `thickness` is the stock thickness read from the model, in inches, when it could be found.
  */
-export async function importOnshapePart(env: Env, cfg: AppConfig, who: Who, link: string, bodyId?: string, source: "onshape" | "claude" = "onshape"): Promise<{ part: PartDto; thickness: number | null }> {
+export async function importOnshapePart(env: Env, cfg: AppConfig, who: Who, link: string, bodyId?: string, source: "onshape" | "claude" = "onshape", faceId?: string): Promise<{ part: PartDto; thickness: number | null }> {
   const url = cleanOnshapeLink(link);
-  if (bodyId !== undefined && !/^[A-Za-z0-9+/_-]{1,40}$/.test(bodyId)) throw new ApiError(400, "bad_request", "That is not an Onshape part id.");
-  const out = await onshapeCall<WorkerOnshapeImport>(env, who, "/v1/onshape/import", { url, body_id: bodyId, config_yaml: await getCamYaml(env) });
-  const part = await savePart(env, cfg, who, {
-    name: out.name,
-    dxf: out.dxf,
-    source: "onshape",
-    sourceRef: url,
-    facts: { width: out.width, height: out.height, numHoles: out.num_holes, numPockets: out.num_pockets },
-  });
-  await audit(env, who.email, "cam.onshape_import", { part: part.id, name: part.name, via: source });
-  return { part, thickness: typeof out.thickness === "number" && Number.isFinite(out.thickness) ? out.thickness : null };
+  checkIds(bodyId, faceId);
+  let name: string, dxf: string, thickness: number | null;
+  let facts: PartFacts;
+  if (camMode(env) === "worker") {
+    const out = await onshapeCall<WorkerOnshapeImport>(env, who, "/v1/onshape/import", { url, body_id: bodyId, face_id: faceId, config_yaml: await getCamYaml(env) });
+    ({ name, dxf, thickness } = out);
+    facts = { width: out.width, height: out.height, numHoles: out.num_holes, numPockets: out.num_pockets };
+  } else {
+    needConfigured(env);
+    const token = await accessTokenFor(env, who);
+    const bodies = await bodyDetails(env, who, token, url);
+    const face = pickFace(bodies, { bodyId, faceId });
+    dxf = await exportFaceDxf(env, who, token, url, face);
+    name = face.name;
+    thickness = thicknessInches(bodies, face);
+    // The size and features are worked out by the browser engine when the wizard opens the part.
+    facts = { width: null, height: null, numHoles: null, numPockets: null };
+  }
+  const part = await savePart(env, cfg, who, { name, dxf, source: "onshape", sourceRef: url, facts });
+  await audit(env, who.email, "cam.onshape_import", { part: part.id, name: part.name, via: source, face: faceId ? "picked" : "largest" });
+  return { part, thickness: typeof thickness === "number" && Number.isFinite(thickness) ? thickness : null };
 }
 
 // ---------------------------------------------------------------------------
@@ -234,22 +459,34 @@ export async function importOnshapePart(env: Env, cfg: AppConfig, who: Who, link
 // ---------------------------------------------------------------------------
 
 const HEX24 = /^[0-9a-f]{24}$/i;
+/** The Onshape page the panel sits in; it adds `server` to the panel's address. */
+const ONSHAPE_SERVER = /^https:\/\/[a-z0-9-]+\.onshape\.com$/;
 
 /**
- * The small page Onshape shows in its right-hand panel (an "element right panel" extension
- * whose URL is `<base>/cam/x/onshape/panel?documentId={$documentId}&workspaceId={$workspaceId}
- * &versionId={$versionId}&elementId={$elementId}`). It only offers a link that opens Windup
- * CAM in a new tab with this tab's address: the dashboard's session cookie is not sent inside
- * Onshape's frame, so nothing can be done in the panel itself.
+ * The page Onshape shows in its right-hand panel (an "element right panel" extension whose URL
+ * is `<base>/cam/x/onshape/panel?documentId={$documentId}&workspaceId={$workspaceId}
+ * &versionId={$versionId}&elementId={$elementId}`).
+ *
+ * It tells Onshape it is ready (`applicationInit`), and Onshape then sends it a `SELECTION`
+ * message whenever the person selects something. When that is one face, the button becomes
+ * "Send this face to Windup CAM" and opens `/cam/new?onshape=<tab>&face=<face id>` in a new tab,
+ * which imports exactly that face. With no face picked it opens the tab's address, where the
+ * person picks a part. Nothing is done in the panel itself: the dashboard's session cookie is
+ * not sent inside Onshape's frame. `nonce` is the CSP nonce of the page's one script.
  */
-export function panelHtml(env: Env, q: Record<string, string | undefined>): string {
+export function panelHtml(env: Env, q: Record<string, string | undefined>, nonce = ""): string {
   const did = q.documentId ?? "";
   const eid = q.elementId ?? "";
   // Onshape leaves a placeholder ("{$workspaceId}") unfilled when the tab is open on a version.
-  const wvm = HEX24.test(q.workspaceId ?? "") ? `w/${q.workspaceId}` : HEX24.test(q.versionId ?? "") ? `v/${q.versionId}` : HEX24.test(q.microversionId ?? "") ? `m/${q.microversionId}` : "";
-  const ok = HEX24.test(did) && HEX24.test(eid) && wvm;
-  const target = ok ? `${env.PUBLIC_BASE_URL}/cam/new?onshape=${encodeURIComponent(`https://cad.onshape.com/documents/${did}/${wvm}/e/${eid}`)}` : `${env.PUBLIC_BASE_URL}/cam/new`;
+  const kind = HEX24.test(q.workspaceId ?? "") ? "w" : HEX24.test(q.versionId ?? "") ? "v" : HEX24.test(q.microversionId ?? "") ? "m" : "";
+  const wvmId = kind === "w" ? q.workspaceId! : kind === "v" ? q.versionId! : kind === "m" ? q.microversionId! : "";
+  const ok = HEX24.test(did) && HEX24.test(eid) && !!kind;
+  const tab = ok ? `https://cad.onshape.com/documents/${did}/${kind}/${wvmId}/e/${eid}` : "";
+  const target = ok ? `${env.PUBLIC_BASE_URL}/cam/new?onshape=${encodeURIComponent(tab)}` : `${env.PUBLIC_BASE_URL}/cam/new`;
+  const server = ONSHAPE_SERVER.test(q.server ?? "") ? q.server! : "https://cad.onshape.com";
   const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+  // Everything the script needs, checked above. "<" is escaped so the JSON can't end the script.
+  const boot = JSON.stringify(ok ? { ok, server, documentId: did, workspaceId: wvmId, elementId: eid, target, faceIdPattern: ONSHAPE_ENTITY_ID.source } : { ok }).replace(/</g, "\\u003c");
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Windup CAM</title>
@@ -258,12 +495,48 @@ export function panelHtml(env: Env, q: Record<string, string | undefined>): stri
   @media (prefers-color-scheme: dark) { body { background: #111418; color: #e8eaed; } }
   h1 { font-size: 16px; margin: 0 0 8px; }
   a.btn { display: inline-block; margin-top: 8px; padding: 9px 14px; border-radius: 6px; background: #ffc000; color: #111; font-weight: 700; text-decoration: none; }
+  #pick { padding: 8px 10px; border-radius: 6px; background: rgba(127, 127, 127, 0.14); }
+  #pick.ready { background: rgba(255, 192, 0, 0.18); }
   p.small { font-size: 12px; opacity: 0.75; }
 </style></head>
 <body>
 <h1>Windup CAM</h1>
-<p>${ok ? "Make G-code for the CNC router from a part in this Part Studio." : "Open a Part Studio tab to send a part to Windup CAM."}</p>
-<a class="btn" href="${esc(target)}" target="_blank" rel="noopener">Open in Windup CAM</a>
-<p class="small">Opens the team dashboard in a new tab. You'll be asked to sign in there if you aren't already.</p>
+<p>${ok ? "Make G-code for the CNC router from a flat part in this Part Studio." : "Open a Part Studio tab to send a part to Windup CAM."}</p>
+${ok ? '<p id="pick" role="status">Select the flat face to cut (usually the top of the plate).</p>' : ""}
+<a id="go" class="btn" href="${esc(target)}" target="_blank" rel="noopener">Open in Windup CAM</a>
+<p class="small">Opens the team dashboard in a new tab. You'll be asked to sign in there if you aren't already. Nothing is changed in Onshape.</p>
+<script type="application/json" id="boot">${boot}</script>
+<script nonce="${esc(nonce)}">
+(function () {
+  var cfg = JSON.parse(document.getElementById("boot").textContent);
+  if (!cfg.ok || window.parent === window) return;
+  var idOk = new RegExp(cfg.faceIdPattern);
+  var go = document.getElementById("go");
+  var pick = document.getElementById("pick");
+  function send(name) {
+    window.parent.postMessage({ documentId: cfg.documentId, workspaceId: cfg.workspaceId, elementId: cfg.elementId, messageName: name }, cfg.server);
+  }
+  function show(faceId, text) {
+    pick.textContent = text;
+    pick.className = faceId ? "ready" : "";
+    go.textContent = faceId ? "Send this face to Windup CAM" : "Open in Windup CAM";
+    go.href = faceId ? cfg.target + "&face=" + encodeURIComponent(faceId) : cfg.target;
+  }
+  window.addEventListener("message", function (e) {
+    if (e.origin !== cfg.server || e.source !== window.parent) return;
+    var m = e.data;
+    if (!m || m.messageName !== "SELECTION") return;
+    // Onshape sends the whole current selection, as a list like the one requestSelectionHighlight takes.
+    var list = Array.isArray(m.selections) ? m.selections : m.selectionId ? [m] : [];
+    var faces = list.filter(function (s) { return s && s.entityType === "FACE" && typeof s.selectionId === "string" && idOk.test(s.selectionId); });
+    if (faces.length === 1) {
+      var flat = !faces[0].geometryType || faces[0].geometryType === "PLANE";
+      show(flat ? faces[0].selectionId : null, flat ? "Face selected. Send it to Windup CAM, or select another." : "That face is not flat. Select the flat top of the plate.");
+    } else if (faces.length > 1) show(null, "Select just one face.");
+    else show(null, "Select the flat face to cut (usually the top of the plate).");
+  });
+  send("applicationInit");
+})();
+</script>
 </body></html>`;
 }

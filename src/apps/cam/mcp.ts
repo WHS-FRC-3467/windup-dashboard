@@ -297,7 +297,10 @@ const loadPartOnshape = defineTool({
         stored: true,
         part: partSummary(ctx, out.part),
         modelThickness: both(out.thickness),
-        note: out.thickness ? "modelThickness was read from the Onshape model. Confirm the actual stock thickness with the person before generating." : "The model's thickness could not be read. Ask for the stock thickness.",
+        note:
+          (out.thickness ? "modelThickness was read from the Onshape model. Confirm the actual stock thickness with the person before generating." : "The model's thickness could not be read. Ask for the stock thickness.") +
+          // Browser mode: no server-side generator measured the drawing.
+          (out.part.width === null ? ` Its size is measured when it is opened in the Windup CAM wizard: ${ctx.env.PUBLIC_BASE_URL}/cam/new?part=${encodeURIComponent(out.part.id)}` : ""),
       };
     } catch (e) {
       if (e instanceof ApiError && e.code === "onshape_reconnect") throw new ApiError(401, e.code, `${e.message} ${connectHint}`);

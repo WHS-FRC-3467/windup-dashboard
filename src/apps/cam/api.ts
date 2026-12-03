@@ -153,10 +153,10 @@ camApi.post("/onshape/parts", async (c) => {
   return c.json(await onshapeParts(c.env, who(c), b.link));
 });
 
-/** Import one part (its largest flat face) and store it. */
+/** Import one part (the face picked in Onshape, or its largest flat face) and store it. */
 camApi.post("/onshape/import", async (c) => {
-  const b = await jsonBody(c, z.object({ link: OnshapeLink, bodyId: z.string().trim().min(1).max(40).optional() }));
-  return c.json(await importOnshapePart(c.env, await getConfig(c.env), who(c), b.link, b.bodyId), 201);
+  const b = await jsonBody(c, z.object({ link: OnshapeLink, bodyId: z.string().trim().min(1).max(40).optional(), faceId: z.string().trim().min(1).max(40).optional() }));
+  return c.json(await importOnshapePart(c.env, await getConfig(c.env), who(c), b.link, b.bodyId, "onshape", b.faceId), 201);
 });
 
 // --- jobs ------------------------------------------------------------------

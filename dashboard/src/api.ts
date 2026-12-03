@@ -33,7 +33,9 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
     const code = body?.error ?? `http_${res.status}`;
     const message = body?.message ?? (res.status >= 500 ? "The server had a problem. Try again." : `Request failed (${res.status}).`);
     // Only "not signed in" or "not on the access list" should flip the whole app; admin-only 403s are shown inline.
-    if (res.status === 401) window.dispatchEvent(new CustomEvent<AuthProblem>(AUTH_EVENT, { detail: "unauthenticated" }));
+    // A 401 with another code (Windup CAM's "onshape_reconnect": the Onshape connection, not the
+    // dashboard sign-in) is shown where it happened.
+    if (res.status === 401 && (!body?.error || body.error === "unauthenticated")) window.dispatchEvent(new CustomEvent<AuthProblem>(AUTH_EVENT, { detail: "unauthenticated" }));
     if (res.status === 403 && /allowlist|access list/i.test(message)) window.dispatchEvent(new CustomEvent<AuthProblem>(AUTH_EVENT, { detail: "forbidden" }));
     throw new ApiError(res.status, code, message, body ?? {});
   }
