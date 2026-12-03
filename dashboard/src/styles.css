@@ -131,10 +131,12 @@ code,
   top: 0;
   z-index: 5;
 }
+/* The top bar and the page share one width so they line up. Wide enough to use a large
+   monitor; the cap keeps tables readable on an ultrawide one. */
 .topbar-inner {
-  max-width: 1200px;
+  max-width: var(--page-max, 1800px);
   margin: 0 auto;
-  padding: 10px 16px;
+  padding: 10px 24px;
   display: flex;
   align-items: center;
   gap: 20px;
@@ -461,9 +463,9 @@ code,
   letter-spacing: 0.03em;
 }
 .container {
-  max-width: 1200px;
+  max-width: var(--page-max, 1800px);
   margin: 0 auto;
-  padding: 20px 16px 48px;
+  padding: 20px 24px 48px;
 }
 .centered {
   min-height: 100vh;
@@ -2776,8 +2778,9 @@ input[type="color"] {
   display: block;
   width: 100%;
   /* The wizard lays out its four panels in the space it is given. */
-  height: calc(100vh - 210px);
-  min-height: 640px;
+  height: calc(100vh - 150px);
+  /* Tall enough for the two drawings; on a short window the page scrolls instead. */
+  min-height: 760px;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: #0a0e14;
