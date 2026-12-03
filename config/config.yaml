@@ -245,6 +245,6 @@ cam:
   # removed first. Job records stay.
   storage_limit_mb: 500
   # Shared Drive folder id for "Save to Drive". Empty = off.
-  drive_folder_id: ""
+  drive_folder_id: "1KsYnj61exZN7B4dWOlKPHeQsOWwl9QyQ"
   # G-code longer than this is not sent to Claude in full.
   claude_gcode_max_chars: 60000
