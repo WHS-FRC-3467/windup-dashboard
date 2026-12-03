@@ -115,14 +115,17 @@ describe("Windup CAM: browser mode", () => {
       expect((await call("GET", "/cam/x/wizard", admin)).status).toBe(503);
     });
 
-    it("server-side generation, outlines and Onshape say they need the service", async () => {
+    it("server-side generation and outlines say they need the service; Onshape import doesn't", async () => {
       const gen = await call("POST", "/api/cam/jobs", admin, { parts: [{ name: "p", dxf: DXF }] });
       expect(gen.status).toBe(503);
       expect(gen.data.error).toBe("cam_browser_mode");
       expect((await call("POST", "/api/cam/parts", admin, { name: "p", dxf: DXF })).data.error).toBe("cam_browser_mode");
+      expect((await call("GET", "/api/cam/onshape/status", admin)).data.configured).toBe(false);
+      // With the Onshape app set up, the dashboard asks Onshape itself (test/cam-onshape.test.ts).
       env.ONSHAPE_CLIENT_ID = "id";
       env.ONSHAPE_CLIENT_SECRET = "secret";
-      expect((await call("GET", "/api/cam/onshape/status", admin)).data.configured).toBe(false);
+      expect((await call("GET", "/api/cam/onshape/status", admin)).data.configured).toBe(true);
+      expect((await call("GET", "/api/cam/meta", admin)).data.onshape).toBe(true);
     });
   });
 

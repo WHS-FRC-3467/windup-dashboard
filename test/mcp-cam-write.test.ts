@@ -212,6 +212,22 @@ describe("cam MCP tools: writes and renders", () => {
       expect(JSON.stringify(got)).not.toContain("access-1");
     });
 
+    it("works in browser mode too, asking Onshape directly", async () => {
+      env.CAM = undefined;
+      const { seal } = await import("../src/apps/cam/onshape");
+      await env.DB.prepare("INSERT INTO cam_onshape_tokens (email, access_enc, refresh_enc, expires_at, connected_at, updated_at) VALUES (?1, ?2, NULL, ?3, 1, 1)").bind(ADMIN, await seal(env, "access-1"), Date.now() + 3_600_000).run();
+      const plate = { id: "JHD", properties: { name: "Side plate" }, faces: [{ id: "JHDtop", area: 0.01, surface: { type: "PLANE", normal: { z: 1 }, origin: { z: 0.00635 } } }, { id: "JHDbot", area: 0.01, surface: { type: "PLANE", normal: { z: -1 }, origin: { z: 0 } } }] };
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string) => (String(url).endsWith("/bodydetails") ? new Response(JSON.stringify({ bodies: [plate] })) : new Response(DXF))),
+      );
+      const got = await run("cam_load_part_onshape", { link: LINK });
+      expect(got.stored).toBe(true);
+      expect(got.part).toMatchObject({ name: "Side plate", source: "onshape", onshapeLink: LINK });
+      expect(got.modelThickness).toEqual({ mm: 6.35, inch: 0.25 });
+      expect(got.note).toMatch(/size is measured when it is opened in the Windup CAM wizard: https:\/\/ww\.test\/cam\/new\?part=/);
+    });
+
     it("is refused where Onshape is not set up", async () => {
       env.ONSHAPE_CLIENT_ID = undefined;
       await expect(run("cam_load_part_onshape", { link: LINK })).rejects.toThrow(/not set up/);

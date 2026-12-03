@@ -118,7 +118,7 @@ export interface CamMeta {
   mode: "worker" | "browser" | "none";
   /** Browser mode: where the engine bundle is served from, and its version. */
   engine: { version: string; base: string; worker: string } | null;
-  /** Whether Onshape import can be offered (it needs the windup-cam service). */
+  /** Whether Onshape import can be offered (the Onshape OAuth application is set up). */
   onshape: boolean;
   /** What is missing when not ready, for admins. */
   missing: string[];

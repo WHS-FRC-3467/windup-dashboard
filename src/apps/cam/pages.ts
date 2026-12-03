@@ -18,6 +18,7 @@ import { bootPage, engineBase, engineFile, engineManifest } from "./browser";
 import { fileResponse, JobZ, jobZip, who } from "./api";
 import type { JobInput, JobResult } from "./types";
 import { authorizeUrl, connectWithCode, onshapeConfigured, panelHtml } from "./onshape";
+import { base64urlEncode } from "../../lib/crypto";
 
 type C = Context<AppEnv>;
 
@@ -27,14 +28,16 @@ camPages.use("*", sameOriginOnly);
 
 /**
  * The page Onshape shows in its right-hand panel. No sign-in: the dashboard's session cookie
- * is not sent inside Onshape's frame, and the page holds nothing but a link to /cam/new.
+ * is not sent inside Onshape's frame. The page holds a link to /cam/new and a small script that
+ * adds the face selected in Onshape to that link; it reads nothing from the dashboard.
  */
 camPages.get("/onshape/panel", (c) => {
-  return new Response(panelHtml(c.env, c.req.query()), {
+  const nonce = base64urlEncode(crypto.getRandomValues(new Uint8Array(16)));
+  return new Response(panelHtml(c.env, c.req.query(), nonce), {
     headers: {
       "content-type": "text/html; charset=utf-8",
       "cache-control": "no-store",
-      "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors https://cad.onshape.com https://*.onshape.com",
+      "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; frame-ancestors https://cad.onshape.com https://*.onshape.com`,
       "x-content-type-options": "nosniff",
       "referrer-policy": "no-referrer",
     },

@@ -24,8 +24,8 @@ windup-cam Worker (Python)                 stateless: DXF + settings in, G-code 
 | **Service** | The windup-cam Worker | `CAM_FILES` and the `CAM` service binding. Workers Paid (generation needs more than the free plan's 10 ms of CPU). | Both are bound |
 
 The diagram above is service mode. Browser mode is described under "Browser mode" below. The
-wizard, history, storage, Drive save and the machine config work in both. **Onshape import and
-the Claude connector's generate and render tools need service mode.**
+wizard, history, storage, Drive save, the machine config and Onshape import work in both. **The
+Claude connector's generate and render tools need service mode.**
 
 ## What is in this repo
 
@@ -39,7 +39,7 @@ the Claude connector's generate and render tools need service mode.**
 | `src/apps/cam/browser.ts` | Browser mode: serves the engine bundle, the page that starts it, and checks what the browser computed |
 | `dashboard/public/cam-boot.js` | Browser mode: starts the engine in the wizard page and answers the wizard's generate calls with it |
 | `dashboard/src/apps/cam/engine.ts` | Browser mode: the engine for the React pages (config check, review, generate again) |
-| `src/apps/cam/onshape.ts` | Onshape: connect an account (OAuth), encrypted token storage, import, the panel page |
+| `src/apps/cam/onshape.ts` | Onshape: connect an account (OAuth), encrypted token storage, import (through windup-cam, or straight to Onshape in browser mode), the panel page |
 | `src/apps/cam/mcp.ts` | `cam_*` tools for the Claude connector |
 | `src/apps/cam/types.ts` | DTOs and the windup-cam JSON contract |
 | `dashboard/src/apps/cam/` | Pages: New job (the wizard, in a frame), History, a job, Machine config |
@@ -108,19 +108,40 @@ are timings from Node on a desktop, not from Cloudflare.
 account once (OAuth, read-only scope `OAuth2Read`). Their tokens are kept in
 `cam_onshape_tokens`, encrypted with a key derived from `SESSION_SECRET`, and refreshed when
 they expire; if Onshape stops accepting them they are deleted and the page offers Connect
-again. For an import the dashboard passes a fresh access token to windup-cam, which runs
-PenguinCAM's Onshape client, exports the part's largest flat face as a DXF and returns it. The
-part is stored like any other, with its Onshape link. Nothing is ever written to Onshape.
+again. Nothing is ever written to Onshape.
 
-Paste the address of a Part Studio tab, pick the part, and it is added to the job. The model's
-thickness is shown when it can be read, but is not filled in: the person still enters the
-stock thickness under Setup. Flat (2D) parts only.
+An import exports one flat face of a part as a DXF (Onshape draws it: the export its own web
+page uses, flattened, looking straight at the face, in inches) and stores it like any other
+part, with its Onshape link. Which face: the one picked in the Onshape panel (below), or else
+the part's largest flat face. The model's thickness (the distance between the part's farthest
+faces parallel to that one) is shown when it can be read, but is not filled in: the person
+still enters the stock thickness under Setup. Flat (2D) parts only.
 
-**One click from Onshape:** an Onshape "element right panel" extension pointing at
+- **Service mode:** the dashboard passes a fresh access token to windup-cam, which runs
+  PenguinCAM's Onshape client (`cam_onshape.py`) and also works out the outline.
+- **Browser mode:** the dashboard makes the same two requests to Onshape itself
+  (`/partstudios/.../bodydetails`, then `/documents/.../exportinternal`), so it costs the
+  Worker almost no CPU. The part is stored without a size; the browser engine measures it when
+  the wizard opens it.
+
+Paste the address of a Part Studio tab, pick the part, and it is added to the job.
+
+**Pick a face in Onshape:** an Onshape "element right panel" extension pointing at
 `<dashboard>/cam/x/onshape/panel?documentId={$documentId}&workspaceId={$workspaceId}&versionId={$versionId}&elementId={$elementId}`
-shows a small page with one button that opens `/cam/new?onshape=<this tab's address>` in a
-new tab. The panel itself does nothing else and needs no sign-in, because the dashboard's
-session cookie is not sent inside Onshape's frame.
+shows a small page in Onshape's right-hand panel. It sends Onshape `applicationInit`, and
+Onshape then sends it a `SELECTION` message whenever the person selects something. With one
+flat face selected the button reads "Send this face to Windup CAM" and opens
+`/cam/new?onshape=<this tab's address>&face=<face id>` in a new tab, which imports that face
+straight away (after connecting Onshape, the first time). With nothing selected it opens the
+tab's address and the person picks a part. The panel needs no sign-in and reads nothing from
+the dashboard, because the dashboard's session cookie is not sent inside Onshape's frame; it
+only answers messages from the Onshape page that framed it (`server`, checked to be an
+`onshape.com` address), and its one script runs under a per-response CSP nonce.
+
+Onshape documents the messages but not every field of `SELECTION`; the panel reads the
+`selections` list in the shape `requestSelectionHighlight` takes (`selectionId`, `entityType`,
+`geometryType`). If a face pick does nothing in the panel, check that first (the browser
+console inside the panel's frame shows the messages).
 
 ### Storage
 
@@ -161,7 +182,8 @@ Steps 1 to 3 of the free-plan list were done on 2026-12-02 (namespace created, b
    Repeat this whenever the generator changes; the job pages show the engine version.
 4. Merge and deploy, then **switch the app on:** Settings → Hub apps → Windup CAM.
 5. **Paste the team config** under Windup CAM → Machine config, press Check, then Save.
-6. Optional: the Drive folder (step 7 below). Then the machine check (step 8 below).
+6. Optional: Onshape import (step 6 below; it works in browser mode too), and the Drive folder
+   (step 7 below). Then the machine check (step 8 below).
 
 Going to service mode later is steps 1 and 3 below: deploy windup-cam and uncomment the
 `CAM` binding. Nothing else changes, and the stored jobs stay.
@@ -182,8 +204,9 @@ Going to service mode later is steps 1 and 3 below: deploy windup-cam and uncomm
 6. Optional, for Onshape import: create an OAuth application in the Onshape developer portal
    (redirect URL `<dashboard>/cam/x/onshape/callback`, permission to read documents) and set
    its id and secret: `npx wrangler secret put ONSHAPE_CLIENT_ID`, then `ONSHAPE_CLIENT_SECRET`.
-   For one click from Onshape, add an element right panel extension to that application with
-   the panel URL above. Until the secrets exist, the import box is hidden.
+   To pick a face in Onshape, add an extension to that application: location "Element right
+   panel", context "Part Studio", action URL the panel URL above (under "Onshape"), and an icon.
+   Until the secrets exist, the import box is hidden.
 7. Optional: set the Drive folder under Settings → Windup CAM, and add the dashboard's service
    account to that Shared Drive as Content manager.
 8. **Before cutting metal:** the machine check in PenguinCAM's `docs/WINDUP_PLAN.md` (self-test
@@ -219,8 +242,9 @@ work zero, the tool in the spindle or the stock on the table.
 `cam_*` tools, off by default (`mcp.apps.cam.enabled`); the ones that change data also need
 `mcp.apps.cam.write` and an admin. In browser mode the tools that only read stored data work
 (machines, config, parts, jobs and their G-code); `cam_generate`, `cam_render_job`,
-`cam_load_part_dxf`, `cam_load_part_onshape` and `cam_update_settings` answer that they need
-the windup-cam service, because Claude has no browser to run the engine in.
+`cam_load_part_dxf` and `cam_update_settings` answer that they need the windup-cam service,
+because Claude has no browser to run the engine in. `cam_load_part_onshape` works in both modes;
+in browser mode the part is stored without a size and the tool gives the wizard link to open it.
 
 | Tool | Access | Does |
 |---|---|---|

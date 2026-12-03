@@ -362,7 +362,7 @@ export async function outlineOf(env: Env, dxf: string, name: string): Promise<Wo
   return camCallOrThrow<WorkerOutline>(env, "/v1/part/outline", { dxf, name, config_yaml: await getCamYaml(env) });
 }
 
-interface PartFacts {
+export interface PartFacts {
   width: number | null;
   height: number | null;
   numHoles: number | null;
@@ -746,7 +746,7 @@ export async function camMeta(env: Env, cfg: AppConfig, who: Who, missing: strin
     ready: missing.length === 0,
     mode,
     engine: manifest ? { version: manifest.version, base: engineBase(manifest.version), worker: manifest.worker } : null,
-    onshape: mode === "worker" && !!(env.ONSHAPE_CLIENT_ID && env.ONSHAPE_CLIENT_SECRET),
+    onshape: mode !== "none" && !!(env.ONSHAPE_CLIENT_ID && env.ONSHAPE_CLIENT_SECRET),
     missing: who.role === "admin" ? missing : [],
     isAdmin: who.role === "admin",
     driveEnabled: driveEnabled(cfg),
