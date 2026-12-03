@@ -12,7 +12,22 @@ import { GROUP_CACHE_KEEP_MS, resolveRole } from "./roles";
 export type SessionKind = "google" | "slack";
 
 export const COOKIE = { google: "att_dash", slack: "att_student" } as const;
-export const SESSION_TTL_MS = { google: 7 * 86_400_000, slack: 180 * 86_400_000 } as const;
+/**
+ * Sessions slide: each one lasts this long after it was last renewed. Using the site renews a
+ * session once less than half of this is left (see `getSession`), so people who come back within
+ * the period stay signed in, and only someone who stays away for the whole period signs in again.
+ */
+export const SESSION_TTL_MS = { google: 14 * 86_400_000, slack: 180 * 86_400_000 } as const;
+
+function setSessionCookie(c: Context<AppEnv>, kind: SessionKind, id: string): void {
+  setCookie(c, COOKIE[kind], id, {
+    httpOnly: true,
+    secure: true,
+    sameSite: "Lax",
+    path: "/",
+    maxAge: Math.floor(SESSION_TTL_MS[kind] / 1000),
+  });
+}
 
 export interface SessionRow {
   id: string;
@@ -30,13 +45,7 @@ export async function createSession(c: Context<AppEnv>, kind: SessionKind, subje
   await c.env.DB.prepare("INSERT INTO sessions (id, kind, subject, name, created_at, expires_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)")
     .bind(id, kind, subject, name, now, now + ttl)
     .run();
-  setCookie(c, COOKIE[kind], id, {
-    httpOnly: true,
-    secure: true,
-    sameSite: "Lax",
-    path: "/",
-    maxAge: Math.floor(ttl / 1000),
-  });
+  setSessionCookie(c, kind, id);
   return id;
 }
 
@@ -44,7 +53,16 @@ export async function getSession(c: Context<AppEnv>, kind: SessionKind): Promise
   const id = getCookie(c, COOKIE[kind]);
   if (!id) return null;
   const row = await c.env.DB.prepare("SELECT * FROM sessions WHERE id = ?1 AND kind = ?2").bind(id, kind).first<SessionRow>();
-  if (!row || row.expires_at < Date.now()) return null;
+  const now = Date.now();
+  if (!row || row.expires_at < now) return null;
+  const ttl = SESSION_TTL_MS[kind];
+  if (row.expires_at - now < ttl / 2) {
+    // Renew: push the expiry back and resend the cookie with a fresh lifetime. Done at most about
+    // once per half-period, so ordinary requests don't write to D1.
+    row.expires_at = now + ttl;
+    await c.env.DB.prepare("UPDATE sessions SET expires_at = ?1 WHERE id = ?2").bind(row.expires_at, id).run();
+    setSessionCookie(c, kind, id);
+  }
   return row;
 }
 
