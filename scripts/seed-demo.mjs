@@ -11,7 +11,7 @@ const t = (iso) => DateTime.fromISO(iso, { zone: tz }).toMillis();
 const q = (v) => (v === null || v === undefined ? "NULL" : typeof v === "number" ? String(v) : `'${String(v).replace(/'/g, "''")}'`);
 const insert = (table, row) => `INSERT INTO ${table} (${Object.keys(row).join(",")}) VALUES (${Object.values(row).map(q).join(",")});`;
 
-const CAL = "c_22c32bfaa6f2de88588a11344c0a26c31ff11d551d82534087b3ee07073210a6@group.calendar.google.com";
+const CAL = "demo@group.calendar.google.com"; // not a real calendar: demo rows are never synced
 const WHS = "Windham High School, 64 London Bridge Rd, Windham, NH 03087";
 const sql = [
   "DELETE FROM slip_log; DELETE FROM response_log; DELETE FROM responses; DELETE FROM checkins; DELETE FROM slips; DELETE FROM events;",
@@ -88,5 +88,5 @@ sql.push(insert("private_people", { id: 1, people: JSON.stringify({ admins: ["ad
 
 mkdirSync(".wrangler", { recursive: true });
 writeFileSync(".wrangler/seed-demo.sql", sql.join("\n"));
-execSync("npx wrangler d1 execute windham-watcher --local --file .wrangler/seed-demo.sql", { stdio: "inherit" });
+execSync("npx wrangler d1 execute DB --local --file .wrangler/seed-demo.sql", { stdio: "inherit" });
 console.log("\nDemo data loaded. In the browser at http://localhost:8787 set cookie  att_dash=demo-admin-session  (path /).");

@@ -10,6 +10,11 @@ import { hmacHex } from "../src/lib/crypto";
 import { makeEnv, insertEvent } from "./helpers/d1";
 import { testConfig, seedConfig, TEST_CONFIG_YAML } from "./helpers/config";
 
+// Read from the shipped config rather than written here, so a team that copies the repo and
+// edits config/config.yaml keeps a passing test suite.
+const SHIPPED = parseConfigYaml(readFileSync(join(__dirname, "..", "config", "config.yaml"), "utf8"));
+const SHIPPED_SLIPS_FOLDER = SHIPPED.ok ? SHIPPED.config.slips?.drive_parent_folder : undefined;
+
 describe("config schema", () => {
   it("accepts the shipped config/config.yaml", () => {
     const r = parseConfigYaml(readFileSync(join(__dirname, "..", "config", "config.yaml"), "utf8"));
@@ -50,7 +55,7 @@ describe("config loading", () => {
     const env = makeEnv();
     clearConfigCache();
     const first = await getConfig(env);
-    expect(first.slips?.drive_parent_folder).toBe("1zMT1lmTU1eZRwcEn7xR7ctX7pmkGUt9G");
+    expect(first.slips?.drive_parent_folder).toBe(SHIPPED_SLIPS_FOLDER);
 
     const bundled = readFileSync(join(__dirname, "..", "config", "config.yaml"), "utf8");
     await saveActiveConfig(env, bundled.replace("timezone: America/New_York", "timezone: America/Chicago"), "admin@team3467.org");
@@ -75,7 +80,7 @@ describe("config loading", () => {
       .run();
     clearConfigCache();
     const cfg = await getConfig(env);
-    expect(cfg.slips?.drive_parent_folder).toBe("1zMT1lmTU1eZRwcEn7xR7ctX7pmkGUt9G"); // the bundled config replaced it
+    expect(cfg.slips?.drive_parent_folder).toBe(SHIPPED_SLIPS_FOLDER); // the bundled config replaced it
     expect(roleForEmail(cfg, "admin@team3467.org")).toBe("admin");
     expect(roleForEmail(cfg, "viewer@team3467.org")).toBe("mentor");
     const row = await env.DB.prepare("SELECT yaml FROM config WHERE id = 1").first<{ yaml: string }>();

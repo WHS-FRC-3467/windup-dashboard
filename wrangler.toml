@@ -25,7 +25,7 @@ crons = ["*/5 * * * *"]
 [[d1_databases]]
 binding = "DB"
 database_name = "windham-watcher"
-# Replace after `wrangler d1 create windham-watcher` (see docs/SETUP.md).
+# Your own copy: use the name and id that `wrangler d1 create` prints (docs/SETUP.md, step 2).
 database_id = "d4f48344-5ea5-412d-9a35-d13b7b7078da"
 migrations_dir = "migrations"
 
