@@ -231,6 +231,7 @@ purchases:
   accounts:
     [
       ADI,
+      BOOSTERS,
       WHS,
       WHS - Registration,
       WHS - Tools,
