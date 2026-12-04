@@ -43,7 +43,12 @@ function tool(name: string) {
 function expectPrivate(out: unknown) {
   const s = JSON.stringify(out);
   expect(s).not.toMatch(/@/);
-  expect(s).not.toMatch(/555/);
+  // The seeded phone numbers, in any formatting. Not a bare /555/: millisecond
+  // timestamps in the output can contain "555" by chance.
+  expect(s).not.toMatch(/(?<!\d)\(?207\)?[-\s.]*555[-\s.]?0\d{3}(?!\d)/);
+  for (const phone of ["207-555-0123", "207-555-0456", "207-555-0777", "207 555 0100", "207-555-0199"]) {
+    expect(s).not.toContain(phone);
+  }
   expect(s).not.toMatch(/token|\/p\//i);
   expect(s).not.toContain("12 Elm Street");
   expect(s).not.toContain("avatar");
