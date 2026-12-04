@@ -228,7 +228,17 @@ purchases:
     ]
   # Financial accounts an order is paid from. An admin picks one when marking a cart ordered
   # (and when paying a reimbursement); the Spending page totals each one under "By account".
-  accounts: [ ADI, WHS, 4H, FIRST, Personal/Donation ]
+  accounts:
+    [
+      ADI,
+      WHS,
+      WHS - Registration,
+      WHS - Tools,
+      WHS - DOE,
+      4H,
+      FIRST,
+      Personal/Donation
+    ]
   # Stores offered for "Other store" requests (anyone can also type a store name).
   other_stores: [ Amazon, Home Depot, "Lowe's", McMaster-Carr, DigiKey, Mouser ]
   # Shared Drive folder id for receipts. Empty = receipt uploads off. The service account
