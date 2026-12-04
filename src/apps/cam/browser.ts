@@ -167,6 +167,8 @@ export const GenerateResultZ = z.object({
     thickness: Num.positive(),
     tool_diameter: Num.positive(),
     tab_spacing: Num.positive(),
+    tabs: z.boolean().optional(),
+    cutouts: z.enum(["auto", "clear", "contour"]).optional(),
     spindle_speed: Num.nonnegative(),
     feed_rate: Num.nonnegative(),
     plunge_rate: Num.nonnegative(),

@@ -210,6 +210,18 @@ describe("Windup CAM: browser mode", () => {
       expect(stored.data.filename).toBe(`zip-${stored.data.job_id}`);
     });
 
+    it("passes the wizard's tabs and cutouts choices on, and a regenerated job keeps them", async () => {
+      const prep = await call("POST", "/cam/x/prepare/job", admin, jobForm({ ...SPEC, tabs: false, cutouts: "clear" }));
+      expect(prep.data.request).toMatchObject({ tabs: false, cutouts: "clear" });
+      const plain = await call("POST", "/cam/x/prepare/job", admin, jobForm({ ...SPEC, cutouts: "sometimes" }));
+      expect(plain.data.request.tabs).toBeUndefined();
+      expect(plain.data.request.cutouts).toBeUndefined();
+
+      const stored = await call("POST", "/cam/x/store-job", admin, { input: prep.data.input, result: await compute(prep.data.request) });
+      const again = await call("POST", `/api/cam/jobs/${stored.data.job_id}/prepare`, admin);
+      expect(again.data.request).toMatchObject({ tabs: false, cutouts: "clear" });
+    });
+
     it("prepares and stores through /api/cam too, and regenerates a stored job", async () => {
       const prep = await call("POST", "/api/cam/jobs/prepare", viewer, { name: "plate", material: "aluminum", thickness: "6.35mm", parts: [{ name: "plate", dxf: DXF }] });
       expect(prep.status).toBe(200);

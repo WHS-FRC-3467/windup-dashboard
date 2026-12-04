@@ -4,7 +4,7 @@ import type { CamMeta, JobDto, JobResult } from "../../../../../src/apps/cam/typ
 import { api, errorMessage } from "../../../api";
 import { Badge, ErrorBox, Loading, PageHeader, useApi, useFlash } from "../../../components";
 import { fmtDateTime } from "../../../format";
-import { API, bytes, duration, exportLabel, len, MODE_LABEL, ROLE_LABEL, WithCam } from "../shared";
+import { API, bytes, cuttingLabel, duration, exportLabel, len, MODE_LABEL, ROLE_LABEL, WithCam } from "../shared";
 import { JobReview } from "../JobReview";
 import { callEngine } from "../engine";
 
@@ -32,6 +32,7 @@ function JobView({ id, meta }: { id: string; meta: CamMeta }) {
   const kept = programs.filter((f) => f.hasFile);
   const s = (job.settings.resolved ?? {}) as Record<string, number | string | undefined>;
   const u = job.outputUnits;
+  const cutting = cuttingLabel(job.settings.resolved);
   const num = (v: unknown) => (typeof v === "number" ? v : undefined);
 
   async function regenerate() {
@@ -114,6 +115,12 @@ function JobView({ id, meta }: { id: string; meta: CamMeta }) {
             {s.spindle_speed ?? "—"} RPM
             {num(s.feed_rate) !== undefined && <>, feed {u === "mm" ? `${Math.round(num(s.feed_rate)! * 25.4)} mm/min` : `${num(s.feed_rate)} in/min`}</>}
           </dd>
+          {cutting && (
+            <>
+              <dt>Cutting</dt>
+              <dd>{cutting}</dd>
+            </>
+          )}
           <dt>Output</dt>
           <dd>
             {u === "mm" ? "Millimeters (G21)" : "Inches (G20)"} · {exportLabel(job)}
