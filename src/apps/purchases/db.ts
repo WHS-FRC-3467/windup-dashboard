@@ -96,6 +96,8 @@ export interface OrderRow {
   source_ref?: string | null;
   /** 1 until an admin confirms an order recorded through the Claude connector. Migration 0012. */
   needs_review?: number;
+  /** Financial account that paid (one of purchases.accounts). Migration 0019. */
+  account?: string | null;
 }
 
 export interface ShipmentRow {
@@ -129,6 +131,8 @@ export interface ReimbursementRow {
   decision_note: string | null;
   paid_on: string | null;
   paid_ref: string | null;
+  /** Financial account it was paid from. Migration 0019. */
+  account?: string | null;
   created_at: number;
   updated_at: number;
 }
@@ -501,6 +505,7 @@ export async function orderDtos(env: Env, orders: OrderRow[]): Promise<OrderDto[
       shippingCents: o.shipping_cents,
       taxCents: o.tax_cents,
       totalCents: o.total_cents,
+      account: o.account ?? null,
       notes: o.notes,
       receivedAt: o.received_at,
       needsReview: !!o.needs_review,
@@ -670,6 +675,7 @@ export async function reimbursementDtos(env: Env, rows: ReimbursementRow[]): Pro
       decisionNote: r.decision_note,
       paidOn: r.paid_on,
       paidRef: r.paid_ref,
+      account: r.account ?? null,
       files: fs.map(fileDto),
       receiptNeeded: fs.length === 0,
       createdAt: r.created_at,

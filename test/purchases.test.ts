@@ -337,7 +337,7 @@ describe("purchases API", () => {
   it("mentors add and refresh tracking, but can't edit or remove it", async () => {
     expect((await call("GET", "/meta", viewer)).data).toMatchObject({ canApprove: false, canTrack: true });
     expect((await call("GET", "/meta", student)).data.canTrack).toBe(false);
-    const o = (await call("POST", "/orders/past", admin, { storeName: "Framework", orderedOn: "2026-11-16", lines: [{ name: "Laptop", qty: 1, unitPriceCents: 100 }], received: false })).data;
+    const o = (await call("POST", "/orders/past", admin, { account: "WHS", storeName: "Framework", orderedOn: "2026-11-16", lines: [{ name: "Laptop", qty: 1, unitPriceCents: 100 }], received: false })).data;
 
     const added = await call("POST", `/orders/${o.id}/shipments`, viewer, { tracking_no: "1Z999AA10123456784" });
     expect(added.status).toBe(200);
@@ -404,14 +404,18 @@ describe("purchases API", () => {
     expect(sp.pendingCents).toBe(4998);
 
     // Place the order with actuals; the vendor has no open cart afterwards.
-    const placed = (await call("POST", `/orders/${cart.id}/place`, admin, { vendorOrderNo: "W123", shippingCents: 1500, taxCents: 0 })).data;
+    // Marking a cart ordered needs the financial account that pays.
+    expect((await call("POST", `/orders/${cart.id}/place`, admin, { vendorOrderNo: "W123" })).status).toBe(400);
+    const placed = (await call("POST", `/orders/${cart.id}/place`, admin, { account: "WHS", vendorOrderNo: "W123", shippingCents: 1500, taxCents: 0 })).data;
     expect(placed.status).toBe("ordered");
+    expect(placed.account).toBe("WHS");
     expect(placed.totalCents).toBe(21799 * 4 + 1500);
     expect((await call("GET", "/orders?view=carts", viewer)).data).toEqual([]);
 
     sp = (await call("GET", "/spending", viewer)).data;
     expect(sp.spentCents).toBe(21799 * 4 + 1500);
     expect(sp.committedCents).toBe(0);
+    expect(sp.byAccount.find((a: any) => a.label === "WHS").spentCents).toBe(sp.spentCents);
     const dt = sp.byTag.find((t: any) => t.label === "Drivetrain");
     const el = sp.byTag.find((t: any) => t.label === "Electrical");
     expect(dt.spentCents + el.spentCents).toBe(sp.spentCents); // split by item cost, shipping included
@@ -460,7 +464,7 @@ describe("purchases API", () => {
     ];
     expect((await call("POST", "/orders/past", viewer, { vendorKey: "andymark", orderedOn: "2026-09-10", lines, received: true })).status).toBe(403);
     const o = (
-      await call("POST", "/orders/past", admin, {
+      await call("POST", "/orders/past", admin, { account: "WHS",
         vendorKey: "andymark",
         vendorOrderNo: "AM-9",
         orderedOn: "2026-09-10",
@@ -476,7 +480,7 @@ describe("purchases API", () => {
     expect(o.items.every((i: any) => i.status === "received" && i.receivedQty === i.qty)).toBe(true);
     expect(o.items[0].requesterName).toBe("Build team");
 
-    const onTheWay = (await call("POST", "/orders/past", admin, { storeName: "Amazon", orderedOn: "2026-11-15", lines: [{ name: "Zip ties", qty: 1, unitPriceCents: 999 }], received: false, trackingNumbers: ["TBA123456789000"] })).data;
+    const onTheWay = (await call("POST", "/orders/past", admin, { account: "WHS", storeName: "Amazon", orderedOn: "2026-11-15", lines: [{ name: "Zip ties", qty: 1, unitPriceCents: 999 }], received: false, trackingNumbers: ["TBA123456789000"] })).data;
     expect(onTheWay.status).toBe("ordered");
     expect(onTheWay.shipments[0].carrier).toBe("amazon");
     expect((await call("GET", "/orders?view=open", viewer)).data.map((x: any) => x.id)).toContain(onTheWay.id);
@@ -509,11 +513,57 @@ describe("purchases API", () => {
     expect((await call("POST", `/reimbursements/${r.id}/paid`, admin, { paid_on: "2026-11-05" })).status).toBe(409);
     await call("POST", `/reimbursements/${r.id}/decide`, admin, { decision: "approve" });
     expect((await call("GET", "/spending", viewer)).data.committedCents).toBe(2599);
-    const paid = (await call("POST", `/reimbursements/${r.id}/paid`, admin, { paid_on: "2026-11-05", paid_ref: "check 1001" })).data;
+    expect((await call("POST", `/reimbursements/${r.id}/paid`, admin, { paid_on: "2026-11-05" })).status).toBe(400); // no account
+    const paid = (await call("POST", `/reimbursements/${r.id}/paid`, admin, { paid_on: "2026-11-05", paid_ref: "check 1001", account: "4H" })).data;
     expect(paid.status).toBe("paid");
+    expect(paid.account).toBe("4H");
+    // The student who submitted it never sees which account paid.
+    expect((await call("GET", "/my/reimbursements", other)).data[0].account).toBeNull();
     const sp = (await call("GET", "/spending", viewer)).data;
     expect(sp.spentCents).toBe(2599);
+    expect(sp.byAccount.find((a: any) => a.label === "4H").spentCents).toBe(2599);
+    const moved = (await call("PATCH", `/reimbursements/${r.id}/account`, admin, { account: "FIRST" })).data;
+    expect(moved.account).toBe("FIRST");
     expect(sp.byTag.find((t: any) => t.label === "Shop supplies").spentCents).toBe(2599);
+  });
+
+  it("accounts: picked from Settings, required on the dashboard, reported apart from tags", async () => {
+    const past = { storeName: "Framework", orderedOn: "2026-11-16", lines: [{ name: "Laptop", qty: 1, unitPriceCents: 10000 }], received: true, newTags: ["Drivetrain"] };
+    expect((await call("POST", "/orders/past", admin, past)).status).toBe(400);
+    expect((await call("POST", "/orders/past", admin, { ...past, account: "Bake sale" })).status).toBe(400);
+    const o = (await call("POST", "/orders/past", admin, { ...past, account: "whs" })).data;
+    expect(o.account).toBe("WHS"); // spelled as in Settings
+
+    // Staff get the list for the dropdown; students don't.
+    expect((await call("GET", "/meta", viewer)).data.accounts).toEqual(["ADI", "WHS", "4H", "FIRST", "Personal/Donation"]);
+    expect((await call("GET", "/meta", student)).data.accounts).toEqual([]);
+
+    let sp = (await call("GET", "/spending", viewer)).data;
+    // Every account is listed in Settings order, even at $0, and the rows add up to what was spent.
+    expect(sp.byAccount.map((a: any) => a.label)).toEqual(["ADI", "WHS", "4H", "FIRST", "Personal/Donation"]);
+    expect(sp.byAccount.find((a: any) => a.label === "WHS")).toMatchObject({ spentCents: 10000, committedCents: 0, pendingCents: 0 });
+    expect(sp.byAccount.reduce((n: number, a: any) => n + a.spentCents, 0)).toBe(sp.spentCents);
+    // An account is not a tag.
+    expect(sp.byTag.map((t: any) => t.label)).toEqual(["Drivetrain"]);
+    expect((await call("GET", "/meta", viewer)).data.tags.some((t: any) => t.name === "WHS")).toBe(false);
+
+    // Admins move an order to another account; mentors can't.
+    expect((await call("PATCH", `/orders/${o.id}`, viewer, { account: "FIRST" })).status).toBe(403);
+    expect((await call("PATCH", `/orders/${o.id}`, admin, { account: "Nope" })).status).toBe(400);
+    expect((await call("PATCH", `/orders/${o.id}`, admin, { account: "Personal/Donation" })).data.account).toBe("Personal/Donation");
+    sp = (await call("GET", "/spending", viewer)).data;
+    expect(sp.byAccount.find((a: any) => a.label === "WHS").spentCents).toBe(0);
+    expect(sp.byAccount.find((a: any) => a.label === "Personal/Donation").spentCents).toBe(10000);
+
+    // Cleared (or never set, like orders from before accounts): shown last as "No account".
+    expect((await call("PATCH", `/orders/${o.id}`, admin, { account: null })).data.account).toBeNull();
+    sp = (await call("GET", "/spending", viewer)).data;
+    expect(sp.byAccount.at(-1)).toMatchObject({ key: "none", label: "No account", spentCents: 10000 });
+
+    await call("PATCH", `/orders/${o.id}`, admin, { account: "ADI" });
+    const csv = String((await call("GET", "/spending.csv", viewer)).data);
+    expect(csv.split("\n")[0]).toContain("Account");
+    expect(csv).toMatch(/Laptop.*ADI/);
   });
 
   it("tags: admins rename, merge and hide", async () => {
@@ -531,7 +581,7 @@ describe("purchases API", () => {
 
   it("finds vendor photos for recorded orders' items, without guessing", async () => {
     const o = (
-      await call("POST", "/orders/past", admin, {
+      await call("POST", "/orders/past", admin, { account: "WHS",
         vendorKey: "wcp",
         orderedOn: "2026-11-01",
         lines: [
@@ -566,7 +616,7 @@ describe("purchases API", () => {
 
   it("registers numbers with 17TRACK using the carrier, and shows why when it can't", async () => {
     env.SEVENTEENTRACK_API_KEY = "test-17track-key";
-    const o = (await call("POST", "/orders/past", admin, { storeName: "Framework", orderedOn: "2026-11-16", lines: [{ name: "Laptop", qty: 1, unitPriceCents: 100 }], received: false, trackingNumbers: ["495921064266", "ZZ999"] })).data;
+    const o = (await call("POST", "/orders/past", admin, { account: "WHS", storeName: "Framework", orderedOn: "2026-11-16", lines: [{ name: "Laptop", qty: 1, unitPriceCents: 100 }], received: false, trackingNumbers: ["495921064266", "ZZ999"] })).data;
     expect(o.shipments.map((x: any) => x.carrier)).toEqual(["fedex", null]);
     const registered: any[] = [];
     vi.stubGlobal(
@@ -611,7 +661,7 @@ describe("purchases API", () => {
   });
 
   it("retries photos later when the vendor isn't answering", async () => {
-    await call("POST", "/orders/past", admin, { vendorKey: "wcp", orderedOn: "2026-11-01", lines: [{ name: "Kraken X60 Powered by TalonFX", qty: 1, unitPriceCents: 1 }], received: true });
+    await call("POST", "/orders/past", admin, { account: "WHS", vendorKey: "wcp", orderedOn: "2026-11-01", lines: [{ name: "Kraken X60 Powered by TalonFX", qty: 1, unitPriceCents: 1 }], received: true });
     vi.stubGlobal("fetch", vi.fn(async () => new Response("down", { status: 503 })));
     expect(await fillMissingPhotos(env, cfgOf(PURCHASES_YAML))).toBe(0);
     const row = await env.DB.prepare("SELECT photo_checked_at FROM purchase_items LIMIT 1").first();
@@ -635,7 +685,7 @@ describe("purchases API", () => {
   });
 
   it("admins edit who a recorded or imported order is for, and its tags", async () => {
-    const o = (await call("POST", "/orders/past", admin, { storeName: "Framework", orderedOn: "2026-11-16", lines: [{ name: "Laptop", qty: 1, unitPriceCents: 164100 }, { name: "Expansion card", qty: 3, unitPriceCents: 1000 }], received: false })).data;
+    const o = (await call("POST", "/orders/past", admin, { account: "WHS", storeName: "Framework", orderedOn: "2026-11-16", lines: [{ name: "Laptop", qty: 1, unitPriceCents: 164100 }, { name: "Expansion card", qty: 3, unitPriceCents: 1000 }], received: false })).data;
     expect(o.items.every((i: any) => i.tags.length === 0)).toBe(true);
     expect((await call("PATCH", `/orders/${o.id}/details`, viewer, { requesterName: "Programming" })).status).toBe(403);
     const after = (await call("PATCH", `/orders/${o.id}/details`, admin, { requesterName: "Programming", newTags: ["Laptops"] })).data;

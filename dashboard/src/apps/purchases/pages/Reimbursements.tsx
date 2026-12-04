@@ -4,7 +4,7 @@ import { api, errorMessage } from "../../../api";
 import { Badge, ErrorBox, Loading, PageHeader, useApi, useFlash } from "../../../components";
 import { fmtDate } from "../../../format";
 import { money, parseDollars, todayIso } from "../logic";
-import { API, FileLinks, ReimbursementBadge, TagList, TagPicker, type TagValue, UploadButton, uploadFile, WithMeta } from "../shared";
+import { AccountSelect, API, FileLinks, ReimbursementBadge, TagList, TagPicker, type TagValue, UploadButton, uploadFile, WithMeta } from "../shared";
 
 type Flash = (tone: "good" | "bad" | "warn", text: string) => void;
 
@@ -110,6 +110,17 @@ function ReimbCard({ r, meta, own, onChange, flash }: { r: ReimbursementDto; met
       setBusy(false);
     }
   };
+  const setAccount = async (account: string) => {
+    setBusy(true);
+    try {
+      onChange(await api<ReimbursementDto>(`${API}/reimbursements/${id}/account`, { method: "PATCH", body: { account: account || null } }));
+      flash("good", account ? `Account set to ${account}.` : "Account cleared.");
+    } catch (e) {
+      flash("bad", errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
   const upload = async (f: File) => {
     setBusy(true);
     try {
@@ -146,7 +157,23 @@ function ReimbCard({ r, meta, own, onChange, flash }: { r: ReimbursementDto; met
         <p className="small">
           Paid {r.paidOn}
           {r.paidRef ? ` · ref ${r.paidRef}` : ""}
+          {!admin && r.account ? ` · from ${r.account}` : ""}
         </p>
+      )}
+      {r.status === "paid" && admin && (
+        <div className="pu-order-details">
+          <label className="inline-field">
+            Spending account
+            <AccountSelect
+              accounts={meta.accounts}
+              value={r.account ?? ""}
+              current={r.account}
+              disabled={busy}
+              onChange={(v) => void setAccount(v)}
+            />
+          </label>
+          {!r.account && <Badge tone="warn">No account</Badge>}
+        </div>
       )}
       <FileLinks files={r.files} />
       <div className="btn-row">
@@ -186,13 +213,14 @@ function ReimbCard({ r, meta, own, onChange, flash }: { r: ReimbursementDto; met
       {mode === "paid" && (
         <InlineForm
           fields={[
+            ...(meta.accounts.length ? [{ key: "account", label: "Spending account", type: "select" as const, required: true, options: meta.accounts }] : []),
             { key: "paid_on", label: "Paid on", type: "date", required: true, initial: todayIso() },
             { key: "paid_ref", label: "Check # or reference (optional)", type: "text", required: false },
           ]}
           submit="Mark paid"
           busy={busy}
           onCancel={() => setMode(null)}
-          onSubmit={(v) => post(`${API}/reimbursements/${id}/paid`, { paid_on: v.paid_on, paid_ref: v.paid_ref || undefined }, "Marked paid.")}
+          onSubmit={(v) => post(`${API}/reimbursements/${id}/paid`, { paid_on: v.paid_on, paid_ref: v.paid_ref || undefined, account: v.account || undefined }, "Marked paid.")}
         />
       )}
     </li>
@@ -207,7 +235,7 @@ function InlineForm({
   onSubmit,
   onCancel,
 }: {
-  fields: Array<{ key: string; label: string; type: "text" | "date"; required: boolean; initial?: string }>;
+  fields: Array<{ key: string; label: string; type: "text" | "date" | "select"; required: boolean; initial?: string; options?: string[] }>;
   submit: string;
   danger?: boolean;
   busy: boolean;
@@ -227,7 +255,11 @@ function InlineForm({
       {fields.map((f) => (
         <label key={f.key} className="inline-field" htmlFor={`${uid}-${f.key}`}>
           {f.label}
-          <input id={`${uid}-${f.key}`} type={f.type} required={f.required} value={v[f.key]} onChange={(e) => setV({ ...v, [f.key]: e.target.value })} />
+          {f.type === "select" ? (
+            <AccountSelect id={`${uid}-${f.key}`} accounts={f.options ?? []} required={f.required} value={v[f.key]} onChange={(x) => setV({ ...v, [f.key]: x })} />
+          ) : (
+            <input id={`${uid}-${f.key}`} type={f.type} required={f.required} value={v[f.key]} onChange={(e) => setV({ ...v, [f.key]: e.target.value })} />
+          )}
         </label>
       ))}
       <button type="submit" className={`btn btn-small ${danger ? "btn-danger" : "btn-primary"}`} disabled={busy}>

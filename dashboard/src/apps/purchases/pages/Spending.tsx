@@ -40,6 +40,12 @@ function SpendingBody() {
             Season {data.seasonLabel}: {fmtDate(data.seasonFrom)} – {fmtDate(data.seasonTo - 1)}.
           </p>
           <BudgetBar s={data} />
+          <h2>By account</h2>
+          <p className="muted small">
+            Money spent from each financial account: placed orders (with shipping and tax) and paid reimbursements. Each one counts once, so these rows add up to Spent. The account is picked
+            when an order is marked ordered; change it on the order under Tracking or History.
+          </p>
+          <AccountTable rows={data.byAccount ?? []} spentCents={data.spentCents} />
           <h2>By tag</h2>
           <p className="muted small">A request with two tags counts toward both, so these rows can add up to more than the total. Shipping and tax are split across each order's items.</p>
           <RowsTable rows={data.byTag} first="Tag" />
@@ -147,6 +153,61 @@ function RowsTable({ rows, first }: { rows: SpendingRow[]; first: string }) {
             </tr>
           ))}
         </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** Spent per financial account, with each account's share of everything spent. */
+function AccountTable({ rows, spentCents }: { rows: SpendingRow[]; spentCents: number }) {
+  if (!rows.length) return <p className="muted">No accounts are set up. An admin can add them in Settings → Windup Purchases → Spending accounts.</p>;
+  const max = Math.max(1, ...rows.map((r) => r.spentCents));
+  return (
+    <div className="table-wrap">
+      <table className="table pu-table">
+        <thead>
+          <tr>
+            <th scope="col">Account</th>
+            <th scope="col" className="num">
+              Spent
+            </th>
+            <th scope="col" className="num">
+              Share
+            </th>
+            <th scope="col" className="pu-barcol">
+              <span className="sr-only">Bar</span>
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.key} className={r.key === "none" ? "pu-row-flag" : undefined}>
+              <td data-label="Account">
+                {r.label}
+                {r.key === "none" && <span className="muted small block">Orders and reimbursements with no account picked yet</span>}
+              </td>
+              <td data-label="Spent" className="num">
+                {money(r.spentCents)}
+              </td>
+              <td data-label="Share" className="num">
+                {spentCents > 0 ? `${Math.round((r.spentCents / spentCents) * 100)}%` : "—"}
+              </td>
+              <td className="pu-barcol" aria-hidden="true">
+                <span className="pu-minibar">
+                  <span className="pu-budget-spent" style={{ width: `${(r.spentCents / max) * 100}%` }} />
+                </span>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+        <tfoot>
+          <tr>
+            <th scope="row">Total spent</th>
+            <td className="num pu-money">{money(spentCents)}</td>
+            <td />
+            <td className="pu-barcol" />
+          </tr>
+        </tfoot>
       </table>
     </div>
   );

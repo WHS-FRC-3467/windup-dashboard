@@ -44,7 +44,7 @@
  *   admin   POST   /orders/:id/receive   {items?: [{id, qty}], all?: true}  -> OrderDto
  *   admin   POST   /orders/:id/files     multipart "file"             -> OrderDto
  *   admin   POST   /reimbursements/:id/decide {decision, note?}       -> ReimbursementDto
- *   admin   POST   /reimbursements/:id/paid   {paid_on, paid_ref?}    -> ReimbursementDto
+ *   admin   POST   /reimbursements/:id/paid   {paid_on, paid_ref?, account} -> ReimbursementDto
  *   admin   PATCH  /requests/:id/tags {tagIds?, newTags?}          -> RequestDto (replace tags; any status)
  *   admin   PATCH  /orders/:id/details {requesterName?, tagIds?, newTags?} -> OrderDto (recorded/imported orders only)
  *   admin   PATCH  /tags/:id     {name?, color?, hidden?}             -> TagDto
@@ -84,6 +84,8 @@ export interface PurchasesMeta {
   vendors: VendorInfo[];
   tags: TagDto[];
   otherStores: string[];
+  /** Financial accounts an order can be paid from (purchases.accounts). Staff only; empty for students. */
+  accounts: string[];
   /** The signed-in person. */
   me: { kind: "staff" | "student"; id: string; name: string | null; role: "admin" | "mentor" | "student" };
   canApprove: boolean;
@@ -282,6 +284,8 @@ export interface OrderDto {
   shippingCents: number | null;
   taxCents: number | null;
   totalCents: number | null;
+  /** Financial account that paid for it (one of purchases.accounts when picked); null = not set. */
+  account: string | null;
   notes: string | null;
   receivedAt: number | null;
   /** Recorded through the Claude connector (e.g. from an email) and not yet checked by an admin. */
@@ -309,6 +313,8 @@ export interface PlaceOrder {
   taxCents?: number | null;
   totalCents?: number | null;
   notes?: string | null;
+  /** Financial account paying for the order: a name from PurchasesMeta.accounts. The dashboard requires it. */
+  account?: string | null;
 }
 
 export interface PastOrderLine {
@@ -335,6 +341,8 @@ export interface PastOrderInput {
   shippingCents?: number | null;
   taxCents?: number | null;
   totalCents?: number | null;
+  /** Financial account that paid: a name from PurchasesMeta.accounts. The dashboard requires it. */
+  account?: string | null;
   /** Received (with date) or still on the way (then tracking numbers are optional). */
   received: boolean;
   receivedOn?: string | null;
@@ -372,6 +380,12 @@ export interface SpendingDto {
   /** Per tag. A request with two tags counts toward both, so these can add up to more than the total. */
   byTag: SpendingRow[];
   byVendor: SpendingRow[];
+  /**
+   * Money spent per financial account (placed orders + paid reimbursements; each counts once, so
+   * these add up to spentCents). Every account in Settings is listed, then "No account" if any.
+   * Carts and requests have no account yet, so committed and pending are always 0 here.
+   */
+  byAccount: SpendingRow[];
   /** "2026-09" → spent that month. */
   byMonth: Array<{ month: string; spentCents: number }>;
 }
@@ -401,6 +415,8 @@ export interface ReimbursementDto {
   decisionNote: string | null;
   paidOn: string | null;
   paidRef: string | null;
+  /** Financial account it was paid from; null until paid (and always null for students). */
+  account: string | null;
   files: FileDto[];
   /** No receipt uploaded yet. */
   receiptNeeded: boolean;

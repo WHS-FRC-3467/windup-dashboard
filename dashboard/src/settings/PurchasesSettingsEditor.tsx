@@ -17,6 +17,7 @@ export function purchasesNavNodes(): NavNode[] {
   return [
     { id: "s-pu-messages", label: "Slack messages" },
     { id: "s-pu-budget", label: "Budget" },
+    { id: "s-pu-accounts", label: "Spending accounts" },
     { id: "s-pu-lists", label: "Tags and stores" },
     { id: "s-pu-receipts", label: "Receipts folder" },
     { id: "s-pu-vendors", label: "Vendor sites" },
@@ -68,6 +69,17 @@ export function PurchasesSettingsEditor({ p, appOff, set }: PurchasesSettingsPro
             hint={start && !MMDD.test(start) ? <span className="error-text">Use month-day, e.g. 06-01 for June 1.</span> : "A season runs a year from this day. Default June 1."}
           />
         </div>
+      </section>
+
+      <section className="card" id="s-pu-accounts">
+        <h3>Spending accounts</h3>
+        <ListInput
+          label="Financial accounts"
+          lines
+          value={p?.accounts}
+          onChange={(v) => set(path("accounts"), v)}
+          hint="One per line, e.g. WHS or Personal/Donation. An admin picks one when marking a cart ordered, recording a past order or paying a reimbursement, and the Spending page totals each one under By account. These are separate from tags. Renaming or removing one doesn't change orders already saved under the old name."
+        />
       </section>
 
       <section className="card" id="s-pu-lists">

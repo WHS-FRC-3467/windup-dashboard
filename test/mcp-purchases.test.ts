@@ -159,7 +159,7 @@ describe("purchases MCP tools", () => {
     await expect(run("purchases_place_cart_order", { orderId: cartId, vendorOrderNo: "hd-5", orderedOn: "2026-11-12" })).rejects.toThrow(/already recorded/);
 
     const o = await run("purchases_place_cart_order", { orderId: cartId, vendorOrderNo: "HD-6", orderedOn: "2026-11-12", taxCents: 300 });
-    expect(o).toMatchObject({ status: "ordered", vendorOrderNo: "HD-6", placedOn: "2026-11-12", totalCents: 5298, needsReview: false });
+    expect(o).toMatchObject({ status: "ordered", vendorOrderNo: "HD-6", placedOn: "2026-11-12", totalCents: 5298, needsReview: false, account: null });
     expect(o.placedBy).toBe("Ada via Claude");
     expect(await listOrders(env, "carts")).toEqual([]);
   });
@@ -232,6 +232,18 @@ describe("purchases MCP tools", () => {
     expect(tool("purchases_create_request").description).toContain("purchases_list_tags");
   });
 
+  it("record_order takes a financial account from Settings, or none; never an unknown one", async () => {
+    const order = { ...confirmation, sourceRef: undefined };
+    await expect(run("purchases_record_order", { ...order, vendorOrderNo: "A-1", account: "Bake sale" })).rejects.toThrow(/isn't one of the accounts/);
+    const none = await run("purchases_record_order", { ...order, vendorOrderNo: "A-2" });
+    expect(none.order.account).toBeNull();
+    const first = await run("purchases_record_order", { ...order, vendorOrderNo: "A-3", account: "first" });
+    expect(first.order.account).toBe("FIRST");
+    const s = await run("purchases_spending", {});
+    expect(s.byAccount.find((a: any) => a.label === "FIRST").spentCents).toBe(first.order.totalCents);
+    expect(s.byAccount.at(-1)).toMatchObject({ label: "No account", spentCents: none.order.totalCents });
+  });
+
   it("read tools: vendors, requests, spending", async () => {
     const v = await run("purchases_list_vendors", {});
     expect(v.vendors.map((x: any) => x.key)).toContain("wcp");
@@ -240,8 +252,10 @@ describe("purchases MCP tools", () => {
     expect(reqs.requests).toHaveLength(1);
     expect(reqs.requests[0].items[0]).toMatchObject({ name: "Shop vac", status: "pending" });
     expect((await run("purchases_list_requests", { from: "2999-01-01" })).requests).toHaveLength(0);
+    expect(v.accounts).toEqual(["ADI", "WHS", "4H", "FIRST", "Personal/Donation"]);
     const s = await run("purchases_spending", {});
     expect(s.budgetCents).toBe(500_000);
+    expect(s.byAccount.map((a: any) => a.label)).toEqual(v.accounts);
     expect(s).not.toHaveProperty("lines");
   });
 

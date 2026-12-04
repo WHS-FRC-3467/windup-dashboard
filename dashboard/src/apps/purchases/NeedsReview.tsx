@@ -4,6 +4,7 @@ import { api, errorMessage } from "../../api";
 import { Badge, useApi } from "../../components";
 import { fmtDate } from "../../format";
 import { money, plural } from "./logic";
+import { OrderAccount } from "./OrderDetails";
 import { API, ItemName, OrderStatusBadge } from "./shared";
 
 type Flash = (tone: "good" | "bad" | "warn", text: string) => void;
@@ -28,14 +29,17 @@ export function NeedsReview({ meta, flash, onChange }: { meta: PurchasesMeta; fl
       </p>
       <ul className="pu-shipments">
         {orders.map((o) => (
-          <ReviewRow key={o.id} o={o} admin={meta.canApprove} flash={flash} onDone={() => drop(o.id)} />
+          <ReviewRow key={o.id} o={o} meta={meta} flash={flash} onDone={() => drop(o.id)} />
         ))}
       </ul>
     </section>
   );
 }
 
-function ReviewRow({ o, admin, flash, onDone }: { o: OrderDto; admin: boolean; flash: Flash; onDone: () => void }) {
+function ReviewRow({ o: initial, meta, flash, onDone }: { o: OrderDto; meta: PurchasesMeta; flash: Flash; onDone: () => void }) {
+  const admin = meta.canApprove;
+  // Kept here so a newly picked account shows without reloading the list.
+  const [o, setO] = useState(initial);
   const [busy, setBusy] = useState(false);
   const id = encodeURIComponent(o.id);
   const run = async (work: () => Promise<unknown>, ok: string) => {
@@ -83,6 +87,7 @@ function ReviewRow({ o, admin, flash, onDone }: { o: OrderDto; admin: boolean; f
         {o.shipments.length > 0 && <p className="muted small">Tracking: {o.shipments.map((s) => s.trackingNo).join(", ")}</p>}
         {o.notes && <p className="muted small">{o.notes}</p>}
       </details>
+      <OrderAccount o={o} meta={meta} onChange={setO} flash={flash} />
       {admin && (
         <div className="btn-row">
           <button type="button" className="btn btn-small btn-primary" disabled={busy} onClick={approve}>

@@ -56,6 +56,7 @@ import {
   setRequestTags,
   markOrderReviewed,
   markReimbursementPaid,
+  setReimbursementAccount,
   mergeTag,
   patchTag,
   placeOrder,
@@ -148,6 +149,7 @@ purchasesApi.get("/meta", async (c) => {
     vendors: await vendorList(c.env),
     tags: await listTags(c.env, cfg, a.role === "admin"),
     otherStores: cfg.purchases.other_stores,
+    accounts: staff ? cfg.purchases.accounts : [],
     me: { kind: staff ? "staff" : "student", id: a.id, name: a.name, role: a.role },
     canApprove: a.role === "admin",
     canTrack: staff,
@@ -230,18 +232,26 @@ purchasesApi.post("/requests/:id/withdraw", async (c) => {
   return c.json(await getRequestDto(c.env, c.req.param("id"), c.get("actor")));
 });
 
+/** A reimbursement for its submitter: students never see which account paid. */
+async function ownReimbursement(c: C, id: string): Promise<ReimbursementDto | null> {
+  const d = await getReimbursementDto(c.env, id);
+  return d && !isStaff(c.get("actor")) ? { ...d, account: null } : d;
+}
+
 purchasesApi.get("/my/reimbursements", async (c) => {
   const a = c.get("actor");
   const { results } = await c.env.DB.prepare("SELECT * FROM purchase_reimbursements WHERE submitter_kind = ?1 AND lower(submitter_id) = lower(?2) ORDER BY created_at DESC LIMIT 200")
     .bind(a.kind, a.id)
     .all<ReimbursementRow>();
-  return c.json(await reimbursementDtos(c.env, results));
+  const dtos = await reimbursementDtos(c.env, results);
+  // Students never see which account paid.
+  return c.json(isStaff(a) ? dtos : dtos.map((d) => ({ ...d, account: null })));
 });
 
 purchasesApi.post("/reimbursements", async (c) => {
   const input = await jsonBody(c as any, ReimbZ);
   const id = await createReimbursement(c.env, c.get("actor"), input);
-  return c.json(await getReimbursementDto(c.env, id));
+  return c.json(await ownReimbursement(c, id));
 });
 
 purchasesApi.post("/reimbursements/:id/receipt", async (c) => {
@@ -253,7 +263,7 @@ purchasesApi.post("/reimbursements/:id/receipt", async (c) => {
   const file = await readUpload(c.req.raw);
   const up = await uploadReceipt(c.env, cfg, "Reimbursements", `${r.purchased_on} ${r.store} ${r.submitter_name ?? ""} ${r.id}`, file);
   await addFile(c.env, a, { reimbursementId: r.id }, up.id, up.name, file.type);
-  return c.json(await getReimbursementDto(c.env, r.id));
+  return c.json(await ownReimbursement(c, r.id));
 });
 
 // ---------------------------------------------------------------------------
@@ -314,8 +324,8 @@ purchasesApi.get("/spending", async (c) => {
 purchasesApi.get("/spending.csv", async (c) => {
   const cfg = c.get("cfg");
   const s = await spendingFor(c.env, cfg);
-  const rows = s.lines.map((l) => [isoDate(cfg.timezone, l.date), l.kind, l.vendor, l.orderNo, l.sku, l.name, l.qty, (l.cents / 100).toFixed(2), l.tags.join("; "), l.status]);
-  return csvResponse(`purchases-spending-${s.seasonLabel.replace(/[^0-9]+/g, "-")}.csv`, ["Date", "Kind", "Vendor / store", "Order # / ref", "SKU", "Item", "Qty", "Amount (incl. shipping & tax share)", "Tags", "Status"], rows);
+  const rows = s.lines.map((l) => [isoDate(cfg.timezone, l.date), l.kind, l.vendor, l.orderNo, l.sku, l.name, l.qty, (l.cents / 100).toFixed(2), l.tags.join("; "), l.account, l.status]);
+  return csvResponse(`purchases-spending-${s.seasonLabel.replace(/[^0-9]+/g, "-")}.csv`, ["Date", "Kind", "Vendor / store", "Order # / ref", "SKU", "Item", "Qty", "Amount (incl. shipping & tax share)", "Tags", "Account", "Status"], rows);
 });
 
 purchasesApi.get("/reimbursements", async (c) => {
@@ -327,7 +337,7 @@ purchasesApi.get("/reimbursements", async (c) => {
 // Admin routes
 // ---------------------------------------------------------------------------
 
-for (const p of ["/requests/:id/decide", "/requests/:id/tags", "/items/*", "/orders/*", "/shipments/*", "/reimbursements/:id/decide", "/reimbursements/:id/paid", "/tags/:id", "/tags/:id/*"]) {
+for (const p of ["/requests/:id/decide", "/requests/:id/tags", "/items/*", "/orders/*", "/shipments/*", "/reimbursements/:id/decide", "/reimbursements/:id/paid", "/reimbursements/:id/account", "/tags/:id", "/tags/:id/*"]) {
   purchasesApi.on(["POST", "PATCH", "DELETE", "PUT"], p, adminOnly);
 }
 
@@ -384,7 +394,7 @@ purchasesApi.post("/items/:id/recheck", async (c) => {
 
 purchasesApi.post("/orders/past", async (c) => {
   const input = await jsonBody(c as any, PastZ);
-  const id = await createPastOrder(c.env, c.get("cfg"), c.get("actor"), input);
+  const id = await createPastOrder(c.env, c.get("cfg"), c.get("actor"), input, { requireAccount: true });
   await adminAudit(c, "order.record_past", { order: id });
   return c.json(await ordDto(c, id));
 });
@@ -397,14 +407,15 @@ purchasesApi.post("/orders/:id/recheck", async (c) => {
 
 purchasesApi.post("/orders/:id/place", async (c) => {
   const input = await jsonBody(c as any, PlaceZ);
-  await placeOrder(c.env, c.get("actor"), c.req.param("id"), input);
+  await placeOrder(c.env, c.get("cfg"), c.get("actor"), c.req.param("id"), input, { requireAccount: true });
   await adminAudit(c, "order.place", { order: c.req.param("id") });
   return c.json(await ordDto(c, c.req.param("id")));
 });
 
 purchasesApi.patch("/orders/:id", async (c) => {
   const input = await jsonBody(c as any, PlaceZ);
-  await editOrder(c.env, c.get("actor"), c.req.param("id"), input);
+  await editOrder(c.env, c.get("cfg"), c.get("actor"), c.req.param("id"), input);
+  if (input.account !== undefined) await adminAudit(c, "order.account", { order: c.req.param("id"), account: input.account });
   return c.json(await ordDto(c, c.req.param("id")));
 });
 
@@ -486,9 +497,16 @@ purchasesApi.post("/reimbursements/:id/decide", async (c) => {
 });
 
 purchasesApi.post("/reimbursements/:id/paid", async (c) => {
-  const { paid_on, paid_ref } = await jsonBody(c as any, z.object({ paid_on: DateStr, paid_ref: OptText(120) }));
-  await markReimbursementPaid(c.env, c.get("actor"), c.req.param("id"), paid_on, paid_ref);
-  await adminAudit(c, "reimbursement.paid", { id: c.req.param("id") });
+  const { paid_on, paid_ref, account } = await jsonBody(c as any, z.object({ paid_on: DateStr, paid_ref: OptText(120), account: OptText(40) }));
+  await markReimbursementPaid(c.env, c.get("cfg"), c.get("actor"), c.req.param("id"), paid_on, paid_ref, account);
+  await adminAudit(c, "reimbursement.paid", { id: c.req.param("id"), account });
+  return c.json((await getReimbursementDto(c.env, c.req.param("id"))) as ReimbursementDto);
+});
+
+purchasesApi.patch("/reimbursements/:id/account", async (c) => {
+  const { account } = await jsonBody(c as any, z.object({ account: z.string().max(40).nullable() }));
+  await setReimbursementAccount(c.env, c.get("cfg"), c.get("actor"), c.req.param("id"), account);
+  await adminAudit(c, "reimbursement.account", { id: c.req.param("id"), account });
   return c.json((await getReimbursementDto(c.env, c.req.param("id"))) as ReimbursementDto);
 });
 

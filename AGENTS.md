@@ -221,6 +221,12 @@ and `npm run build`; these are exactly what the deploy workflow runs.
   for a person: recorded orders under "Needs review", part requests (`purchases_create_request`) under Approvals.
   A tool whose point is something to look at may attach images to its JSON with `withImages()` (`src/mcp/types.ts`);
   the server sends them as MCP image content (`cam_render_job` does this).
+- **Purchases accounts are not tags.** `purchases.accounts` (Settings → Spending accounts) lists the
+  financial accounts money comes from. A placed order or paid reimbursement has at most one, in its
+  `account` column (migration 0019), checked with `resolveAccount()` in `src/apps/purchases/ops.ts`.
+  The dashboard requires one (Mark ordered popup, Record a past order, Mark paid); the Claude connector
+  may leave it out, and those show as "No account" under Spending → By account until an admin sets it.
+  Staff only: students never see accounts.
 - **Secrets** live only in Cloudflare (`wrangler secret put`) and GitHub Actions secrets. Never
   commit `.dev.vars`, keys or tokens. `npx wrangler secret list` shows which are set.
 - **Dashboard style** follows team3467.org: dark only, gold `#FFC000` accent, headings

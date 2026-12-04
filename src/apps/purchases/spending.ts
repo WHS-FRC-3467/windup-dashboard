@@ -3,7 +3,8 @@
  * tax included) + paid reimbursements; committed = items in carts + approved, unpaid
  * reimbursements; pending = items awaiting approval + submitted reimbursements.
  * An order's actual total is split over its items in proportion to their estimated cost; a
- * request with two tags counts toward both tags.
+ * request with two tags counts toward both tags. Financial accounts are separate from tags: an
+ * order or paid reimbursement has at most one, so "by account" adds up to the money spent.
  */
 import { DateTime } from "luxon";
 import type { Env } from "../../env";
@@ -12,6 +13,7 @@ import type { SpendingDto, SpendingRow } from "./types";
 import { seasonFor, type ItemRow, type OrderRow, type ReimbursementRow } from "./db";
 
 const UNTAGGED = "Untagged";
+const NO_ACCOUNT = "No account";
 
 /** Actual total of a placed order. */
 export function orderActual(o: Pick<OrderRow, "total_cents" | "subtotal_cents" | "shipping_cents" | "tax_cents">, estimate: number): number {
@@ -82,6 +84,14 @@ export async function spendingFor(env: Env, cfg: AppConfig, now = Date.now()): P
 
   const byTag = new Rows();
   const byVendor = new Rows();
+  const byAccount = new Rows();
+  /** Accounts in Settings, by lowercase name: an old spelling in a row still lands on the current one. */
+  const known = new Map(cfg.purchases.accounts.map((a) => [a.toLowerCase(), a]));
+  const spentFrom = (account: string | null | undefined, cents: number) => {
+    const name = account?.trim() || null;
+    const label = name ? (known.get(name.toLowerCase()) ?? name) : NO_ACCOUNT;
+    byAccount.add(name ? `account:${label.toLowerCase()}` : "none", label, "spentCents", cents);
+  };
   const byMonth = new Map<string, number>();
   const lines: SpendLine[] = [];
   let spent = 0;
@@ -101,6 +111,7 @@ export async function spendingFor(env: Env, cfg: AppConfig, now = Date.now()): P
     const est = its.reduce((n, i) => n + i.unit_price_cents * i.qty, 0);
     const actual = orderActual(o, est);
     spent += actual;
+    spentFrom(o.account, actual);
     const month = DateTime.fromMillis(o.placed_at!, { zone: tz }).toFormat("yyyy-LL");
     byMonth.set(month, (byMonth.get(month) ?? 0) + actual);
     if (!its.length) {
@@ -111,7 +122,7 @@ export async function spendingFor(env: Env, cfg: AppConfig, now = Date.now()): P
     its.forEach((i, k) => {
       const tags = tagsOf.get(i.request_id) ?? [];
       credit(tags, o.vendor_key, o.vendor_name, "spentCents", parts[k]);
-      lines.push({ kind: "order", date: o.placed_at!, vendor: o.vendor_name, orderNo: o.vendor_order_no, sku: i.sku, name: i.name, qty: i.qty, cents: parts[k], tags, status: i.status });
+      lines.push({ kind: "order", date: o.placed_at!, vendor: o.vendor_name, orderNo: o.vendor_order_no, sku: i.sku, name: i.name, qty: i.qty, cents: parts[k], tags, account: o.account ?? null, status: i.status });
     });
   }
 
@@ -130,9 +141,10 @@ export async function spendingFor(env: Env, cfg: AppConfig, now = Date.now()): P
     const bucket: Bucket = r.status === "paid" ? "spentCents" : r.status === "approved" ? "committedCents" : "pendingCents";
     if (bucket === "spentCents") {
       spent += r.amount_cents;
+      spentFrom(r.account, r.amount_cents);
       const month = r.purchased_on.slice(0, 7);
       byMonth.set(month, (byMonth.get(month) ?? 0) + r.amount_cents);
-      lines.push({ kind: "reimbursement", date: Date.parse(`${r.purchased_on}T12:00:00Z`), vendor: r.store, orderNo: r.paid_ref, sku: null, name: r.description, qty: 1, cents: r.amount_cents, tags: rTagsOf.get(r.id) ?? [], status: r.status });
+      lines.push({ kind: "reimbursement", date: Date.parse(`${r.purchased_on}T12:00:00Z`), vendor: r.store, orderNo: r.paid_ref, sku: null, name: r.description, qty: 1, cents: r.amount_cents, tags: rTagsOf.get(r.id) ?? [], account: r.account ?? null, status: r.status });
     } else if (bucket === "committedCents") committed += r.amount_cents;
     else pending += r.amount_cents;
     credit(rTagsOf.get(r.id) ?? [], `reimb:${r.store.toLowerCase()}`, `${r.store} (reimbursed)`, bucket, r.amount_cents);
@@ -150,9 +162,25 @@ export async function spendingFor(env: Env, cfg: AppConfig, now = Date.now()): P
     remainingCents: budget - spent - committed,
     byTag: byTag.list(),
     byVendor: byVendor.list(),
+    byAccount: accountRows(cfg, byAccount.list()),
     byMonth: [...byMonth].sort(([a], [b]) => a.localeCompare(b)).map(([month, spentCents]) => ({ month, spentCents })),
     lines: lines.sort((a, b) => a.date - b.date),
   };
+}
+
+/** Settings order first (every account, even at $0), then accounts no longer in Settings, then "No account". */
+function accountRows(cfg: AppConfig, rows: SpendingRow[]): SpendingRow[] {
+  const byKey = new Map(rows.map((r) => [r.key, r]));
+  const out: SpendingRow[] = [];
+  for (const a of cfg.purchases.accounts) {
+    const key = `account:${a.toLowerCase()}`;
+    if (out.some((r) => r.key === key)) continue;
+    out.push(byKey.get(key) ?? { key, label: a, spentCents: 0, committedCents: 0, pendingCents: 0 });
+    byKey.delete(key);
+  }
+  const none = byKey.get("none");
+  byKey.delete("none");
+  return [...out, ...byKey.values(), ...(none ? [none] : [])];
 }
 
 export interface SpendLine {
@@ -165,5 +193,7 @@ export interface SpendLine {
   qty: number;
   cents: number;
   tags: string[];
+  /** Financial account that paid; null = not set. */
+  account: string | null;
   status: string;
 }

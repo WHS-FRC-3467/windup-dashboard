@@ -344,6 +344,25 @@ export async function applyRecheck(env: Env, itemId: string, r: { priceCents: nu
 // Orders
 // ---------------------------------------------------------------------------
 
+/**
+ * The financial account named by `value`, spelled as in purchases.accounts (any case matches).
+ * Empty → null, or a 400 when `required` and Settings lists at least one account. A name that
+ * isn't listed is refused, except `keep`: the account a row already has (it may since have been
+ * removed from Settings).
+ */
+export function resolveAccount(cfg: AppConfig, value: string | null | undefined, opts: { required?: boolean; keep?: string | null } = {}): string | null {
+  const name = value?.replace(/\s+/g, " ").trim();
+  const accounts = cfg.purchases.accounts;
+  if (!name) {
+    if (opts.required && accounts.length) throw new ApiError(400, "bad_request", "Pick the account this is paid from.");
+    return null;
+  }
+  const hit = accounts.find((a) => a.toLowerCase() === name.toLowerCase());
+  if (hit) return hit;
+  if (opts.keep && opts.keep.toLowerCase() === name.toLowerCase()) return opts.keep;
+  throw new ApiError(400, "bad_request", `"${name.slice(0, 40)}" isn't one of the accounts in Settings (${accounts.join(", ") || "none set"}).`);
+}
+
 function orderMoney(input: PlaceOrder) {
   return {
     subtotal: checkMoney(input.subtotalCents, "Subtotal"),
@@ -353,11 +372,15 @@ function orderMoney(input: PlaceOrder) {
   };
 }
 
-/** Mark a cart as ordered on the vendor's site. */
-export async function placeOrder(env: Env, actor: Actor, orderId: string, input: PlaceOrder): Promise<void> {
+/**
+ * Mark a cart as ordered on the vendor's site. `requireAccount`: the dashboard insists on a
+ * financial account; the Claude connector may leave it out (an email rarely says).
+ */
+export async function placeOrder(env: Env, cfg: AppConfig, actor: Actor, orderId: string, input: PlaceOrder, opts: { requireAccount?: boolean } = {}): Promise<void> {
   const o = await getOrderRow(env, orderId);
   if (!o) throw notFound("Cart not found.");
   if (o.status !== "cart") throw new ApiError(409, "conflict", "This cart was already ordered.");
+  const account = resolveAccount(cfg, input.account, { required: opts.requireAccount });
   const items = await env.DB.prepare("SELECT unit_price_cents, qty FROM purchase_items WHERE order_id = ?1 AND status = 'in_cart'").bind(orderId).all<{ unit_price_cents: number; qty: number }>();
   if (!items.results.length) throw new ApiError(409, "conflict", "This cart is empty.");
   const m = orderMoney(input);
@@ -369,15 +392,15 @@ export async function placeOrder(env: Env, actor: Actor, orderId: string, input:
   await batch(env, [
     env.DB.prepare(
       `UPDATE purchase_orders SET status = 'ordered', vendor_order_no = ?2, placed_by = ?3, placed_at = ?4, subtotal_cents = ?5, shipping_cents = ?6,
-         tax_cents = ?7, total_cents = ?8, notes = COALESCE(?9, notes), updated_at = ?10 WHERE id = ?1 AND status = 'cart'`,
-    ).bind(orderId, clip(input.vendorOrderNo, 80), actorLabel(actor), placedAt, subtotal, m.shipping, m.tax, total, clip(input.notes, 2000), now),
+         tax_cents = ?7, total_cents = ?8, notes = COALESCE(?9, notes), updated_at = ?10, account = ?11 WHERE id = ?1 AND status = 'cart'`,
+    ).bind(orderId, clip(input.vendorOrderNo, 80), actorLabel(actor), placedAt, subtotal, m.shipping, m.tax, total, clip(input.notes, 2000), now, account),
     env.DB.prepare("UPDATE purchase_items SET status = 'ordered', updated_at = ?2 WHERE order_id = ?1 AND status = 'in_cart'").bind(orderId, now),
   ]);
-  await logPurchase(env, actorLabel(actor), "order", orderId, "placed", { vendor: o.vendor_key, order_no: clip(input.vendorOrderNo, 80), total });
+  await logPurchase(env, actorLabel(actor), "order", orderId, "placed", { vendor: o.vendor_key, order_no: clip(input.vendorOrderNo, 80), total, account });
 }
 
-/** Edit an order's order #, date, actual amounts or notes (not a cart). */
-export async function editOrder(env: Env, actor: Actor, orderId: string, input: PlaceOrder): Promise<void> {
+/** Edit an order's order #, date, actual amounts, notes or financial account (the account not on a cart). */
+export async function editOrder(env: Env, cfg: AppConfig, actor: Actor, orderId: string, input: PlaceOrder): Promise<void> {
   const o = await getOrderRow(env, orderId);
   if (!o) throw notFound("Order not found.");
   const m = orderMoney(input);
@@ -394,6 +417,10 @@ export async function editOrder(env: Env, actor: Actor, orderId: string, input: 
   if (input.taxCents !== undefined) add("tax_cents", m.tax);
   if (input.totalCents !== undefined) add("total_cents", m.total);
   if (input.notes !== undefined) add("notes", clip(input.notes, 2000));
+  if (input.account !== undefined) {
+    if (o.status === "cart") throw new ApiError(409, "conflict", "A cart gets its account when it's marked ordered.");
+    add("account", resolveAccount(cfg, input.account, { keep: o.account }));
+  }
   if (!set.length) return;
   add("updated_at", Date.now());
   await env.DB.prepare(`UPDATE purchase_orders SET ${set.join(", ")} WHERE id = ?1`)
@@ -422,7 +449,7 @@ export async function createPastOrder(
   cfg: AppConfig,
   actor: Actor,
   input: PastOrderInput,
-  opts: { sourceRef?: string | null; needsReview?: boolean } = {},
+  opts: { sourceRef?: string | null; needsReview?: boolean; requireAccount?: boolean } = {},
 ): Promise<string> {
   const vendor = resolveVendor(input.vendorKey, input.storeName);
   if (!vendor) throw new ApiError(400, "bad_request", "Pick a vendor or type the store name.");
@@ -457,6 +484,7 @@ export async function createPastOrder(
       notes: null,
     } satisfies CleanItem;
   });
+  const account = resolveAccount(cfg, input.account, { required: opts.requireAccount });
   const m = orderMoney(input);
   const est = lines.reduce((n, l) => n + l.unit_price_cents * l.qty, 0);
   const subtotal = m.subtotal ?? est;
@@ -474,8 +502,8 @@ export async function createPastOrder(
        VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'normal', 'past_order', ?7, ?8)`,
     ).bind(reqId, actor.kind, actor.id, clip(input.requesterName, 80) ?? actor.name, `${vendor.name} order${input.vendorOrderNo ? ` ${clip(input.vendorOrderNo, 80)}` : ""}`, clip(input.notes, 2000), placedAt, now),
     env.DB.prepare(
-      `INSERT INTO purchase_orders (id, vendor_key, vendor_name, status, origin, vendor_order_no, placed_by, placed_at, subtotal_cents, shipping_cents, tax_cents, total_cents, notes, received_at, created_at, updated_at, source_ref, needs_review)
-       VALUES (?1, ?2, ?3, ?4, 'past_order', ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?14, ?15, ?16)`,
+      `INSERT INTO purchase_orders (id, vendor_key, vendor_name, status, origin, vendor_order_no, placed_by, placed_at, subtotal_cents, shipping_cents, tax_cents, total_cents, notes, received_at, created_at, updated_at, source_ref, needs_review, account)
+       VALUES (?1, ?2, ?3, ?4, 'past_order', ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?14, ?15, ?16, ?17)`,
     ).bind(
       orderId,
       vendor.key,
@@ -493,6 +521,7 @@ export async function createPastOrder(
       now,
       clip(opts.sourceRef, 300),
       opts.needsReview ? 1 : 0,
+      account,
     ),
     ...lines.map((l) => insertItem(env, reqId, l, now, status, orderId, input.received ? l.qty : 0, input.received ? who : null, receivedAt)),
     ...tagStmts(env, reqId, tagIds),
@@ -504,7 +533,7 @@ export async function createPastOrder(
   ]);
   // Items of a past order were never "decided": mark who recorded them.
   await env.DB.prepare("UPDATE purchase_items SET decided_by = ?2, decided_at = ?3 WHERE request_id = ?1").bind(reqId, who, now).run();
-  await logPurchase(env, who, "order", orderId, "recorded_past_order", { vendor: vendor.name, lines: lines.length, total, received: input.received });
+  await logPurchase(env, who, "order", orderId, "recorded_past_order", { vendor: vendor.name, lines: lines.length, total, received: input.received, account });
   return orderId;
 }
 
@@ -546,12 +575,12 @@ export async function recordImportedOrder(
 }
 
 /** placeOrder for an order confirmation found outside Windup: refuses an order number another order already has. */
-export async function placeImportedOrder(env: Env, actor: Actor, orderId: string, input: PlaceOrder): Promise<void> {
+export async function placeImportedOrder(env: Env, cfg: AppConfig, actor: Actor, orderId: string, input: PlaceOrder): Promise<void> {
   const o = await getOrderRow(env, orderId);
   if (!o) throw notFound("Cart not found.");
   const dup = await findDuplicateOrder(env, { vendorKey: o.vendor_key, vendorOrderNo: input.vendorOrderNo, excludeId: orderId });
   if (dup) throw new ApiError(409, "duplicate", `${o.vendor_name} order ${clip(input.vendorOrderNo, 80)} is already recorded (order ${dup.id}).`);
-  await placeOrder(env, actor, orderId, input);
+  await placeOrder(env, cfg, actor, orderId, input);
 }
 
 /**
@@ -765,15 +794,27 @@ export async function decideReimbursement(env: Env, actor: Actor, id: string, de
   await logPurchase(env, actorLabel(actor), "reimbursement", id, decision === "approve" ? "approved" : "denied", { note: clip(note, 500) });
 }
 
-export async function markReimbursementPaid(env: Env, actor: Actor, id: string, paidOn: string, paidRef?: string | null): Promise<void> {
+/** Mark an approved reimbursement paid, from one financial account (required when Settings lists any). */
+export async function markReimbursementPaid(env: Env, cfg: AppConfig, actor: Actor, id: string, paidOn: string, paidRef?: string | null, account?: string | null): Promise<void> {
   const r = await getReimbursementRow(env, id);
   if (!r) throw notFound("Reimbursement not found.");
   if (r.status !== "approved" && r.status !== "paid") throw new ApiError(409, "conflict", "Approve the reimbursement before marking it paid.");
   if (!isDate(paidOn)) throw new ApiError(400, "bad_request", "Paid date must be a date (YYYY-MM-DD).");
-  await env.DB.prepare("UPDATE purchase_reimbursements SET status = 'paid', paid_on = ?2, paid_ref = ?3, updated_at = ?4 WHERE id = ?1")
-    .bind(id, paidOn, clip(paidRef, 120), Date.now())
+  const acct = resolveAccount(cfg, account, { required: true, keep: r.account });
+  await env.DB.prepare("UPDATE purchase_reimbursements SET status = 'paid', paid_on = ?2, paid_ref = ?3, updated_at = ?4, account = ?5 WHERE id = ?1")
+    .bind(id, paidOn, clip(paidRef, 120), Date.now(), acct)
     .run();
-  await logPurchase(env, actorLabel(actor), "reimbursement", id, "paid", { paid_on: paidOn });
+  await logPurchase(env, actorLabel(actor), "reimbursement", id, "paid", { paid_on: paidOn, account: acct });
+}
+
+/** Change which financial account a paid reimbursement came from (admin). */
+export async function setReimbursementAccount(env: Env, cfg: AppConfig, actor: Actor, id: string, account: string | null): Promise<void> {
+  const r = await getReimbursementRow(env, id);
+  if (!r) throw notFound("Reimbursement not found.");
+  if (r.status !== "paid") throw new ApiError(409, "conflict", "The account is picked when the reimbursement is marked paid.");
+  const acct = resolveAccount(cfg, account, { keep: r.account });
+  await env.DB.prepare("UPDATE purchase_reimbursements SET account = ?2, updated_at = ?3 WHERE id = ?1").bind(id, acct, Date.now()).run();
+  await logPurchase(env, actorLabel(actor), "reimbursement", id, "account", { account: acct });
 }
 
 // ---------------------------------------------------------------------------

@@ -216,6 +216,14 @@ export const PurchasesConfig = z.object({
   tags: z
     .array(z.string().trim().min(1).max(40))
     .default(["Drivetrain", "Mechanisms", "Electrical", "Pneumatics", "Tools", "Raw stock", "Outreach", "Competition", "Shop supplies", "Other"]),
+  /**
+   * Financial accounts an order or reimbursement is paid from. Picked when an order is marked
+   * ordered; reported under "By account" on the Spending page. Not tags: one per order.
+   */
+  accounts: z
+    .array(z.string().trim().min(1).max(40))
+    .max(50)
+    .default(["ADI", "WHS", "4H", "FIRST", "Personal/Donation"]),
   /** Store names offered for "Other store" requests. */
   other_stores: z.array(z.string().trim().min(1).max(60)).default(["Amazon", "Home Depot", "Lowe's", "McMaster-Carr", "DigiKey", "Mouser"]),
   /** Shared Drive folder id for receipts. Empty = receipt uploads are off. */

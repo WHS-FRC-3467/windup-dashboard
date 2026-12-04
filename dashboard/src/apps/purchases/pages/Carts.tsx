@@ -4,7 +4,7 @@ import { api, errorMessage } from "../../../api";
 import { ErrorBox, Loading, PageHeader, useApi, useFlash } from "../../../components";
 import { dayStart, relative } from "../../../format";
 import { centsToInput, money, parseDollars, plural, todayIso } from "../logic";
-import { API, FlagBadges, ItemName, MoneyField, StockBadge, TagList, WithMeta } from "../shared";
+import { AccountSelect, API, FlagBadges, ItemName, MoneyField, StockBadge, TagList, WithMeta, Modal } from "../shared";
 
 type Flash = (tone: "good" | "bad" | "warn", text: string) => void;
 
@@ -256,22 +256,22 @@ function CartCard({ o, meta, onChange, onPlaced, flash, reload }: { o: OrderDto;
         <textarea readOnly rows={Math.min(10, o.items.length + 1)} className="mono" value={o.copyList} aria-label="SKU and quantity, one per line" onFocus={(e) => e.target.select()} />
       </details>
 
-      {admin &&
-        (placing ? (
-          <PlaceOrderForm o={o} onCancel={() => setPlacing(false)} onPlaced={onPlaced} />
-        ) : (
-          <div className="btn-row no-print">
-            <button type="button" className="btn btn-primary" onClick={() => setPlacing(true)}>
-              Mark ordered…
-            </button>
-          </div>
-        ))}
+      {admin && (
+        <div className="btn-row no-print">
+          <button type="button" className="btn btn-primary" aria-haspopup="dialog" onClick={() => setPlacing(true)}>
+            Mark ordered…
+          </button>
+        </div>
+      )}
+      {admin && placing && <PlaceOrderForm o={o} accounts={meta.accounts} onCancel={() => setPlacing(false)} onPlaced={onPlaced} />}
     </article>
   );
 }
 
-function PlaceOrderForm({ o, onCancel, onPlaced }: { o: OrderDto; onCancel: () => void; onPlaced: () => void }) {
+/** The "Mark ordered" popup: which account pays, then the order number and real amounts. */
+function PlaceOrderForm({ o, accounts, onCancel, onPlaced }: { o: OrderDto; accounts: string[]; onCancel: () => void; onPlaced: () => void }) {
   const uid = useId();
+  const [account, setAccount] = useState("");
   const [orderNo, setOrderNo] = useState("");
   const [date, setDate] = useState(todayIso());
   const [subtotal, setSubtotal] = useState(centsToInput(o.estimatedCents));
@@ -289,6 +289,7 @@ function PlaceOrderForm({ o, onCancel, onPlaced }: { o: OrderDto; onCancel: () =
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (accounts.length && !account) return setProblem("Pick the account this order is paid from.");
     for (const [label, raw, v] of [
       ["Subtotal", subtotal, sub],
       ["Shipping", shipping, ship],
@@ -306,6 +307,7 @@ function PlaceOrderForm({ o, onCancel, onPlaced }: { o: OrderDto; onCancel: () =
       taxCents: tx,
       totalCents: tot,
       notes: notes.trim() || null,
+      account: account || null,
     };
     setBusy(true);
     setProblem(null);
@@ -319,38 +321,49 @@ function PlaceOrderForm({ o, onCancel, onPlaced }: { o: OrderDto; onCancel: () =
   };
 
   return (
-    <form className="pu-place no-print" onSubmit={submit} aria-labelledby={`${uid}-h`}>
-      <h3 id={`${uid}-h`}>Record the {o.vendorName} order</h3>
-      <p className="muted small">Use the real amounts from the store's receipt. Shipping and tax are spread over the items for the spending report.</p>
-      <div className="grid-2">
+    <Modal labelledBy={`${uid}-h`} onClose={() => !busy && onCancel()}>
+      <form className="no-print" onSubmit={submit}>
+        <h2 id={`${uid}-h`}>Mark the {o.vendorName} order as ordered</h2>
         <div className="field">
-          <label htmlFor={`${uid}-no`}>Order number</label>
-          <input id={`${uid}-no`} type="text" value={orderNo} onChange={(e) => setOrderNo(e.target.value)} />
+          <label htmlFor={`${uid}-acct`}>Spending account</label>
+          <AccountSelect id={`${uid}-acct`} accounts={accounts} value={account} onChange={setAccount} required={accounts.length > 0} disabled={!accounts.length} autoFocus />
+          <p className="hint">
+            {accounts.length
+              ? "Which account pays for this order. It's counted under By account on the Spending page."
+              : "No accounts are set up yet. An admin can add them in Settings → Windup Purchases → Spending accounts."}
+          </p>
+        </div>
+        <p className="muted small">Use the real amounts from the store's receipt. Shipping and tax are spread over the items for the spending report.</p>
+        <div className="grid-2">
+          <div className="field">
+            <label htmlFor={`${uid}-no`}>Order number</label>
+            <input id={`${uid}-no`} type="text" value={orderNo} onChange={(e) => setOrderNo(e.target.value)} />
+          </div>
+          <div className="field">
+            <label htmlFor={`${uid}-date`}>Order date</label>
+            <input id={`${uid}-date`} type="date" value={date} onChange={(e) => setDate(e.target.value)} required />
+          </div>
+        </div>
+        <div className="pu-money-grid">
+          <MoneyField label="Subtotal ($)" value={subtotal} onChange={setSubtotal} hint={`Estimate ${money(o.estimatedCents)}`} />
+          <MoneyField label="Shipping ($)" value={shipping} onChange={setShipping} />
+          <MoneyField label="Tax ($)" value={tax} onChange={setTax} />
+          <MoneyField label="Total ($)" value={total} onChange={setTotal} placeholder={centsToInput(computed)} hint="Blank = subtotal + shipping + tax" />
         </div>
         <div className="field">
-          <label htmlFor={`${uid}-date`}>Order date</label>
-          <input id={`${uid}-date`} type="date" value={date} onChange={(e) => setDate(e.target.value)} required />
+          <label htmlFor={`${uid}-notes`}>Notes (optional)</label>
+          <input id={`${uid}-notes`} type="text" maxLength={500} value={notes} onChange={(e) => setNotes(e.target.value)} />
         </div>
-      </div>
-      <div className="pu-money-grid">
-        <MoneyField label="Subtotal ($)" value={subtotal} onChange={setSubtotal} hint={`Estimate ${money(o.estimatedCents)}`} />
-        <MoneyField label="Shipping ($)" value={shipping} onChange={setShipping} />
-        <MoneyField label="Tax ($)" value={tax} onChange={setTax} />
-        <MoneyField label="Total ($)" value={total} onChange={setTotal} placeholder={centsToInput(computed)} hint="Blank = subtotal + shipping + tax" />
-      </div>
-      <div className="field">
-        <label htmlFor={`${uid}-notes`}>Notes (optional)</label>
-        <input id={`${uid}-notes`} type="text" maxLength={500} value={notes} onChange={(e) => setNotes(e.target.value)} />
-      </div>
-      {problem && <ErrorBox message={problem} />}
-      <div className="btn-row">
-        <button type="submit" className="btn btn-primary" disabled={busy || !date}>
-          {busy ? "Saving…" : "Mark ordered"}
-        </button>
-        <button type="button" className="btn" onClick={onCancel} disabled={busy}>
-          Cancel
-        </button>
-      </div>
-    </form>
+        {problem && <ErrorBox message={problem} />}
+        <div className="btn-row">
+          <button type="submit" className="btn btn-primary" disabled={busy || !date}>
+            {busy ? "Saving…" : "Mark ordered"}
+          </button>
+          <button type="button" className="btn" onClick={onCancel} disabled={busy}>
+            Cancel
+          </button>
+        </div>
+      </form>
+    </Modal>
   );
 }
