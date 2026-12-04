@@ -1,84 +1,136 @@
 # Windup Dashboard
 
-The team hub for FRC Team 3467, the Windham Windup. It started as an attendance
-bot that reads the team Google Calendar, posts events to Slack with **I will attend / I will not
-make it** buttons, and tracks who signed up, who changed their answer, who actually showed up
-(rotating QR check-in) and who turned in a permission slip. It is now a hub of apps:
+**A team hub for FIRST Robotics teams. It runs on Slack and Google Calendar and keeps track of
+who's coming, who showed up, how they're getting there, and what parts the team is buying.**
 
-- **Windup Attendance**: the original bot and its dashboard pages.
-- **Windup Transport**: buses, carpools and rides to events, with a no-login page for parents.
-  It is off until an admin switches it on, and it never messages anyone while
-  `transport.send_messages` is false.
+Built by FRC Team 3467, the Windham Windup, for our own team, and free for any team to copy.
+It runs on Cloudflare's free plan, so it costs nothing to host.
 
-**Dashboard:** <https://windham-watcher.team3467.workers.dev> ·
-**Setup guide:** [docs/SETUP.md](docs/SETUP.md)
+## What it does
 
-## Features
+You keep using the team Google Calendar as usual. Windup Dashboard reads it and handles the rest
+in Slack:
 
-- **Weekly meetings** are posted one per meeting on a configurable day and time.
-- **Competitions** (or any other event type) are posted a configurable lead time ahead to their own channel.
-- **Live posts** show who is attending; they update when the calendar event changes or is cancelled.
-- **Reminders** DM members of the roster's Slack user groups who haven't answered.
-- **Response lock** closes answers a configurable time before the event. Admins can reopen responses for any
-  event from the dashboard, even after it has started (open until it ends).
-- **Permission slips** are uploaded as photos inside Slack and saved to a per-event folder in the team Shared Drive.
-- **Check-in**: an admin displays a rotating QR code; students scan and sign in with Slack once.
-- **Dashboard**: mentors sign in with Google (admin/viewer access lists); students sign in with Slack and
-  see only their own RSVPs, hours, slips and rides. Events, activity log, per-person history, hours and
-  attendance rate, CSV export, and a Settings page.
-- **Transport**: sign-ups per event, buses with chaperones, carpools and student drivers with approval,
-  waitlists, roll call, daily shuttles and mileage.
+> 🔧 **Team Meeting**: Tue Jan 13, 6:00–8:30 PM, Shop
+> [ I will attend ] [ I will not make it ]
+> ✅ Attending (14): Avery, Jordan, Sam, …
 
-## How it runs
+The dashboard is made of four apps. Each one can be switched on or off.
 
-A single Cloudflare Worker (free tier) with a D1 (SQLite) database, deployed from this repo by
-GitHub Actions on every push to `main`. A cron trigger runs every 5 minutes to sync the calendar,
-publish posts and send reminders. The dashboard is a React app served by the same Worker.
+| App | For | What it does |
+|---|---|---|
+| **Windup Attendance** | Everyone | Posts meetings and competitions to Slack with RSVP buttons, reminds people who haven't answered, closes answers before the event, collects permission-slip photos into Google Drive, and checks people in with a rotating QR code. Counts hours and attendance rate per student. |
+| **Windup Transport** | Mentors, parents | Buses, carpools and student drivers for each event, with waitlists, roll call and a no-login page for parents. |
+| **Windup Purchases** | Students, mentors | Part requests from Slack (`/purchase`) or the dashboard, approvals, per-vendor carts, order tracking, budgets and reimbursements. |
+| **Windup CAM** | Mentors | Turns DXF parts into G-code for a CNC router, using [PenguinCAM](https://github.com/WHS-FRC-3467/PenguinCAM). |
+
+Who sees what:
+
+- **Mentors** sign in with Google, as admins or as mentors.
+- **Students** sign in with Slack and see only their own RSVPs, hours, slips, rides and requests.
+- **Claude:** mentors can also use the dashboard from Claude through its built-in
+  [connector](docs/MCP_PLAN.md).
+
+## Use it for your team
+
+You'll need:
+
+- a **Slack** workspace
+- a **Google** calendar (Google Workspace recommended)
+- a free **Cloudflare** account
+- a **GitHub** account
+
+Setup takes an afternoon and doesn't require writing code. **[docs/SETUP.md](docs/SETUP.md)**
+walks you through every step: copying the repo, creating the Slack app and Google service
+account, setting your calendar and channels, and adding your own logo and colors.
+
+Start with just attendance. Switch the other apps on when you're ready. Transport sends no Slack
+messages until you tell it to.
+
+### Try it on your computer first
+
+You don't need any accounts to look around. With [Node.js](https://nodejs.org) 20 or newer:
+
+```bash
+git clone https://github.com/WHS-FRC-3467/windup-dashboard.git
+cd windup-dashboard
+npm install
+cp .dev.vars.example .dev.vars
+npm run db:migrate:local
+npm run db:seed:local      # demo events, students, RSVPs and check-ins
+npm run dev                # http://127.0.0.1:8787
+```
+
+Open <http://127.0.0.1:8787>. In the browser's developer console, run
+`document.cookie = "att_dash=demo-admin-session; path=/"`, then reload the page.
+
+## How it works
+
+Everything runs in one **Cloudflare Worker** with a **D1** (SQLite) database:
+
+- **Every 5 minutes**, the Worker reads the calendar, posts events that are due, sends
+  reminders and locks answers.
+- **The dashboard** is a React app served by the same Worker.
+- **Every push to `main`** is tested and deployed by GitHub Actions.
+- **Settings:** admins change them on the dashboard. Each save also commits
+  [`config/config.yaml`](config/config.yaml), so the repo keeps a history of every change.
 
 ```
-src/
-  index.ts          routes + cron entry
-  apps/             hub app registry; Windup Attendance and Windup Transport
-  config/           config schema (zod), loader (D1 + bundled config.yaml), private people lists
-  slack/            Slack posts, button handling, reminders, roster
-  google/           service-account auth, Calendar sync, Drive uploads
-  jobs/             scheduler: sync, publish, reminders
-  checkin/          rotating QR tokens, student check-in pages, Sign in with Slack
-  slips/            permission slip prompts, upload modal, reminders
-  api/              dashboard API, Google + Slack sign-in, CSV export, GitHub config commits
-  db/ auth/ lib/    shared data access, sessions, helpers
+src/                Worker (TypeScript, Hono)
+  apps/             the hub's apps: attendance, transport, purchases, cam
+  slack/ google/    Slack and Google API clients
+  jobs/             the 5-minute scheduler
+  checkin/ slips/   QR check-in, permission slips
+  api/ auth/ mcp/   dashboard API, sign-in, Claude connector
 dashboard/          React dashboard (Vite)
-migrations/         D1 schema
-config/config.yaml  settings (edited here or from the dashboard)
+migrations/         database schema
+config/config.yaml  settings
+docs/               setup guide and design notes
 ```
+
+## Documentation
+
+| | |
+|---|---|
+| [docs/SETUP.md](docs/SETUP.md) | Set up your own copy, step by step |
+| [docs/PLAN.md](docs/PLAN.md) | How attendance works and why |
+| [docs/HUB_PLAN.md](docs/HUB_PLAN.md) | The multi-app hub, roles and sign-in |
+| [docs/TRANSPORT_PLAN.md](docs/TRANSPORT_PLAN.md) | Windup Transport |
+| [docs/PURCHASES_PLAN.md](docs/PURCHASES_PLAN.md) | Windup Purchases |
+| [docs/CAM_PLAN.md](docs/CAM_PLAN.md) | Windup CAM |
+| [docs/MCP_PLAN.md](docs/MCP_PLAN.md) | The Claude connector |
+| [AGENTS.md](AGENTS.md) | Architecture, conventions and gotchas, for anyone changing the code (people or AI coding agents) |
 
 ## Privacy
 
-This repository is public, so it holds no personal data. Settings saved on the dashboard are committed
-to `config/config.yaml`, **except** the people lists (`access.admins`, `access.viewers`,
-`transport.coordinators`): those email addresses live only in the Worker's private D1 database.
-Student data (Slack answers, check-ins, slip photos, rides) lives in D1 and the team Shared Drive,
-never in the repo. Secrets live in Cloudflare and GitHub Actions secrets; see [docs/SETUP.md](docs/SETUP.md).
+This repository is public, so it holds no personal data, and the code is built to keep it that
+way:
 
-To report a security problem, please contact the team privately rather than opening a public issue.
+- **Emails.** The people lists (dashboard admins, mentors and transport coordinators) are kept
+  in the Worker's private database. Saving Settings strips them out of the config file before
+  committing it.
+- **Student data.** RSVPs, check-ins, slip photos, rides and purchases live in your D1 database
+  and your Shared Drive, never in the repo.
+- **Secrets.** These live only in Cloudflare and in GitHub Actions secrets.
 
-## Setup
+If you run your own copy, you control your team's data. Check your school's or district's
+rules about student data before you start.
 
-See **[docs/SETUP.md](docs/SETUP.md)**. The design is described in [docs/PLAN.md](docs/PLAN.md),
-[docs/HUB_PLAN.md](docs/HUB_PLAN.md) and [docs/TRANSPORT_PLAN.md](docs/TRANSPORT_PLAN.md).
+## Contributing
 
-## Development
-
-Conventions, architecture notes and gotchas for anyone (or any AI coding agent) changing the code
-are in **[AGENTS.md](AGENTS.md)**. Claude Code also reads [CLAUDE.md](CLAUDE.md), which imports it.
+Bug reports, fixes and ideas are welcome, especially from other teams running a copy. Open an
+issue or a pull request. Before you open a PR, run:
 
 ```bash
-npm install
-npm test            # unit + integration tests (in-memory SQLite)
-npm run typecheck
-npm run dev         # local Worker on :8787 (needs .dev.vars)
+npm test && npm run typecheck && npm run validate-config && npm run build
 ```
+
+[AGENTS.md](AGENTS.md) explains the code layout and the rules the code follows (for example:
+every Slack DM is logged, and every new setting has a default).
+
+To report a security problem, please see [SECURITY.md](SECURITY.md) instead of opening a
+public issue.
 
 ## License
 
-[MIT](LICENSE) © FRC Team 3467 (Windham Windup). Other teams are welcome to run their own copy.
+[MIT](LICENSE) © FRC Team 3467 (Windham Windup). Use it, change it, and run it for your team.

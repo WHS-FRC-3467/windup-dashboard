@@ -48,9 +48,16 @@ The Slack app's display name is still "Windham Watcher" until it's renamed in Sl
 `wrangler deploy`). Treat `main` as live: real students get Slack DMs from this bot.
 
 **Names that still say `windham-watcher` on purpose:** the Cloudflare Worker name (it is the
-production URL that Slack and Google OAuth point at), the D1 database name (used by `wrangler d1`
-commands and the deploy workflow), the Google service account and the Slack bot's display name.
-Renaming any of them is a coordinated change outside the repo, so don't change them in code alone.
+production URL that Slack and Google OAuth point at), the D1 database name, the Google service
+account and the Slack bot's display name. Renaming any of them is a coordinated change outside the
+repo, so don't change them in code alone. Scripts and the deploy workflow address the database by
+its binding (`wrangler d1 … DB`), not its name, so a team that copies the repo only edits
+`wrangler.toml`.
+
+**Other teams run copies of this repo** ([docs/SETUP.md](docs/SETUP.md)). Team 3467's name
+and branding may stay hard-coded, but when you add a new team-specific value in code, add it to
+the list in SETUP.md §11 ("Make it look like your team"). Tests read team values from the shipped
+config rather than hard-coding 3467's.
 
 ## Commands
 
@@ -167,7 +174,7 @@ and `npm run build`; these are exactly what the deploy workflow runs.
 ## Rules and conventions
 
 - **Pull before you push.** The dashboard commits config changes to `main` on its own
-  (`config: update from dashboard by …`). Always `git fetch` and `git pull --rebase` before
+  (`config: update from dashboard`; the message names no one, because the repo is public). Always `git fetch` and `git pull --rebase` before
   pushing, and keep both sides' edits when `config/config.yaml` conflicts.
 - **`main` is protected by two GitHub rulesets.** Nobody can force-push to it or delete it. Changes go
   in through a pull request whose CI `check` job (`.github/workflows/ci.yml`) passes; no approval is
@@ -251,7 +258,7 @@ and `npm run build`; these are exactly what the deploy workflow runs.
 `npm run db:migrate:local && npm run db:seed:local && npm run dev`, open http://127.0.0.1:8787,
 set `document.cookie = "att_dash=demo-admin-session; path=/"`, reload. To see the student view,
 clear that cookie and insert a `sessions` row with kind `slack` for a seeded user (e.g. `U01`)
-with `npx wrangler d1 execute windham-watcher --local --command "…"`, then set `att_student=<id>`. Slack/Google calls fail
+with `npx wrangler d1 execute DB --local --command "…"`, then set `att_student=<id>`. Slack/Google calls fail
 locally with fake secrets; that's expected (pickers fall back to typing ids).
 
 ## Troubleshooting production

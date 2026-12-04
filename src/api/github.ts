@@ -49,12 +49,14 @@ async function ghError(res: Response): Promise<string> {
 /**
  * @param baseYaml the config text that was active when the admin started editing
  * @param newYaml  the config text just saved
+ * @param _savedBy who saved it. Left out of the commit: the repo is public, so the message
+ *                 names no one. Who saved is in the audit log and `config.updated_by`.
  */
 export async function commitConfig(
   env: Env,
   baseYaml: string,
   newYaml: string,
-  email: string,
+  _savedBy: string,
   fetchImpl: typeof fetch = fetch,
 ): Promise<CommitResult> {
   if (!env.GITHUB_TOKEN || !env.GITHUB_REPO) return { committed: false, error: "GitHub isn't configured (GITHUB_TOKEN / GITHUB_REPO)." };
@@ -85,7 +87,7 @@ export async function commitConfig(
       method: "PUT",
       headers: { ...headers(env), "content-type": "application/json" },
       body: JSON.stringify({
-        message: `config: update from dashboard by ${email}`,
+        message: "config: update from dashboard",
         content: utf8ToBase64(newYaml),
         ...(sha ? { sha } : {}),
         branch,

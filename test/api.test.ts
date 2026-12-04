@@ -450,7 +450,7 @@ describe("config save", () => {
     expect(calls[0].headers).toMatchObject({ authorization: "Bearer ghp_test", "user-agent": "windup-dashboard", "x-github-api-version": "2022-11-28" });
     const put = calls[1];
     expect(put.method).toBe("PUT");
-    expect(put.body).toMatchObject({ sha: "filesha1", branch: "main", message: `config: update from dashboard by ${ADMIN}`, committer: { name: "Windup Dashboard" } });
+    expect(put.body).toMatchObject({ sha: "filesha1", branch: "main", message: "config: update from dashboard", committer: { name: "Windup Dashboard" } });
     // Emails stay private: the committed and stored YAML have the people lists emptied.
     const committed = base64ToUtf8(put.body.content);
     expect(committed).toBe(withoutPeople(NEW_YAML));

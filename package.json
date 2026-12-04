@@ -15,8 +15,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p dashboard/tsconfig.json --noEmit",
     "test": "vitest run",
     "validate-config": "node --experimental-strip-types scripts/validate-config.ts",
-    "db:migrate:local": "wrangler d1 migrations apply windham-watcher --local",
-    "db:migrate:remote": "wrangler d1 migrations apply windham-watcher --remote",
+    "db:migrate:local": "wrangler d1 migrations apply DB --local",
+    "db:migrate:remote": "wrangler d1 migrations apply DB --remote",
     "deploy": "npm run build && wrangler deploy",
     "db:seed:local": "node scripts/seed-demo.mjs"
   },

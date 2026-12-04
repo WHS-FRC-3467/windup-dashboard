@@ -1,224 +1,468 @@
-# Windup Dashboard — Setup Guide
+# Setting up Windup Dashboard
 
-This guide takes you from nothing to a running bot. Budget about an hour. You need admin access to:
-the **WHS-FRC-3467** GitHub org, the team **Slack** workspace, the team **Google Workspace**
-(calendar + the "E-SIGNED FORMS" Shared Drive), and a free **Cloudflare** account.
+This guide sets up your own copy of Windup Dashboard, from nothing to a running bot. It is
+written for any team. Where FRC Team 3467's own values show up, they are only examples.
 
-**Live address:** <https://windham-watcher.team3467.workers.dev>
+Expect it to take **an afternoon**. Most of that time goes into clicking through the Google
+and Slack consoles. You don't need to know TypeScript to get it running.
 
-Throughout, `HOST` means the Worker's hostname: `windham-watcher.team3467.workers.dev`.
-If you deploy to a different Cloudflare account or add a custom domain, substitute that hostname.
+> **Just want to look around first?** You can run the dashboard on your own computer with demo
+> data and no accounts at all. See [Try it locally](#try-it-locally-no-accounts-needed).
+
+## Contents
+
+0. [What you need](#0-what-you-need)
+1. [Copy the repository](#1-copy-the-repository)
+2. [Cloudflare: Worker, database and storage](#2-cloudflare-worker-database-and-storage)
+3. [Google Cloud](#3-google-cloud)
+4. [Slack app](#4-slack-app)
+5. [GitHub token (lets Settings saves commit)](#5-github-token-lets-settings-saves-commit)
+6. [Worker secrets](#6-worker-secrets)
+7. [Your team's config](#7-your-teams-config)
+8. [Deploy and sign in](#8-deploy-and-sign-in)
+9. [Try it end to end](#9-try-it-end-to-end)
+10. [Optional apps and features](#10-optional-apps-and-features)
+11. [Make it look like your team](#11-make-it-look-like-your-team)
+12. [Keeping your copy up to date](#12-keeping-your-copy-up-to-date)
+
+Also: [Try it locally](#try-it-locally-no-accounts-needed) · [Troubleshooting](#troubleshooting)
 
 ---
 
-## 1. GitHub repository
+## 0. What you need
 
-1. Create `WHS-FRC-3467/windup-dashboard` (public or private) and push this folder to `main`.
-   The repo holds no personal data: dashboard access emails are kept in the database (see step 7).
-2. Optional: publish these docs with GitHub Pages: **Settings → Pages → Deploy from a branch → `main` / `/docs`**.
+| Account | Why | Cost |
+|---|---|---|
+| **GitHub** (an organization or a personal account) | Holds your copy of the code. GitHub Actions tests and deploys it. | Free |
+| **Cloudflare** | Runs the Worker (the server) and its D1 database. | Free plan is enough |
+| **Slack** workspace, where you can create apps | Event posts, RSVP buttons, reminders, student sign-in. | Free plan works |
+| **Google Workspace** (recommended) or a Google account | Reads the team calendar, saves permission-slip photos to Drive, runs mentor sign-in. | Free for most schools and nonprofits |
+| **Node.js 20+** and **git** on your computer | To run the setup commands. | Free |
 
-## 2. Cloudflare (Worker + database)
+You'll need to be an admin of the Slack workspace (or have one help you), able to create a
+Google Cloud project, and able to share the team calendar.
+
+Some features need more. Each one is optional and can stay off:
+
+- **Calendar edits on cancel** and **Google Groups for access** need a Google Workspace admin,
+  for domain-wide delegation.
+- **Purchases tracking** needs a free 17TRACK API key.
+- **CAM worker mode** needs Cloudflare Workers Paid. Browser mode is free.
+
+Throughout this guide, `HOST` means your Worker's address, for example
+`windup-dashboard.yourteam.workers.dev` (3467's is `windham-watcher.team3467.workers.dev`).
+
+## 1. Copy the repository
+
+1. Make your own repository from this one:
+   - **Fork it** on GitHub. Forks of a public repository are public.
+   - **Or make a private copy**: create an empty repository, then
+     ```bash
+     git clone https://github.com/WHS-FRC-3467/windup-dashboard.git
+     cd windup-dashboard
+     git remote set-url origin https://github.com/<you>/<your-repo>.git
+     git push -u origin main
+     ```
+   Either works. The code keeps personal data out of the repository: dashboard access emails
+   live in the database, not in the config file (see [Privacy](../README.md#privacy)). A
+   public copy is fine.
+2. Install the dependencies:
+   ```bash
+   npm install
+   ```
+
+> **On Windows**, keep the folder path short (e.g. `C:\Users\you\code\windup-dashboard`).
+> Very long paths break `npm install`.
+
+## 2. Cloudflare: Worker, database and storage
 
 ```bash
-npm install
 npx wrangler login
-npx wrangler d1 create windham-watcher
+npx wrangler d1 create windup-dashboard          # the database
+npx wrangler kv namespace create OAUTH_KV         # sign-in grants for the Claude connector
+npx wrangler kv namespace create CAM_FILES        # file store for Windup CAM (optional, see below)
 ```
 
-1. Copy the printed `database_id` into `wrangler.toml` (`[[d1_databases]]`).
-2. Apply the schema and do a first deploy to learn your hostname:
-   ```bash
-   npm run db:migrate:remote
-   npm run deploy
-   ```
-3. Put the printed URL into `wrangler.toml` → `[vars] PUBLIC_BASE_URL` (no trailing slash). Commit.
-   (Already set to `https://windham-watcher.team3467.workers.dev`.)
-   (A custom domain such as `attendance.team3467.org` also works: Workers → your worker → Settings → Domains.)
-4. For automatic deploys, add two **GitHub Actions secrets** (repo → Settings → Secrets and variables → Actions):
-   - `CLOUDFLARE_ACCOUNT_ID`: Cloudflare dashboard → Workers & Pages → right sidebar.
-   - `CLOUDFLARE_API_TOKEN`: My Profile → API Tokens → *Create token* → template **Edit Cloudflare Workers**, then add the permission **Account → D1 → Edit**.
+Open **`wrangler.toml`** and change it to your team's values:
 
-From now on every push to `main` (including Settings saves from the dashboard) runs tests and deploys.
+| Setting | Change it to |
+|---|---|
+| `name` | Your Worker's name, e.g. `windup-dashboard`. It becomes part of `HOST`. |
+| `[[d1_databases]]` → `database_name`, `database_id` | The name and id that `d1 create` printed. Keep `binding = "DB"`. |
+| `[[kv_namespaces]]` `OAUTH_KV` → `id` | The id printed for `OAUTH_KV`. |
+| `[[kv_namespaces]]` `CAM_FILES` → `id` | The id printed for `CAM_FILES`. **If you won't use Windup CAM, delete or comment out this block instead.** A binding to a namespace that doesn't exist fails the deploy. |
+| `[vars]` `GITHUB_REPO` | **Your** repository, `owner/name`. Settings saves commit here. |
+| `[vars]` `PUBLIC_BASE_URL` | Fill in after the first deploy (step 3 below). |
+
+Then create the tables and deploy once to find out your address:
+
+```bash
+npm run db:migrate:remote
+npm run deploy                   # builds the dashboard and deploys the Worker
+```
+
+3. Put the printed URL into `wrangler.toml` → `[vars] PUBLIC_BASE_URL`, with no trailing
+   slash, and commit. A custom domain also works: Cloudflare dashboard → Workers → your Worker
+   → Settings → Domains.
+4. Turn on automatic deploys. In GitHub, go to your repo → Settings → Secrets and variables →
+   Actions, and add two secrets:
+   - `CLOUDFLARE_ACCOUNT_ID`: Cloudflare dashboard → Workers & Pages, in the right sidebar.
+   - `CLOUDFLARE_API_TOKEN`: My Profile → API Tokens → *Create token*. Use the
+     **Edit Cloudflare Workers** template, then add the permission **Account → D1 → Edit**.
+
+From then on, **every push to `main` runs the tests and deploys**
+(`.github/workflows/deploy.yml`), and so does every Settings save, because a save commits the
+config file.
 
 ## 3. Google Cloud
 
-Create (or reuse) a project at <https://console.cloud.google.com> under the team Workspace.
+Create a project at <https://console.cloud.google.com>, under your Workspace if you have one.
 
-**APIs:** APIs & Services → Library → enable **Google Calendar API** and **Google Drive API**.
+**APIs:** go to APIs & Services → Library and enable **Google Calendar API** and
+**Google Drive API**.
 
-**Service account (reads the calendar, uploads permission slips):**
-1. IAM & Admin → Service accounts → *Create*. Name it `windup-dashboard` (the existing one is `windham-watcher`). No roles needed.
-2. Keys → *Add key* → JSON. Keep this file safe; it becomes the `GOOGLE_SERVICE_ACCOUNT_JSON` secret.
-3. **Calendar:** in Google Calendar, open the team calendar's *Settings and sharing* → *Share with specific people* → add the service account email with **See all event details**. Copy the **Calendar ID** from *Integrate calendar* into `config/config.yaml → calendars`.
-4. **Optional, marking dashboard cancels on the calendar** (`calendar_edits` in the config): the
-   service account can't be given edit access directly (Workspace blocks outside accounts from
-   changing calendars), so it acts as a team account instead. In admin.google.com → Security →
-   API controls → **Domain-wide delegation** → *Add new*: Client ID = the service account's
-   **Unique ID** (IAM & Admin → Service accounts, or `client_id` in the JSON key), OAuth scopes =
-   `https://www.googleapis.com/auth/calendar.events` only. Then set `calendar_edits.act_as` to an
-   account that can edit the team calendar and switch it on in Settings → Google Calendar edits.
-   Changes can take up to an hour to apply.
-5. **Optional, dashboard access from Google Groups** (`access.admin_groups` / `access.mentor_groups`,
-   Settings → Dashboard access → Google Groups): the bot asks Google whether a person is in a
-   group, acting as a Workspace admin. In the Cloud project, APIs & Services → Library → enable
-   **Admin SDK API**. In admin.google.com → Security → API controls → **Domain-wide delegation**,
-   edit the service account's entry (or add one as in step 4) and add the scope
-   `https://www.googleapis.com/auth/admin.directory.group.member.readonly`. One entry holds every
-   scope, comma-separated, so keep `calendar.events` if it's there. The bot acts as
-   `access.groups_act_as`, or `calendar_edits.act_as` when that is empty; the account must be a
-   Workspace admin who can see the groups (a super admin, or a role with *Groups → Read*).
-   Answers are cached for 15 minutes. Group members with personal Gmail addresses can sign in
-   only if the OAuth consent screen below is **External**.
-6. **Permission slips:** the "E-SIGNED FORMS" folder is in a Shared Drive. Open that Shared Drive → *Manage members* → add the service account email as **Content manager**. The bot creates one sub-folder per event automatically (e.g. `2027-03-06 District Competition`).
+### Service account (reads the calendar, uploads permission slips)
 
-**Dashboard sign-in (OAuth client):**
-1. APIs & Services → OAuth consent screen → User type **Internal** (only `@team3467.org` accounts) or **External** if some mentors use other Google accounts. App name "Windup Dashboard".
+1. IAM & Admin → Service accounts → *Create*. Name it, e.g. `windup-dashboard`. It needs no roles.
+2. Keys → *Add key* → JSON. Keep the file safe: its contents become the
+   `GOOGLE_SERVICE_ACCOUNT_JSON` secret.
+3. **Calendar:** in Google Calendar, open your team calendar's *Settings and sharing* →
+   *Share with specific people*. Add the service account's email with **See all event
+   details**. Copy the **Calendar ID** from *Integrate calendar* for step 7.
+4. **Permission slips:** create (or pick) a folder in a **Shared Drive**. Open the Shared Drive
+   → *Manage members* and add the service account's email as **Content manager**. Copy the
+   folder's id from its URL (`drive.google.com/drive/folders/<id>`) for step 7. The bot makes a
+   sub-folder per event, e.g. `2027-03-06 District Competition`.
+   (Service accounts have no Drive storage of their own, so this has to be a Shared Drive.)
+
+### Dashboard sign-in (OAuth client)
+
+1. APIs & Services → OAuth consent screen. Choose User type **Internal** if every mentor has an
+   account in your Workspace, or **External** if some use other Google accounts. App name:
+   "Windup Dashboard" (or your own).
 2. Credentials → *Create credentials* → OAuth client ID → **Web application**.
-   Authorized redirect URI: `https://windham-watcher.team3467.workers.dev/auth/google/callback`
-3. Keep the client ID and secret for step 5.
+   Authorized redirect URI: `https://HOST/auth/google/callback`
+3. Keep the client ID and secret for step 6.
 
-Who may sign in is controlled by the dashboard's access lists (Settings → Dashboard access), not by Google.
+Google doesn't decide who may sign in. The dashboard's access lists do (step 8).
+
+### Optional: marking dashboard cancels on the calendar
+
+When an admin cancels an event on the dashboard, the bot can rename the calendar event to
+"❌ CANCELLED: …". Workspace won't let an outside service account edit the calendar, so the bot
+acts as one of your team's accounts instead:
+
+1. In admin.google.com → Security → API controls → **Domain-wide delegation** → *Add new*.
+   Client ID: the service account's **Unique ID** (`client_id` in the JSON key). OAuth scopes:
+   `https://www.googleapis.com/auth/calendar.events`.
+2. In Settings → Google Calendar edits, switch it on and set **Edit the calendar as** to an
+   account that can edit the team calendar. Use a shared team account, not a person's: this
+   value is committed to the config file.
+
+Delegation can take up to an hour to apply.
+
+### Optional: dashboard access from Google Groups
+
+Instead of listing every mentor, you can let members of a Google Group in.
+
+1. In the Cloud project, enable **Admin SDK API**.
+2. In the domain-wide delegation entry from above (or a new one), add the scope
+   `https://www.googleapis.com/auth/admin.directory.group.member.readonly`. One entry holds
+   every scope, comma-separated.
+3. In Settings → Dashboard access, add the groups and set **Read groups as** to a Workspace
+   admin who can see them.
+4. Check it with **Test group access** on the same page.
+
+Answers are cached for 15 minutes. Members with personal Gmail addresses can sign in only if
+the consent screen is **External**.
 
 ## 4. Slack app
 
-0. Turn on **two-factor authentication** for your Slack account first. Without it Slack refuses to create
-   apps, with only a vague "Invalid app" / "Something went wrong" error, even for its own demo manifest.
-1. <https://api.slack.com/apps> → *Create New App* → *From a manifest* → pick the team workspace → paste `slack-app-manifest.yaml`. Its URLs already point at `https://windham-watcher.team3467.workers.dev`; change them only if `HOST` is different.
-2. *Install to Workspace*.
-3. Collect:
+0. Turn on **two-factor authentication** on your Slack account first. Without it, Slack refuses
+   to create apps and only shows a vague "Invalid app" or "Something went wrong" error.
+1. Open **`slack-app-manifest.yaml`** and replace every `windham-watcher.team3467.workers.dev`
+   with your `HOST`. Change `name`, `display_name` and `description` to whatever your team wants
+   the bot to be called.
+2. Go to <https://api.slack.com/apps> → *Create New App* → *From a manifest*, pick your
+   workspace and paste the edited manifest.
+3. *Install to Workspace*.
+4. Collect these values for step 6:
    - **OAuth & Permissions → Bot User OAuth Token** (`xoxb-…`) → `SLACK_BOT_TOKEN`
    - **Basic Information → Signing Secret** → `SLACK_SIGNING_SECRET`
-   - **Basic Information → Client ID / Client Secret** → `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET` (used by "Sign in with Slack" when students scan a check-in QR code)
-4. For **private** channels, invite the bot: `/invite @Windham Watcher`. Public channels work without an invite.
-5. Make sure the roster user groups exist (e.g. `@students`). Their ids (`S…`) are chosen on the Settings page, or found in Slack → People → User groups → the group → ⋮ → *Copy group ID*.
+   - **Basic Information → Client ID** and **Client Secret** → `SLACK_CLIENT_ID`,
+     `SLACK_CLIENT_SECRET`. Students use these to sign in with Slack.
+5. For **private** channels, invite the bot: `/invite @YourBotName`. Public channels work
+   without an invite.
+6. Create Slack **user groups** for the people who should answer, e.g. `@students` and
+   `@travel-team`. The bot reminds members of these groups and asks them for permission slips.
+   (Creating user groups may need a paid Slack plan. Without any, everyone who answers is tracked
+   and asked for slips.)
 
-### Windup Purchases in Slack
+The manifest already includes the `/purchase` command and the "Request parts" shortcut for
+Windup Purchases. They answer "That command isn't available" until Purchases is switched on.
 
-Students request parts with `/purchase` or a "Request parts" shortcut, which open a form that searches
-vendor stores as they type. This needs a few more settings in the Slack app (<https://api.slack.com/apps> → the app):
+## 5. GitHub token (lets Settings saves commit)
 
-1. **Slash Commands** → *Create New Command*: command `/purchase`, request URL
-   `https://windham-watcher.team3467.workers.dev/slack/commands`, short description "Request parts".
-2. **Interactivity & Shortcuts**:
-   - *Shortcuts* → *Create New Shortcut* → **Global**: name "Request parts", callback ID `purchases:request`.
-   - *Select Menus* → **Options Load URL**: `https://windham-watcher.team3467.workers.dev/slack/options`
-     (the part and tag search boxes ask this URL for choices).
-   - Leave the interactivity request URL as it is (`…/slack/interactions`).
-3. **OAuth & Permissions** → *Bot Token Scopes*: add `commands`.
-4. Slack then asks you to **reinstall the app** to the workspace; do it (the bot token stays the same).
-
-The form only works while Windup Purchases is switched on (`hub.apps.purchases.enabled`); otherwise
-`/purchase` answers "That command isn't available." It sends no messages; approvals happen on the dashboard.
-
-### Windup Purchases: receipts and tracking (optional)
-
-- **Receipts folder.** Make a folder in the Shared Drive (the service account must be a Content
-  manager of that Shared Drive, as for permission slips), copy its id from the URL
-  (`drive.google.com/drive/folders/<id>`), and paste it into Settings → Windup Purchases → Receipts
-  folder. Until then, receipt uploads are off and reimbursements are marked "receipt needed".
-- **Automatic tracking.** Create a 17TRACK API account (<https://api.17track.net>; the free plan
-  covers a limited number of new tracking numbers a month), then
-  `npx wrangler secret put SEVENTEENTRACK_API_KEY`. Without it, tracking numbers link to the
-  carrier and mentors set the status by hand.
-- **Switching it on.** Settings → Apps → Windup Purchases (`hub.apps.purchases.enabled`).
-
-## 5. GitHub token (lets Settings saves commit to the repo)
+The Settings page saves to the database right away and also commits `config/config.yaml` to
+your repository, so the file stays the record of your settings. To do that it needs a token.
+Without one, saves still work but aren't committed.
 
 GitHub → Settings → Developer settings → **Fine-grained tokens** → *Generate new token*:
-- Resource owner: **WHS-FRC-3467** (an org owner may need to approve it / allow fine-grained tokens)
-- Repository access: *Only select repositories* → `windup-dashboard`
+
+- Resource owner: your organization (an org owner may need to approve the token)
+- Repository access: *Only select repositories* → your copy
 - Permissions: **Contents → Read and write**
-- Expiration: up to a year — put a calendar reminder to rotate it.
+- Expiration: up to a year. Set a reminder to replace it.
+
+If you protect `main` with branch rules, the token's owner must be able to bypass them (a repo
+admin), or Settings saves will stop committing.
 
 ## 6. Worker secrets
 
-Run each and paste the value when prompted:
+Run each command and paste the value when it asks:
 
 ```bash
 npx wrangler secret put SLACK_BOT_TOKEN
 npx wrangler secret put SLACK_SIGNING_SECRET
 npx wrangler secret put SLACK_CLIENT_ID
 npx wrangler secret put SLACK_CLIENT_SECRET
-npx wrangler secret put GOOGLE_SERVICE_ACCOUNT_JSON
+npx wrangler secret put GOOGLE_SERVICE_ACCOUNT_JSON   # the whole JSON key, on one line
 npx wrangler secret put GOOGLE_OAUTH_CLIENT_ID
 npx wrangler secret put GOOGLE_OAUTH_CLIENT_SECRET
-npx wrangler secret put SESSION_SECRET
+npx wrangler secret put SESSION_SECRET                # e.g. the output of: openssl rand -base64 48
 npx wrangler secret put GITHUB_TOKEN
 ```
 
-For `SESSION_SECRET`, use a long random value, e.g. `openssl rand -base64 48` (or any 40+ random characters).
-For `GOOGLE_SERVICE_ACCOUNT_JSON`, paste the entire JSON key file contents on one line.
+Secrets live only in Cloudflare. Never commit them. `npx wrangler secret list` shows which are set.
 
-## 7. Configure
+## 7. Your team's config
 
-**First admin.** The repo copy of the config keeps the access lists empty, because it's public.
-On a brand-new install, put your own Google email in `config/config.yaml → access.admins` and deploy.
-Sign in, open **Settings** and save once: the save moves every email into the dashboard's private
-database and commits the config with the lists empty again. From then on, add or remove admins,
-viewers and transport coordinators only on the Settings page.
+`config/config.yaml` holds the bot's settings: which calendar to read, which Slack channels to
+post in, when to post and remind, and which apps are on. **The copy in this repo is Team 3467's.
+Replace the values below with yours.** Every setting is explained by the comment above it.
+Once the dashboard is running you can change almost everything on its Settings page instead.
 
-Then edit `config/config.yaml` (or, as an admin, use **Settings** on <https://windham-watcher.team3467.workers.dev>):
-- `calendars`: the team calendar id
-- `roster.default_usergroups`: Slack user group ids whose members should respond
-- each event type's `channel` (Slack channel id `C…`), match rules, publish schedule, reminders, lock, slips, check-in window
+| Setting | What to put there |
+|---|---|
+| `timezone` | Your team's time zone, e.g. `America/Chicago` |
+| `calendars` | Your calendar ID from step 3 |
+| `roster.default_usergroups` | Your Slack user group ids (`S…`). Find them in Slack → People → User groups → the group → ⋮ → *Copy group ID*. You can also pick them on the Settings page later. |
+| `slips.drive_parent_folder` | Your Shared Drive folder id from step 3 |
+| `calendar_edits` | Set `enabled: false` and delete `act_as`, unless you set up the optional calendar edits |
+| `event_types[].channel` | Your Slack channel ids (`C…`). In Slack: channel name → *View channel details*, at the bottom. |
+| `event_types[].audience.usergroups` | Your user group ids |
+| `event_types[].match` | Words in your calendar's event titles, e.g. `meeting`, `competition` |
+| `event_types[].blackout` | Titles of all-day entries that cancel that day's events, e.g. "No meeting" |
+| `hub.apps.*.enabled` | **Set `transport`, `purchases` and `cam` to `false`** to start. Switch them on later, one at a time. |
+| `mcp.enabled` | `false` until you set up the Claude connector |
+| `transport.pickup_locations`, `bus_templates` | Placeholders for 3467. Edit them when you switch Transport on. |
+| `purchases.*` | Budget, tags and spending accounts. These are 3467's; edit them when you switch Purchases on. `purchases.send_messages` controls its Slack DMs. |
 
-Then on **Settings → Preview matching events** check that meetings and competitions are recognized and when each will be posted.
+Leave `access.admins` and the other people lists empty for now. Step 8 explains why.
 
-## 8. Try it
-
-1. Dashboard → Events → pick an upcoming event → **Post now**. The post appears in its channel.
-2. Click **I will attend** in Slack → the post updates with your name, and **Activity** shows the sign-up.
-3. On a competition that needs a slip, the bot DMs an **Upload permission slip** button → upload a photo → it appears in the event's Drive folder and on the event page.
-4. During an event's check-in window, **Show check-in QR** → scan with a phone → sign in with Slack → ✅.
-
-## 9. Claude connector (optional)
-
-Lets mentors use Windup Dashboard from Claude ([docs/MCP_PLAN.md](MCP_PLAN.md)).
-
-1. Create the KV namespace that holds the connector's sign-in grants, once:
-   ```bash
-   npx wrangler kv namespace create OAUTH_KV
-   ```
-   Put the printed `id` into `wrangler.toml` (`[[kv_namespaces]]`, binding `OAUTH_KV`) and commit. Deploys fail
-   until this is done. (Already done for this repo.) (The "Edit Cloudflare Workers" API token template already covers KV.)
-2. Dashboard → Settings → General → **Claude connector**: turn it on, choose which apps' tools are offered, save.
-3. A Claude organization owner: claude.ai admin settings → **Connectors** → **Add custom connector**,
-   name "Windup Dashboard", URL `https://windham-watcher.team3467.workers.dev/mcp`.
-4. Each mentor: claude.ai → Settings → Connectors → **Windup Dashboard** → **Connect** → sign in with Google →
-   **Allow**. Connections are listed (and can be disconnected) in the same Settings section.
-
-Locally, `npm run dev` serves the connector at `http://localhost:8787/mcp`; try it with
-`npx @modelcontextprotocol/inspector` after switching it on in Settings.
-
-## Local development
+Check your edits before pushing:
 
 ```bash
-cp .dev.vars.example .dev.vars   # fill in values; PUBLIC_BASE_URL=http://localhost:8787
-npm run db:migrate:local
-npm run dev                      # Worker + built dashboard on http://localhost:8787
-npm run dev:dashboard            # optional: hot-reloading dashboard on :5173 (proxies the API)
-npm test
+npm run validate-config
 ```
 
-**Demo data (no Slack/Google needed):** `npm run db:seed:local` loads sample meetings, a competition with
-slips and check-ins, and students who changed answers. It also creates a local dashboard session: open
-<http://127.0.0.1:8787>, run `document.cookie = "att_dash=demo-admin-session; path=/"` in the browser
-console, and reload. Never run the seed against the remote database.
+## 8. Deploy and sign in
 
-Slack needs a public URL for buttons; use `npx cloudflared tunnel --url http://localhost:8787` and point a separate test Slack app at it.
+**Add the first admin.** The repo copy of the config keeps the access lists empty, because the
+file may be public. For the very first deploy, put your own Google email in
+`config/config.yaml` → `access.admins`. Then commit and push to `main`. The deploy workflow
+tests and deploys it.
+
+Open `https://HOST`, sign in with Google, open **Settings** and press **Save** once. The save
+moves every email into the dashboard's private database and commits the config with the lists
+empty again. From then on, add and remove admins, mentors and coordinators only on the Settings
+page.
+
+**Roles:**
+
+- **Admins** can change everything.
+- **Mentors** (`access.viewers`) can see everything, request parts, add tracking numbers and
+  check people in.
+- **Students** sign in with Slack and see only their own RSVPs, hours, slips and rides.
+
+Then open **Settings → Preview matching events**. It shows whether your meetings and
+competitions are recognized and when each will be posted.
+
+## 9. Try it end to end
+
+1. Dashboard → Events → pick an upcoming event → **Post now**. The post appears in its channel.
+2. Click **I will attend** in Slack. The post updates with your name, and **Activity** shows
+   the answer.
+3. On an event type that needs a permission slip, the bot DMs an **Upload permission slip**
+   button. Upload a photo: it lands in the event's Drive folder and shows on the event page.
+4. During an event's check-in window, press **Show check-in QR** and scan it with a phone. Sign
+   in with Slack, and you're checked in.
+
+Once that works, the bot runs by itself: every 5 minutes it syncs the calendar, posts events
+when they're due, sends reminders and locks answers.
+
+## 10. Optional apps and features
+
+Switch apps on under **Settings → Apps**. Each one is independent.
+
+### Windup Transport (rides to events)
+
+Buses, carpools, student drivers, roll call and a no-login page for parents.
+
+1. Edit `transport.pickup_locations` and `bus_templates`, on the Settings page or in the YAML.
+2. Switch it on. It works on the dashboard straight away, but **it sends no Slack messages
+   while `transport.send_messages` is false** (the default). Try it out first, then switch
+   messages on when you're ready for students and drivers to get DMs.
+
+Design and details: [TRANSPORT_PLAN.md](TRANSPORT_PLAN.md).
+
+### Windup Purchases (part requests and spending)
+
+Students request parts with `/purchase` in Slack or on the dashboard. Admins approve them,
+group them into per-vendor carts, and track orders, spending and reimbursements.
+
+1. Switch it on. Then set up spending accounts, budgets and tags under Settings → Windup
+   Purchases.
+2. **If your Slack app was created from an older manifest** without `/purchase`, add the
+   following in the Slack app settings:
+   - Slash command `/purchase`, with request URL `https://HOST/slack/commands`.
+   - A global shortcut with callback ID `purchases:request`.
+   - Interactivity → Select Menus → Options Load URL `https://HOST/slack/options`.
+   - The `commands` bot scope.
+
+   Then reinstall the app.
+3. Optional, **receipts:** make a folder in the Shared Drive and paste its id into Settings →
+   Windup Purchases → Receipts folder.
+4. Optional, **automatic tracking:** create a 17TRACK API account (<https://api.17track.net>)
+   and run `npx wrangler secret put SEVENTEENTRACK_API_KEY`. Without it, tracking numbers link
+   to the carrier and mentors set the status by hand.
+
+Design and details: [PURCHASES_PLAN.md](PURCHASES_PLAN.md).
+
+### Windup CAM (G-code for a CNC router)
+
+Turns DXF parts into G-code with [PenguinCAM](https://github.com/WHS-FRC-3467/PenguinCAM).
+Staff only. **It makes programs that run a real machine.** Read
+[CAM_PLAN.md](CAM_PLAN.md) → "Switching it on" before you use it. In short:
+
+1. Upload the engine bundle to `CAM_FILES`.
+2. Switch the app on.
+3. Paste your machine's config.
+4. Run the machine check before cutting anything.
+
+If you don't have a CNC router, leave it off and remove the `CAM_FILES` block from
+`wrangler.toml`.
+
+### Claude connector
+
+Lets mentors use the dashboard from Claude (claude.ai), each with their own role
+([MCP_PLAN.md](MCP_PLAN.md)).
+
+1. Settings → General → **Claude connector**: switch it on, choose which apps' tools are
+   offered, and save. Tools that read student data are off by default.
+2. A Claude organization owner: claude.ai admin settings → **Connectors** → **Add custom
+   connector**. URL: `https://HOST/mcp`.
+3. Each mentor: claude.ai → Settings → Connectors → **Connect**, sign in with Google, then
+   **Allow**.
+
+No connector tool sends Slack messages.
+
+## 11. Make it look like your team
+
+Team 3467's name, logo and colors are written into a few files, not into the config. **None of
+this is required:** your copy works without changing any of it. These are the places to edit to
+make it yours. (Searching the code for `3467` and `Windham` finds them all.)
+
+**Must change** (it points at Team 3467's things, not yours)
+
+| What | Where |
+|---|---|
+| Repository the dashboard commits Settings to | `GITHUB_REPO` in `wrangler.toml` (step 2) |
+| Slack app URLs and bot name | `slack-app-manifest.yaml` (step 4) |
+| Calendar, channels, user groups, Drive folder | `config/config.yaml` (step 7) |
+| Vendor-site user agent | `USER_AGENT` in `src/apps/purchases/vendors/fetcher.ts`. Point it at your repo, so stores know who is asking. |
+| Commit author email for Settings saves | `committer` in `src/api/github.ts` |
+| "Set up your own copy" link on the Help page | `dashboard/src/pages/Help.tsx` (search for `SETUP.md`). Point it at your repo, or leave it. |
+
+**Branding** (shows Team 3467's name or look)
+
+| What | Where |
+|---|---|
+| Logo and browser icon | `dashboard/public/logo.png`, `dashboard/public/favicon.jpg` |
+| Logo alt text and "· Team 3467" footers on the check-in, parent and Claude sign-in pages | `src/checkin/html.ts`, `src/apps/transport/parent.ts`, `src/mcp/oauth.ts` (`FOOTER`) |
+| Colors | CSS variables at the top of `dashboard/src/styles.css` (`--accent`, `--heading` and friends); `PANEL_COLOR` in `src/slack/blocks.ts` for the bar beside Slack posts |
+| Page title | `dashboard/index.html` |
+| Home page tagline | `dashboard/src/App.tsx` (search for "Team tools") |
+| Claude connector description | `INSTRUCTIONS` in `src/mcp/server.ts` |
+| Bot name in the Help page ("/invite @Windham Watcher") | `dashboard/src/pages/Help.tsx` |
+| Package description | `package.json` |
+
+**Examples and hints only** (harmless; change them if they confuse your users)
+
+| What | Where |
+|---|---|
+| "NO 3467 Meeting" blackout example | `dashboard/src/pages/Help.tsx`, `dashboard/src/settings/EventTypeEditor.tsx` |
+| `@team3467.org` placeholder emails | `dashboard/src/pages/Settings.tsx`, `dashboard/src/settings/GroupTest.tsx`, `dashboard/src/apps/transport/pages/Board.tsx` |
+| "Windham High School" placeholder pickup spot | `dashboard/src/settings/TransportSettingsEditor.tsx`, `dashboard/src/apps/transport/pages/My.tsx` |
+
+The app names (Windup Attendance, Windup Transport, …) are the product's names, and fine to keep.
+Run `npm test`, `npm run typecheck` and `npm run build` after changing code. That's what the
+deploy workflow runs.
+
+## 12. Keeping your copy up to date
+
+To pull in improvements from Team 3467's repository:
+
+```bash
+git remote add upstream https://github.com/WHS-FRC-3467/windup-dashboard.git   # once
+git fetch upstream
+git merge upstream/main
+```
+
+When a merge touches `config/config.yaml` or `wrangler.toml`, **keep your values**. New settings
+always have defaults, so your config stays valid. Database changes arrive as new files in
+`migrations/`, and the deploy workflow applies them. Read the commit messages before merging, and
+merge into a branch first if you've changed code.
+
+---
+
+## Try it locally (no accounts needed)
+
+```bash
+npm install
+cp .dev.vars.example .dev.vars      # fake values are fine for a demo
+npm run db:migrate:local
+npm run db:seed:local               # demo events, students, RSVPs, slips and check-ins
+npm run dev                         # builds the dashboard, then serves http://127.0.0.1:8787
+```
+
+Open <http://127.0.0.1:8787>. In the browser console, run
+`document.cookie = "att_dash=demo-admin-session; path=/"` and reload: you're now a demo admin.
+Slack and Google calls fail locally with fake secrets; that's expected, and the pickers fall
+back to typing ids. Never run the seed against the remote database.
+
+For real development you'll want your own test Slack workspace and app. Slack buttons need a
+public URL, so use `npx cloudflared tunnel --url http://localhost:8787` and point the test app at
+it. `npm run dev:dashboard` gives a hot-reloading dashboard on :5173.
 
 ## Troubleshooting
 
+`npx wrangler tail <worker-name> --format pretty` shows the live logs. Run it and try again:
+errors are logged with the reason.
+
 | Symptom | Fix |
 |---|---|
-| Buttons show "This app responded with an error" | Interactivity URL wrong, or `SLACK_SIGNING_SECRET` mismatch. Check `npx wrangler tail`. |
-| Nothing gets posted | Settings → Preview: does the event match a type? Is `publish` time reached? Is the bot able to post in the channel (private → invite it)? |
-| Slip upload DMs "Upload failed"; logs say "Google Drive API has not been used in project … or it is disabled" | Enable the **Google Drive API** in the Google Cloud project (APIs & Services → Library), wait a few minutes, retry. |
+| Deploy fails with "KV namespace … not found" or a missing service | A binding in `wrangler.toml` points at something that doesn't exist in *your* Cloudflare account. Create it (step 2) or comment the block out. |
+| Deploy fails at "Validate config" | Run `npm run validate-config` locally. It names the setting that's wrong. |
+| Buttons show "This app responded with an error" | The interactivity URL is wrong, or `SLACK_SIGNING_SECRET` doesn't match. |
+| Slack won't create the app ("Invalid app") | Turn on two-factor authentication on your Slack account. |
+| Nothing gets posted | Settings → Preview: does the event match a type? Has its publish time come? Can the bot post in the channel? (For a private channel, invite it.) |
+| Calendar errors 404 | Share the calendar with the service account's email. |
+| Slip upload says "Upload failed", and the logs say "Google Drive API has not been used in project …" | Enable the **Google Drive API** in the Cloud project, wait a few minutes and retry. |
 | Slip upload fails with 403/404 | Add the service account to the Shared Drive as **Content manager**. |
-| Anything else failing silently | Run `npx wrangler tail windham-watcher --format pretty` and retry; errors are logged with the reason. |
-| Calendar errors 404 | Share the calendar with the service account email. |
-| "Google Calendar couldn't be updated: … unauthorized_client" on cancel | Domain-wide delegation is missing, not yet applied (wait up to an hour), or its scope isn't exactly `https://www.googleapis.com/auth/calendar.events`. |
-| A mentor in a Google Group gets "not on the access list" | In Settings → Dashboard access, type their email under **Test group access**: it shows Google's answer or error for each group, with a hint. (The Worker logs say "Google group check failed" too.) `unauthorized_client`: the `admin.directory.group.member.readonly` scope isn't delegated yet (wait up to an hour). 403 "Not Authorized": the act-as account isn't a Workspace admin who can read groups. "Admin SDK API has not been used": enable it in the Cloud project. A personal Gmail member can only be a direct member of the group, not of a group inside it. |
-| "… events.get failed 404" / "403" on cancel | The `calendar_edits.act_as` account can't edit the team calendar, or the event belongs to another organizer's calendar. |
-| Settings save says "not committed" | `GITHUB_TOKEN` expired or lacks Contents write; the change is still active. Re-save after fixing. |
-| "Not on the access list" | An admin adds the email on Settings → Dashboard access. If no admin can sign in, put an email in `access.admins` in `config/config.yaml` and deploy (lists in the file are added to the private ones), then save Settings once to move it out of the file. |
+| "Not on the access list" | An admin adds the email on Settings → Dashboard access. If no admin can sign in, put an email in `access.admins` in `config/config.yaml` and deploy, then save Settings once to move it out of the file. |
+| A mentor in a Google Group gets "not on the access list" | Settings → Dashboard access → **Test group access** shows Google's answer for each group, with a hint. `unauthorized_client`: the scope isn't delegated yet (wait up to an hour). 403 "Not Authorized": the act-as account isn't a Workspace admin who can read groups. "Admin SDK API has not been used": enable it. |
+| "Google Calendar couldn't be updated: … unauthorized_client" on cancel | Domain-wide delegation is missing or not applied yet (wait up to an hour), or its scope isn't exactly `https://www.googleapis.com/auth/calendar.events`. |
+| "… events.get failed 404/403" on cancel | The `calendar_edits.act_as` account can't edit the team calendar. |
+| Settings save says "not committed" | `GITHUB_TOKEN` is missing or expired, lacks Contents write, or `GITHUB_REPO` isn't your repository. The change is still active. Save again after fixing. |
+| Sign-in with Google says "redirect_uri_mismatch" | The OAuth client's redirect URI must be exactly `https://HOST/auth/google/callback`. |

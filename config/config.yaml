@@ -4,7 +4,8 @@
 # dashboard's Settings page (which commits here), or edit it directly and push.
 # Durations: "30m", "24h", "21d", "1w". Times: 24-hour "HH:MM" in `timezone`.
 #
-# REPLACE the placeholder ids (calendar, channels C..., user groups S...) during setup.
+# The values here are FRC Team 3467's. Setting up your own copy? Replace the calendar id,
+# Slack channels (C...), user groups (S...) and Drive folder with yours: docs/SETUP.md, step 7.
 
 timezone: America/New_York
 
