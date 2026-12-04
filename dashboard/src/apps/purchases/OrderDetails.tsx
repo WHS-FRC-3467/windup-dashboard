@@ -1,5 +1,6 @@
 /**
- * Who an order is for and its tags, editable by admins.
+ * An order's financial account, who it is for and its tags, editable by admins.
+ * The account (PATCH /orders/:id {account}) is one per order and is not a tag.
  * Recorded and imported orders (e.g. from vendor emails) edit "For" and tags together
  * (PATCH /orders/:id/details). Orders built from approved carts list each request with its
  * requester and tags; admins can override each request's tags (PATCH /requests/:id/tags).
@@ -7,7 +8,8 @@
 import { useId, useState } from "react";
 import type { OrderDto, PurchasesMeta, TagDto } from "../../../../src/apps/purchases/types";
 import { api, errorMessage } from "../../api";
-import { API, RequestTags, TagList, TagPicker, type TagValue } from "./shared";
+import { Badge } from "../../components";
+import { AccountSelect, API, RequestTags, TagList, TagPicker, type TagValue } from "./shared";
 
 type Flash = (tone: "good" | "bad" | "warn", text: string) => void;
 
@@ -24,7 +26,44 @@ export function orderFor(o: OrderDto): string[] {
 }
 
 export function OrderDetails(props: { o: OrderDto; meta: PurchasesMeta; onChange: (o: OrderDto) => void; flash: Flash }) {
-  return props.o.origin === "past_order" ? <RecordedOrderDetails {...props} /> : <CartOrderRequests {...props} />;
+  return (
+    <>
+      {props.o.status !== "cart" && <OrderAccount {...props} />}
+      {props.o.origin === "past_order" ? <RecordedOrderDetails {...props} /> : <CartOrderRequests {...props} />}
+    </>
+  );
+}
+
+/** Which financial account paid for a placed order. Admins change it here; it saves on change. */
+export function OrderAccount({ o, meta, onChange, flash }: { o: OrderDto; meta: PurchasesMeta; onChange: (o: OrderDto) => void; flash: Flash }) {
+  const uid = useId();
+  const [busy, setBusy] = useState(false);
+  const save = async (account: string) => {
+    setBusy(true);
+    try {
+      onChange(await api<OrderDto>(`${API}/orders/${encodeURIComponent(o.id)}`, { method: "PATCH", body: { account: account || null } }));
+      flash("good", account ? `Account set to ${account}.` : "Account cleared.");
+    } catch (e) {
+      flash("bad", errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="pu-order-details">
+      {meta.canApprove ? (
+        <label className="inline-field" htmlFor={`${uid}-acct`}>
+          Spending account
+          <AccountSelect id={`${uid}-acct`} accounts={meta.accounts} value={o.account ?? ""} current={o.account} disabled={busy} onChange={(v) => void save(v)} />
+        </label>
+      ) : (
+        <span className="small">
+          <span className="muted">Spending account:</span> {o.account ?? <span className="muted">not set</span>}
+        </span>
+      )}
+      {!o.account && <Badge tone="warn">No account</Badge>}
+    </div>
+  );
 }
 
 /** One line per request in a cart order: who it's for, its tags, and (admins) "Edit tags". */

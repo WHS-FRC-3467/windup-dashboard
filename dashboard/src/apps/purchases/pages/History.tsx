@@ -6,7 +6,7 @@ import { Badge, ErrorBox, Loading, PageHeader, useApi, useFlash } from "../../..
 import { fmtDate } from "../../../format";
 import { centsToInput, emptyDraft, itemsAsNew, loadDraft, lineTotal, money, parseDollars, parsePastedCsv, plural, saveDraft, todayIso } from "../logic";
 import { OrderDetails } from "../OrderDetails";
-import { API, FileLinks, ItemName, MoneyField, OrderStatusBadge, ShipmentBadge, TagList, TagPicker, type TagValue, WithMeta } from "../shared";
+import { AccountSelect, API, FileLinks, ItemName, MoneyField, OrderStatusBadge, ShipmentBadge, TagList, TagPicker, type TagValue, WithMeta } from "../shared";
 
 /** Finished orders, searchable; admins record orders placed outside the app. */
 export function PurchaseHistoryPage() {
@@ -232,6 +232,7 @@ function PastOrderForm({ meta, onCancel, onSaved }: { meta: PurchasesMeta; onCan
   const [store, setStore] = useState("");
   const [date, setDate] = useState(todayIso());
   const [orderNo, setOrderNo] = useState("");
+  const [account, setAccount] = useState("");
   const [requester, setRequester] = useState("");
   const [tags, setTags] = useState<TagValue>({ tagIds: [], newTags: [] });
   const [notes, setNotes] = useState("");
@@ -276,6 +277,7 @@ function PastOrderForm({ meta, onCancel, onSaved }: { meta: PurchasesMeta; onCan
     if (!filled.length) return setProblem("Add at least one line item.");
     if (parsed.some((p, k) => !p && filled.includes(lines[k]))) return setProblem("Every line needs a name, a whole-number quantity and a price.");
     if (vendor === "other" && !store.trim()) return setProblem("Which store was it?");
+    if (meta.accounts.length && !account) return setProblem("Pick the account this order was paid from.");
     for (const [label, raw] of [
       ["Subtotal", subtotal],
       ["Shipping", shipping],
@@ -296,6 +298,7 @@ function PastOrderForm({ meta, onCancel, onSaved }: { meta: PurchasesMeta; onCan
       shippingCents: parseDollars(shipping),
       taxCents: parseDollars(tax),
       totalCents: parseDollars(total) ?? computedTotal,
+      account: account || null,
       received,
       receivedOn: received ? receivedOn || null : null,
       trackingNumbers: received ? [] : tracking.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean),
@@ -345,6 +348,12 @@ function PastOrderForm({ meta, onCancel, onSaved }: { meta: PurchasesMeta; onCan
           <label htmlFor={`${uid}-no`}>Order number</label>
           <input id={`${uid}-no`} type="text" value={orderNo} onChange={(e) => setOrderNo(e.target.value)} />
         </div>
+        {meta.accounts.length > 0 && (
+          <div className="field">
+            <label htmlFor={`${uid}-acct`}>Spending account</label>
+            <AccountSelect id={`${uid}-acct`} accounts={meta.accounts} value={account} onChange={setAccount} required />
+          </div>
+        )}
         <div className="field">
           <label htmlFor={`${uid}-r`}>Requested by (optional)</label>
           <input id={`${uid}-r`} type="text" value={requester} onChange={(e) => setRequester(e.target.value)} />

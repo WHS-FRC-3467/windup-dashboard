@@ -48,6 +48,7 @@ function orderSummary(ctx: McpToolContext, o: OrderDto) {
     shippingCents: o.shippingCents,
     taxCents: o.taxCents,
     totalCents: o.totalCents,
+    account: o.account,
     needsReview: o.needsReview,
     sourceRef: o.sourceRef,
     notes: o.notes,
@@ -111,7 +112,7 @@ const listVendors = defineTool({
   name: "purchases_list_vendors",
   title: "List vendors",
   description:
-    "The FRC vendors Windup Purchases knows (key, name, store URL) and the other stores the team uses. Every listed vendor supports live part search (purchases_search_parts). Use the key as vendorKey in other tools; for any other store, pass storeName instead.",
+    "The FRC vendors Windup Purchases knows (key, name, store URL), the other stores the team uses, and the team's financial accounts (the names accepted as account when recording an order). Every listed vendor supports live part search (purchases_search_parts). Use the key as vendorKey in other tools; for any other store, pass storeName instead.",
   input: z.object({}),
   access: "read",
   async run(ctx) {
@@ -119,6 +120,7 @@ const listVendors = defineTool({
     return {
       vendors: vendors.map((v) => ({ key: v.key, name: v.name, url: v.url, liveSearch: true, answeringNow: v.available })),
       otherStores: ctx.cfg.purchases.other_stores,
+      accounts: ctx.cfg.purchases.accounts,
     };
   },
 });
@@ -213,7 +215,7 @@ const spending = defineTool({
   name: "purchases_spending",
   title: "Season spending",
   description:
-    "This season's budget and spending in integer cents: spent (placed orders + paid reimbursements), committed (carts + approved reimbursements), pending approval, remaining, and breakdowns by tag, vendor and month.",
+    "This season's budget and spending in integer cents: spent (placed orders + paid reimbursements), committed (carts + approved reimbursements), pending approval, remaining, and breakdowns by tag, vendor, month and financial account (byAccount: money spent from each account; \"No account\" = not set yet).",
   input: z.object({}),
   access: "read",
   async run(ctx) {
@@ -251,7 +253,7 @@ const placeCartOrder = defineTool({
   name: "purchases_place_cart_order",
   title: "Mark a cart ordered",
   description:
-    "An order confirmation matches one of Windup's open carts (see purchases_open_carts): mark that cart as ordered with the vendor's order number, date and actual totals. Refused if another order already has this vendor order number (check purchases_find_orders first).",
+    "An order confirmation matches one of Windup's open carts (see purchases_open_carts): mark that cart as ordered with the vendor's order number, date and actual totals. Refused if another order already has this vendor order number (check purchases_find_orders first). Pass account only when the email or the person says which of the team's accounts paid.",
   input: PlaceZ.omit({ placedAt: true }).extend({
     orderId: OrderId,
     vendorOrderNo: z.string().min(1).max(80).describe("The vendor's order number, as printed on the confirmation."),
@@ -261,7 +263,7 @@ const placeCartOrder = defineTool({
   async run(ctx, { orderId, orderedOn, ...rest }) {
     const placedAt = localDateMs(ctx.cfg.timezone, orderedOn);
     if (placedAt === null) throw new ApiError(400, "bad_request", "orderedOn must be a date (YYYY-MM-DD).");
-    await placeImportedOrder(ctx.env, mcpActor(ctx), orderId, { ...rest, placedAt });
+    await placeImportedOrder(ctx.env, ctx.cfg, mcpActor(ctx), orderId, { ...rest, placedAt });
     return orderSummary(ctx, await orderOr404(ctx, orderId));
   },
 });

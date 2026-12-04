@@ -42,6 +42,13 @@ export const RequestZ = z.object({
 
 export const DecideZ = z.object({ decision: z.enum(["approve", "deny"]), note: OptText(500), qty: z.number().int().min(1).max(10_000).optional() });
 
+export const AccountZ = z
+  .string()
+  .max(40)
+  .nullable()
+  .optional()
+  .describe("Financial account paying for it: one of the account names from purchases_list_vendors (e.g. \"WHS\"). Leave it out unless the email or the person says which; never guess. A mentor sets it later.");
+
 export const PlaceZ = z.object({
   vendorOrderNo: OptText(80).describe("The vendor's order number, as printed on the confirmation."),
   placedAt: z.number().int().positive().optional(),
@@ -50,6 +57,7 @@ export const PlaceZ = z.object({
   taxCents: OptCents.describe("Tax in integer cents."),
   totalCents: OptCents.describe("Order total in integer cents. Leave out to add subtotal + shipping + tax."),
   notes: OptText(2000).describe("Short note for mentors (optional)."),
+  account: AccountZ,
 });
 
 export const PastLineZ = z.object({
@@ -74,6 +82,7 @@ export const PastZ = z.object({
   shippingCents: OptCents.describe("Shipping in integer cents."),
   taxCents: OptCents.describe("Tax in integer cents."),
   totalCents: OptCents.describe("Order total in integer cents. Leave out to add subtotal + shipping + tax."),
+  account: AccountZ,
   received: z.boolean().describe("True only if the parts have already arrived; usually false for a new order confirmation."),
   receivedOn: DateStr.nullable().optional().describe("Date received, YYYY-MM-DD (only when received is true)."),
   trackingNumbers: z.array(z.string().max(60)).max(20).optional().describe("Tracking numbers, if the email has them (ignored when received is true)."),

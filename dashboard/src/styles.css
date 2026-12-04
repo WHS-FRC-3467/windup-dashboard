@@ -2851,3 +2851,26 @@ input[type="color"] {
   border-radius: 6px;
   background: #10141a;
 }
+
+/* Popup dialogs (Modal in apps/purchases/shared.tsx), e.g. Purchases "Mark ordered" */
+.modal {
+  width: min(600px, calc(100vw - 24px));
+  max-height: calc(100vh - 24px);
+  overflow: auto;
+  padding: 20px;
+  color: var(--fg);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-top: 4px solid var(--accent);
+  border-radius: var(--radius);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.6);
+}
+.modal::backdrop {
+  background: rgba(0, 0, 0, 0.7);
+}
+.modal h2 {
+  margin-top: 0;
+}
+.modal select {
+  width: 100%;
+}

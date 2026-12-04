@@ -527,3 +527,64 @@ export function UploadButton({ label, onFile, disabled }: { label: string; onFil
     </span>
   );
 }
+
+/**
+ * Dropdown of the team's financial accounts (Settings → Windup Purchases → Spending accounts).
+ * `current` keeps an account selectable after it was removed from Settings.
+ */
+export function AccountSelect({
+  id,
+  accounts,
+  value,
+  onChange,
+  current,
+  required,
+  disabled,
+  autoFocus,
+  ariaLabel,
+}: {
+  id?: string;
+  accounts: string[];
+  value: string;
+  onChange: (v: string) => void;
+  current?: string | null;
+  required?: boolean;
+  disabled?: boolean;
+  autoFocus?: boolean;
+  ariaLabel?: string;
+}) {
+  const list = current && !accounts.some((a) => a.toLowerCase() === current.toLowerCase()) ? [...accounts, current] : accounts;
+  return (
+    <select id={id} value={value} required={required} disabled={disabled} autoFocus={autoFocus} aria-label={ariaLabel} onChange={(e) => onChange(e.target.value)}>
+      <option value="">{required ? "Choose an account…" : "No account"}</option>
+      {list.map((a) => (
+        <option key={a} value={a}>
+          {a}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+/** A popup over the page (native <dialog>: focus stays inside, Esc asks to close). */
+export function Modal({ labelledBy, onClose, children }: { labelledBy: string; onClose: () => void; children: ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const d = ref.current;
+    if (d && !d.open) d.showModal();
+    return () => d?.close();
+  }, []);
+  return (
+    <dialog
+      ref={ref}
+      className="modal"
+      aria-labelledby={labelledBy}
+      onCancel={(e) => {
+        e.preventDefault();
+        onClose();
+      }}
+    >
+      {children}
+    </dialog>
+  );
+}
