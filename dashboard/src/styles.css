@@ -2785,6 +2785,14 @@ input[type="color"] {
   border-radius: 8px;
   background: #0a0e14;
 }
+/* Shown in place of the wizard while a face from Onshape is imported. */
+.cam-frame-wait {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  text-align: center;
+}
 .cam-facts {
   display: grid;
   grid-template-columns: max-content 1fr;

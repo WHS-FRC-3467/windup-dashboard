@@ -26,9 +26,23 @@ const RESULT_TEXT: Record<string, ["good" | "bad" | "warn", string]> = {
  * Import a part straight from an Onshape Part Studio: connect once, paste the tab's address
  * (or arrive from the Onshape panel with it filled in), pick the part. The part's largest
  * flat face is exported as a DXF and added to the job. Arriving from the panel with a face
- * selected there (`initialFace`) imports that face straight away.
+ * selected there (`initialFace`) imports that face straight away; `onFaceSettled` is called
+ * once that is over (imported, failed, or not possible because Onshape isn't connected), so
+ * the page can hold back the wizard until then.
  */
-export function OnshapeImport({ initialLink, initialFace, result, onImported }: { initialLink: string; initialFace: string | null; result: string | null; onImported: (part: PartDto, thicknessInches: number | null) => void }) {
+export function OnshapeImport({
+  initialLink,
+  initialFace,
+  result,
+  onImported,
+  onFaceSettled,
+}: {
+  initialLink: string;
+  initialFace: string | null;
+  result: string | null;
+  onImported: (part: PartDto, thicknessInches: number | null) => void;
+  onFaceSettled?: () => void;
+}) {
   const status = useApi<Status>(`${API}/onshape/status`);
   const flash = useFlash();
   const [link, setLink] = useState(initialLink);
@@ -45,12 +59,24 @@ export function OnshapeImport({ initialLink, initialFace, result, onImported }: 
   }, [result]);
 
   // The face picked in Onshape's panel: import it once, as soon as the account is connected.
+  // When it can't be imported here (Onshape not set up or not connected, or the status call
+  // failed), say so to the page at once, so it doesn't keep the wizard waiting.
   useEffect(() => {
-    if (!initialFace || !initialLink || !status.data?.connected || faceTried.current) return;
+    if (!initialFace || !initialLink || faceTried.current) return;
+    if (status.error && !status.data) {
+      faceTried.current = true;
+      onFaceSettled?.();
+      return;
+    }
+    if (!status.data) return;
     faceTried.current = true;
-    void bring({ faceId: initialFace });
+    if (!status.data.configured || !status.data.connected) {
+      onFaceSettled?.();
+      return;
+    }
+    void bring({ faceId: initialFace }).finally(() => onFaceSettled?.());
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialFace, initialLink, status.data?.connected]);
+  }, [initialFace, initialLink, status.data, status.error]);
 
   if (!status.data?.configured) return null;
   const connected = status.data.connected;
