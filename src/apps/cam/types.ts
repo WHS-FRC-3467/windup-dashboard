@@ -99,6 +99,9 @@ export interface WorkerGenerate {
     thickness: number;
     tool_diameter: number;
     tab_spacing: number;
+    /** Newer engines only. */
+    tabs?: boolean;
+    cutouts?: CutoutMode;
     spindle_speed: number;
     feed_rate: number;
     plunge_rate: number;
@@ -215,6 +218,8 @@ export interface JobPartInput {
   mirror?: boolean;
 }
 
+export type CutoutMode = "auto" | "clear" | "contour";
+
 export interface JobInput {
   name?: string;
   mode?: CamMode;
@@ -223,6 +228,10 @@ export interface JobInput {
   thickness?: Length;
   toolDiameter?: Length;
   tabSpacing?: Length;
+  /** Hold-down tabs on the perimeter; default: the machine's setting. Not for tubes. */
+  tabs?: boolean;
+  /** Through-cut holes and pockets: by size (default), all cleared, or all contoured. */
+  cutouts?: CutoutMode;
   /** "machine" uses the machine profile's own output units. */
   outputUnits?: "machine" | OutputUnits;
   split?: boolean;

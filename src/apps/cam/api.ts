@@ -67,6 +67,8 @@ export const JobZ = z.object({
   thickness: Len.optional(),
   toolDiameter: Len.optional(),
   tabSpacing: Len.optional(),
+  tabs: z.boolean().optional(),
+  cutouts: z.enum(["auto", "clear", "contour"]).optional(),
   outputUnits: z.enum(["machine", "inch", "mm"]).optional(),
   split: z.boolean().optional(),
   skim: Skim.optional(),

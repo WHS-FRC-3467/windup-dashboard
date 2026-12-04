@@ -205,6 +205,11 @@ camPages.post("/part-outline", async (c) => {
   }
 });
 
+/** The wizard's "inside cutouts" choice; anything else is the default. */
+function cutoutMode(v: unknown): JobInput["cutouts"] {
+  return v === "clear" || v === "contour" || v === "auto" ? v : undefined;
+}
+
 /** The job request in a /process-job form: 2D parts on a sheet. */
 async function jobFormInput(c: C): Promise<JobInput> {
     const fd = await form(c);
@@ -229,6 +234,8 @@ async function jobFormInput(c: C): Promise<JobInput> {
       thickness: job.thickness,
       toolDiameter: job.tool_diameter,
       tabSpacing: job.tab_spacing,
+      tabs: typeof job.tabs === "boolean" ? job.tabs : undefined,
+      cutouts: cutoutMode(job.cutouts),
       outputUnits: job.output_units || "machine",
       split: !!job.split,
       skim: job.split && job.skim?.enabled ? { enabled: true, depth: job.skim.depth, position: job.skim.position } : undefined,
@@ -268,6 +275,8 @@ async function processFormInput(c: C): Promise<JobInput> {
       thickness: text("thickness") ? Number(text("thickness")) : undefined,
       toolDiameter: text("tool_diameter") ? Number(text("tool_diameter")) : undefined,
       tabSpacing: text("tab_spacing") ? Number(text("tab_spacing")) : undefined,
+      tabs: isTube || !text("tabs") ? undefined : text("tabs") === "1",
+      cutouts: cutoutMode(text("cutouts")),
       outputUnits: (text("output_units") as JobInput["outputUnits"]) || "machine",
       tube: isTube ? { height: text("tube_height") ? Number(text("tube_height")) : undefined, squareEnd: text("square_end") === "1", cutToLength: text("cut_to_length") === "1" } : undefined,
       timestamp: text("timestamp") || undefined,

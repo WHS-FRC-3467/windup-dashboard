@@ -321,6 +321,11 @@ const generate = defineTool({
     thickness: LengthText.describe("Stock thickness with its unit."),
     toolDiameter: LengthText.optional().describe("End mill diameter with its unit. Default: the machine's default tool."),
     tabSpacing: LengthText.optional().describe("Wanted distance between holding tabs. Default: the machine's setting."),
+    tabs: z.boolean().optional().describe("Holding tabs on the perimeter. Default: the machine's setting. Without tabs the part comes free on the last pass, so say it must be screwed or clamped down."),
+    cutouts: z
+      .enum(["auto", "clear", "contour"])
+      .optional()
+      .describe("Through-cut holes and pockets: 'auto' (default; small ones cleared, large ones only outlined, by the team config), 'clear' (all cleared, nothing comes loose) or 'contour' (all outlined; the pieces come loose)."),
     outputUnits: z.enum(["machine", "inch", "mm"]).optional().describe("Units of the written program. Default 'machine': what the machine's profile says."),
     split: z.boolean().optional().describe("Write two files, interior (holes and pockets) then exterior (perimeter), instead of one."),
     skim: z
@@ -356,6 +361,8 @@ const generate = defineTool({
         thickness: input.thickness,
         toolDiameter: input.toolDiameter,
         tabSpacing: input.tabSpacing,
+        tabs: input.tabs,
+        cutouts: input.cutouts,
         outputUnits: input.outputUnits ?? "machine",
         split: !!input.split,
         skim: input.skim ? { enabled: true, depth: input.skim.depth, position: input.skim.position ?? "first" } : undefined,

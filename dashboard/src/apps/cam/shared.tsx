@@ -60,6 +60,14 @@ export function len(inches: number | null | undefined, units: "inch" | "mm"): st
 export const MODE_LABEL: Record<JobDto["mode"], string> = { "2d": "Flat plate", "2.5d": "2.5D part", tube: "Tube" };
 export const ROLE_LABEL: Record<string, string> = { single: "Program", interior: "File 1: interior", exterior: "File 2: exterior" };
 
+/** Tabs and inside cutouts as the generator used them; null for jobs from older engines. */
+export function cuttingLabel(resolved: unknown): string | null {
+  const r = (resolved ?? {}) as { tabs?: unknown; cutouts?: unknown };
+  if (typeof r.tabs !== "boolean" && typeof r.cutouts !== "string") return null;
+  const cutouts = { auto: "cutouts by size", clear: "all cutouts cleared", contour: "all cutouts outlined" }[String(r.cutouts)];
+  return [typeof r.tabs === "boolean" ? (r.tabs ? "Tabs" : "No tabs") : null, cutouts].filter(Boolean).join(" · ");
+}
+
 export function exportLabel(job: JobDto): string {
   if (!job.split) return "One file";
   return job.skim ? "Split, with skim pass" : "Split";
