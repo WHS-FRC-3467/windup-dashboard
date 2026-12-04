@@ -12,7 +12,8 @@ under `/attendance/*`), **Windup Transport** (`/transport/*`, parent pages at `/
 and **Windup Purchases** (`/purchases/*`: part requests, approvals, per-vendor carts, tracking,
 spending, reimbursements) and **Windup CAM** (`/cam/*`: G-code for the CNC router from DXF parts, staff only).
 See [docs/HUB_PLAN.md](docs/HUB_PLAN.md), [docs/TRANSPORT_PLAN.md](docs/TRANSPORT_PLAN.md),
-[docs/PURCHASES_PLAN.md](docs/PURCHASES_PLAN.md) and [docs/CAM_PLAN.md](docs/CAM_PLAN.md). Every app is also usable from Claude through
+[docs/PURCHASES_PLAN.md](docs/PURCHASES_PLAN.md) and [docs/CAM_PLAN.md](docs/CAM_PLAN.md). A planned app, **Windup Print**
+(the Bambu Lab 3D printers), is described in [docs/PRINT_PLAN.md](docs/PRINT_PLAN.md); none of it is built yet. Every app is also usable from Claude through
 the **Claude connector**, an MCP server at `/mcp` with OAuth sign-in through the dashboard's Google login
 ([docs/MCP_PLAN.md](docs/MCP_PLAN.md)); each app offers its own tools.
 Staff sign in with Google as **admin** or **mentor** (email lists `access.admins` / `access.viewers`, or
