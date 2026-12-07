@@ -77,11 +77,22 @@ describe("QR tokens", () => {
 
   it("scan tickets expire after 10 minutes and resist tampering", async () => {
     const now = Date.now();
-    const t = await makeScanTicket(env, "ev_1", now);
-    expect(await verifyScanTicket(env, t, now + 9 * MIN)).toEqual({ eventId: "ev_1", scannedAt: now, exp: now + 10 * MIN });
-    expect(await verifyScanTicket(env, t, now + 11 * MIN)).toBeNull();
-    const [, sig] = t.split(".");
-    expect(await verifyScanTicket(env, `${base64urlEncode(JSON.stringify({ e: "ev_2", s: now, x: now + MIN }))}.${sig}`, now)).toBeNull();
+    const t = await makeScanTicket(env, "ev_1", now, "browser-1");
+    expect(await verifyScanTicket(env, t, now + 9 * MIN, "browser-1")).toEqual({ eventId: "ev_1", scannedAt: now, exp: now + 10 * MIN });
+    expect(await verifyScanTicket(env, t, now + 11 * MIN, "browser-1")).toBeNull();
+    const [payload, sig] = t.split(".");
+    expect(await verifyScanTicket(env, `${base64urlEncode(JSON.stringify({ e: "ev_2", s: now, x: now + MIN }))}.${sig}`, now, "browser-1")).toBeNull();
+    // Changing the browser mark inside the ticket breaks its signature.
+    const forged = base64urlEncode(JSON.stringify({ ...JSON.parse(Buffer.from(payload, "base64url").toString()), b: "x" }));
+    expect(await verifyScanTicket(env, `${forged}.${sig}`, now, "browser-1")).toBeNull();
+  });
+
+  it("a scan ticket only works in the browser it was made for", async () => {
+    const now = Date.now();
+    const t = await makeScanTicket(env, "ev_1", now, "browser-1");
+    expect(await verifyScanTicket(env, t, now, "browser-2")).toBeNull();
+    expect(await verifyScanTicket(env, t, now, undefined)).toBeNull();
+    expect(await verifyScanTicket(env, t, now, "")).toBeNull();
   });
 });
 
@@ -169,17 +180,39 @@ describe("check-in flow", () => {
     const loc = res.headers.get("location")!;
     expect(loc).toMatch(/^\/checkin\/auth\/slack\/login\?ticket=/);
     const ticket = new URL(loc, "https://x").searchParams.get("ticket")!;
-    expect(await verifyScanTicket(env, ticket, Date.now())).toMatchObject({ eventId: id });
+    // The scanning browser gets a short-lived HttpOnly cookie the ticket is tied to.
+    const setCookie = res.headers.get("set-cookie")!;
+    expect(setCookie).toMatch(/^att_scan=[^;]+; Max-Age=600; Path=\/checkin; HttpOnly; Secure; SameSite=Lax$/);
+    const scanCookie = setCookie.split(";")[0];
+    expect(await verifyScanTicket(env, ticket, Date.now(), scanCookie.split("=")[1])).toMatchObject({ eventId: id });
 
     // Without a session, /complete bounces back to login.
-    const noSess = await app.request(`/checkin/complete?ticket=${encodeURIComponent(ticket)}`, {}, env);
+    const noSess = await app.request(`/checkin/complete?ticket=${encodeURIComponent(ticket)}`, { headers: { cookie: scanCookie } }, env);
     expect(noSess.status).toBe(302);
 
     // Display stopped meanwhile: the ticket still counts.
     await env.DB.prepare("DELETE FROM qr_displays").run();
     const sid = await seedSession(env, "slack", "U1", "Sam");
-    const done = await app.request(`/checkin/complete?ticket=${encodeURIComponent(ticket)}`, { headers: { cookie: `att_student=${sid}` } }, env);
+    const done = await app.request(`/checkin/complete?ticket=${encodeURIComponent(ticket)}`, { headers: { cookie: `att_student=${sid}; ${scanCookie}` } }, env);
     expect(await done.text()).toContain("Checked in!");
+    expect(done.headers.get("set-cookie")).toContain("att_scan=;"); // used: cleared
+  });
+
+  it("a ticket link passed to someone else does not check them in", async () => {
+    const id = await insertEvent(env, { start_at: Date.now() - 5 * MIN, end_at: Date.now() + 3_600_000 });
+    await startDisplay(env, id);
+    const res = await scan(id);
+    const ticket = new URL(res.headers.get("location")!, "https://x").searchParams.get("ticket")!;
+
+    // A friend who is signed in, at home, opens the link: they don't have the scanner's cookie.
+    const friend = await seedSession(env, "slack", "U2", "Absent Friend");
+    const tried = await app.request(`/checkin/complete?ticket=${encodeURIComponent(ticket)}`, { headers: { cookie: `att_student=${friend}` } }, env);
+    expect(tried.status).toBe(400);
+    expect(await tried.text()).toContain("Scan the code on screen again");
+    // Nor does a cookie of their own from some other scan attempt.
+    const other = await app.request(`/checkin/complete?ticket=${encodeURIComponent(ticket)}`, { headers: { cookie: `att_student=${friend}; att_scan=made-up` } }, env);
+    expect(other.status).toBe(400);
+    expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM checkins").first("n")).toBe(0);
   });
 
   it("recordCheckin computes late from config and is idempotent", async () => {

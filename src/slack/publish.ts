@@ -8,6 +8,7 @@ import { eventFingerprint } from "../lib/fingerprint";
 import { formatWhen } from "../lib/time";
 import { SlackClient, type Block } from "./api";
 import { buildEventBlocks, buildRepostedBlocks, cancelledText, esc, toPanelMessage } from "./blocks";
+import { queueDms } from "./outbox";
 import { getExpectedResponders } from "./roster";
 
 /** Permission slip deadline for an event, or null if its type doesn't require a slip. */
@@ -105,9 +106,11 @@ export async function refreshEventMessage(env: Env, eventId: string): Promise<vo
 }
 
 /**
- * Mark the post CANCELLED (strike-through, buttons removed) and DM everyone who said they'd attend
- * (unless notify is false). The DMs go out even if the post can't be updated.
- * Returns how many DMs were sent, how many people were attending, and the post-update error, if any. No-op if unpublished.
+ * Mark the post CANCELLED (strike-through, buttons removed) and queue a DM to everyone who said
+ * they'd attend (unless notify is false). The DMs are queued even if the post can't be updated,
+ * and go out through the outbox (src/slack/outbox.ts) over the next minute or two.
+ * Returns how many DMs were queued, how many people were attending, and the post-update error, if
+ * any. No-op if unpublished.
  */
 export async function announceCancellation(
   env: Env,
@@ -133,13 +136,13 @@ export async function announceCancellation(
   let text = cancelledText(ev.title, formatWhen(cfg.timezone, ev.start_at, ev.end_at, !!ev.all_day));
   if (ev.change_note) text += ` Reason: ${esc(ev.change_note)}`;
   let dmed = 0;
-  for (const r of attending) {
-    try {
-      await client.postDm(r.user_id, text, undefined, { kind: "event_cancelled", eventId });
-      dmed++;
-    } catch (e) {
-      console.error(`announceCancellation: DM to ${r.user_id} failed`, e);
-    }
+  try {
+    dmed = await queueDms(
+      env,
+      attending.map((r) => ({ userId: r.user_id, text, meta: { kind: "event_cancelled" as const, eventId } })),
+    );
+  } catch (e) {
+    console.error(`announceCancellation: could not queue the DMs for ${eventId}`, e);
   }
   return { dmed, attending: attending.length, postError };
 }

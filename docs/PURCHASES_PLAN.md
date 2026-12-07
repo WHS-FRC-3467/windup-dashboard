@@ -139,7 +139,10 @@ request: draft → submitted → (partly approved | approved | denied) → order
   - Items flagged out of stock or with a changed price are highlighted at the top.
 - **Place order**: the admin enters vendor order #, order date, final subtotal, shipping, tax and
   total (actuals, since they differ from the estimates), and optionally uploads the invoice. The cart
-  becomes `ordered`; a new empty cart opens for that vendor on the next approval.
+  becomes `ordered`; a new empty cart opens for that vendor on the next approval. The dashboard sends
+  the ids of the items the admin was shown (`itemIds`): if the cart holds anything else by then
+  (another admin approved or removed a part), nothing is ordered and the admin is asked to reload.
+  An item approved at the same moment never lands on the placed order; it goes into the new cart.
 - **Shipments**: one or more tracking numbers per order (carrier auto-detected, editable).
   - With `SEVENTEENTRACK_API_KEY` set: numbers are registered with 17TRACK, and a cron job polls
     active numbers every 2 h (`purchases-tracking`). It stores status (info received / in transit /

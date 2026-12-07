@@ -4,6 +4,7 @@
  *   qrApiRoutes   (mounted at /api/qr):  admin QR display (start / heartbeat-token / stop).
  */
 import { Hono, type Context } from "hono";
+import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { DateTime } from "luxon";
 import type { AppEnv } from "../env";
 import type { EventRow } from "../db/types";
@@ -22,7 +23,7 @@ import {
 } from "../auth/session";
 import { randomId } from "../lib/crypto";
 import { formatShort } from "../lib/time";
-import { makeQrToken, makeScanTicket, verifyQrToken, verifyScanTicket, type ScanTicket } from "./qr";
+import { SCAN_COOKIE, TICKET_TTL_MS, makeQrToken, makeScanTicket, verifyQrToken, verifyScanTicket, type ScanTicket } from "./qr";
 import { checkinWindow, ensureSlackUser, recordCheckin } from "./record";
 import { attendFromCheckin, runAfterResponse } from "./attend";
 import { esc, LOGOUT_FORM, messagePage, page } from "./html";
@@ -97,10 +98,13 @@ checkinRoutes.get("/", async (c) => {
     );
   }
 
-  const ticket = await makeScanTicket(c.env, ev.id, now);
   const session = await getSession(c, "slack");
-  if (!session) return c.redirect(loginPath(ticket), 302);
-  return completeCheckin(c, session, { eventId: ev.id, scannedAt: now, exp: now }, ev);
+  if (session) return completeCheckin(c, session, { eventId: ev.id, scannedAt: now, exp: now }, ev);
+  // Not signed in yet: hand this browser a ticket that keeps the scan valid through Slack sign-in.
+  // The ticket only works together with the cookie set here, so its link can't be passed on.
+  const browser = randomId(16);
+  setCookie(c, SCAN_COOKIE, browser, { httpOnly: true, secure: true, sameSite: "Lax", path: "/checkin", maxAge: Math.floor(TICKET_TTL_MS / 1000) });
+  return c.redirect(loginPath(await makeScanTicket(c.env, ev.id, now, browser)), 302);
 });
 
 /** After sign-in: GET /checkin/complete?ticket=... */
@@ -114,8 +118,11 @@ checkinRoutes.get("/complete", async (c) => {
       messagePage("👋", "You're signed in", [`Signed in as ${session.name ?? session.subject}.`, "Scan the code on screen to check in."], LOGOUT_FORM),
     );
   }
-  const ticket = await verifyScanTicket(c.env, ticketStr, Date.now());
-  if (!ticket) return htmlResp(c, messagePage("⏱️", "This check-in link expired", ["Scan the code on screen again."]), 400);
+  const ticket = await verifyScanTicket(c.env, ticketStr, Date.now(), getCookie(c, SCAN_COOKIE));
+  if (!ticket) {
+    return htmlResp(c, messagePage("⏱️", "This check-in link expired", ["It only works for a few minutes, in the browser that scanned the code.", "Scan the code on screen again."]), 400);
+  }
+  deleteCookie(c, SCAN_COOKIE, { path: "/checkin" });
   const ev = await loadEvent(c.env, ticket.eventId);
   if (!ev) return htmlResp(c, messagePage("❓", "Event not found", ["This event no longer exists."]), 404);
   if (ev.status === "cancelled") return htmlResp(c, messagePage("🚫", "Event cancelled", [`${ev.title} was cancelled.`]), 400);

@@ -81,13 +81,23 @@ export class SlackClient {
   }
 
   /**
+   * Open the DM and post, without logging. Only postDm and the outbox drain (src/slack/outbox.ts,
+   * which logs a whole run in one batch) call this; everything else uses postDm or queueDms.
+   */
+  async sendDm(userId: string, text: string, blocks?: Block[]) {
+    const channel = await this.openDm(userId);
+    return this.postMessage(channel, text, blocks);
+  }
+
+  /**
    * DM a user. Every DM (sent or failed) is recorded in dm_log with `meta` (what it was for), which
    * the Activity feed can show. Throws like any other call if Slack refuses.
+   * For a DM to many people at once, queue them with queueDms (src/slack/outbox.ts) instead: one
+   * invocation can only afford a handful of these.
    */
   async postDm(userId: string, text: string, blocks?: Block[], meta: DmMeta = { kind: "other" }) {
     try {
-      const channel = await this.openDm(userId);
-      const r = await this.postMessage(channel, text, blocks);
+      const r = await this.sendDm(userId, text, blocks);
       if (this.env) await logDm(this.env, { ...meta, userId, text: dmPlainText(text, blocks), ok: true });
       return r;
     } catch (e) {

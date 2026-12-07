@@ -6,7 +6,7 @@ import { SlackClient, type Block } from "../../slack/api";
 import { esc } from "../../slack/blocks";
 import { formatShort, formatWhen } from "../../lib/time";
 import { MODE_LABELS, type Leg } from "./types";
-import { managerEmails, modesOf, slackIdForEmail, type TEventRow, type VehicleRow } from "./db";
+import { managerEmailsWithGroups, modesOf, slackIdForEmail, type TEventRow, type VehicleRow } from "./db";
 
 export const ACTION_MODE_PREFIX = "transport:mode:";
 export const ACTION_OFFER_PARENT = "transport:offer:parent";
@@ -43,10 +43,10 @@ export async function dmMany(env: Env, userIds: Iterable<string>, text: string, 
   return n;
 }
 
-/** DM admins + coordinators who have a Slack account with the same email. */
+/** DM admins (on the list or through a Google Group) + coordinators who have a Slack account with the same email. */
 export async function dmManagers(env: Env, cfg: AppConfig, text: string, blocks?: Block[]): Promise<number> {
   const ids: string[] = [];
-  for (const e of managerEmails(cfg)) {
+  for (const e of await managerEmailsWithGroups(env, cfg)) {
     const id = await slackIdForEmail(env, e);
     if (id) ids.push(id);
   }

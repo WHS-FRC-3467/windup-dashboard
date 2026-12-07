@@ -109,6 +109,16 @@ and `npm run build`; these are exactly what the deploy workflow runs.
   `jobs` in registry order** (attendance: publish due events → re-render posts whose response lock
   passed → RSVP reminders → slip reminders) → hourly roster refresh → daily session purge. Each
   step is isolated in try/catch; the function must never throw.
+- **Free-plan budget: 50 subrequests per invocation.** Every `fetch` and every D1/KV call counts (a
+  `db.batch()` is one), and a Worker that goes over is cut off mid-run. So a cron step must not grow
+  with the number of people or events: batch its D1 writes, and queue DMs instead of sending them
+  (below). `publishDue` posts at most `MAX_PUBLISH_PER_TICK` events per run and leaves the rest for
+  the next one; the roster refresh waits for a run that published nothing.
+- **DM outbox** → a second cron trigger, every minute (`DM_OUTBOX_CRON` in `src/index.ts`, listed in
+  `wrangler.toml`), runs only `drainDmOutbox` (`src/slack/outbox.ts`): it sends up to 20 queued DMs
+  with its own 50-subrequest budget. A DM is tried once; a row whose send may have happened is
+  logged as failed and never re-sent (no duplicates), and a rate limit stops the run and retries
+  the rest later. The two triggers must stay in step with the code that checks them.
 - **Slack buttons** → `POST /slack/interactions` (signature-verified), then dispatched to the app
   that registered the `action_id` / modal `callback_id` (`src/apps/index.ts`). New apps prefix
   their ids with `<app id>:`; attendance keeps its original ids because posts already in Slack
@@ -211,11 +221,20 @@ and `npm run build`; these are exactly what the deploy workflow runs.
 - **Every DM goes through `SlackClient.postDm`**, which logs it (sent or failed) to `dm_log`. Pass a
   `DmMeta` (`{ kind, eventId }`, kinds and labels in `src/slack/dmLog.ts`); add a kind there for a
   new kind of DM. Don't DM with `chat.postMessage` directly, or it won't show in the Activity feed.
+- **A DM to more than a few people is queued, not sent**: build `QueuedDm[]` and call `queueDms()`
+  (`src/slack/outbox.ts`, table `dm_outbox`); the outbox run sends and logs them within a minute or
+  two. RSVP and slip reminders, cancellation notices and "responses reopened" do this. `postDm` is
+  for one DM in answer to one person's action. Tests call `drainDmOutbox(env)` before checking DMs.
 - **Settings page** is grouped General → one group per app, with a section nav
   (`dashboard/src/settings/SettingsNav.tsx`). A new settings section needs an `id="s-…"` and an
   entry in the page's `navTree` (Transport's come from `transportNavNodes`).
 - **QR tokens** sign the rotation length, event id and time slot; scans stay valid ≥ 60 s
   (`src/checkin/qr.ts`). Scans count only while an admin displays the code and within the window.
+  Someone who scans before signing in gets a 10-minute **scan ticket** that only works with the
+  HttpOnly `att_scan` cookie set in the browser that scanned, so the link can't be passed to a friend.
+- **Students removed from Slack are signed out** by the hourly roster refresh
+  (`dropSessionsOfRemovedSlackUsers`); nothing else re-checks a 180-day student session.
+- **Redirect targets from a query string go through `safeRedirect()`** (`src/auth/session.ts`).
 - **Security**: every Slack request is signature-checked; dashboard routes use `requireMentor` /
   `requireAdmin` (role re-read from config on each request); student routes use `requireStudent`
   and must only read the signed-in student's own rows; mutating `/api` calls reject

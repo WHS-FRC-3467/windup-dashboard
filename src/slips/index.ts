@@ -11,6 +11,7 @@ import { ensureEventFolder, uploadToDrive } from "../google/drive";
 import { formatShort, isoDate } from "../lib/time";
 import { logSlip } from "./log";
 import { getExpectedResponders, slipRequiredFor } from "../slack/roster";
+import { queueDms, type QueuedDm } from "../slack/outbox";
 
 import { SLIP_MODAL_CALLBACK, SLIP_UPLOAD_ACTION } from "./ids";
 export { SLIP_MODAL_CALLBACK, SLIP_UPLOAD_ACTION };
@@ -257,7 +258,10 @@ export async function processSlipUpload(env: Env, eventId: string, userId: strin
   }
 }
 
-/** DM attendees still missing a slip at each configured slip reminder (once each, reminders_sent kind='slip'). */
+/**
+ * Queue a DM to attendees still missing a slip at each configured slip reminder (once each,
+ * reminders_sent kind='slip'). The DMs go out through the outbox over the next minute or two.
+ */
 export async function runSlipReminders(env: Env, now: Date): Promise<void> {
   const t = now.getTime();
   const cfg = await getConfig(env);
@@ -266,7 +270,6 @@ export async function runSlipReminders(env: Env, now: Date): Promise<void> {
       .bind(t)
       .all<EventRow>()
   ).results;
-  const slack = SlackClient.fromEnv(env);
 
   for (const ev of events) {
     const s = slipSettings(cfg, ev);
@@ -292,16 +295,14 @@ export async function runSlipReminders(env: Env, now: Date): Promise<void> {
           .all<{ user_id: string; slip_status: SlipRow["status"] | null; slip_note: string | null }>()
       ).results;
       const expected = new Set(await getExpectedResponders(env, cfg, ev.type_id));
+      const dms: QueuedDm[] = [];
       for (const u of users) {
         if (!slipRequiredFor(expected, u.user_id)) continue;
         const slip = u.slip_status ? ({ status: u.slip_status, note: u.slip_note } as SlipRow) : null;
         const msg = slipPromptMessage(cfg, ev, slip, "Reminder: ");
-        try {
-          await slack.postDm(u.user_id, msg.text, msg.blocks, { kind: "slip_reminder", eventId: ev.id });
-        } catch (e) {
-          console.error("Slip reminder DM failed", ev.id, u.user_id, e);
-        }
+        dms.push({ userId: u.user_id, text: msg.text, blocks: msg.blocks, meta: { kind: "slip_reminder", eventId: ev.id } });
       }
+      if (dms.length) await queueDms(env, dms, t);
     }
   }
 }

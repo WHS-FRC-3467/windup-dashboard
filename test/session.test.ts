@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { Hono } from "hono";
-import { getSession, SESSION_TTL_MS } from "../src/auth/session";
+import { dropSessionsOfRemovedSlackUsers, getSession, SESSION_TTL_MS } from "../src/auth/session";
 import { makeEnv } from "./helpers/d1";
 import type { AppEnv } from "../src/env";
 
@@ -72,5 +72,33 @@ describe("sliding sessions", () => {
     const res = await call("google", id);
     expect(await res.json()).toBeNull();
     expect(res.headers.get("set-cookie")).toBeNull();
+  });
+});
+
+describe("students removed from Slack", () => {
+  it("lose their session; active students and staff keep theirs", async () => {
+    const add = (id: string, kind: string, subject: string) =>
+      env.DB.prepare("INSERT INTO sessions (id, kind, subject, name, created_at, expires_at) VALUES (?1, ?2, ?3, NULL, ?4, ?5)")
+        .bind(id, kind, subject, Date.now(), Date.now() + 90 * DAY)
+        .run();
+    const user = (id: string, deleted: number, isBot = 0) =>
+      env.DB.prepare("INSERT INTO slack_users (user_id, name, is_bot, deleted, updated_at) VALUES (?1, ?1, ?2, ?3, 1)").bind(id, isBot, deleted).run();
+    await user("U_GONE", 1);
+    await user("U_HERE", 0);
+    await user("U_BOT", 0, 1);
+    await add("s_gone", "slack", "U_GONE");
+    await add("s_gone_2", "slack", "U_GONE");
+    await add("s_here", "slack", "U_HERE");
+    await add("s_bot", "slack", "U_BOT");
+    await add("s_unknown", "slack", "U_NOT_SYNCED_YET");
+    // A staff session is keyed by email and never matches a Slack id, even one that looks alike.
+    await add("s_staff", "google", "U_GONE");
+
+    expect(await dropSessionsOfRemovedSlackUsers(env)).toBe(3);
+    const left = (await env.DB.prepare("SELECT id FROM sessions ORDER BY id").all()).results.map((r: any) => r.id);
+    expect(left).toEqual(["s_here", "s_staff", "s_unknown"]);
+    expect((await call("slack", "s_gone")).status).toBe(200);
+    expect(await (await call("slack", "s_gone")).json()).toBeNull();
+    expect(await (await call("slack", "s_here")).json()).not.toBeNull();
   });
 });

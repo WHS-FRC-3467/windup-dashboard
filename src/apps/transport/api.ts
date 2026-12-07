@@ -18,7 +18,7 @@ import { esc } from "../../slack/blocks";
 import type { BoardingLeg, Leg, MentorProfile, MyTransport, PreviewResult, RollCall, RulePreviewItem, TransportBoard } from "./types";
 import { MODE_LABELS } from "./types";
 import { getTEvent, getVehicle, isClosed, legCovers, LEGS, logTransport, type TEventRow, type VehicleRow } from "./db";
-import { buildBoard, loadEventData, myEvent, person, pickupLocationsOf, rollCallRiders, seatedOn, summaryOf, vehicleDto } from "./board";
+import { buildBoard, loadEventData, loadEventsData, myEvent, person, pickupLocationsOf, rollCallRiders, seatedOn, summaryOf, vehicleDto } from "./board";
 import {
   addChaperone,
   addVehicle,
@@ -175,8 +175,7 @@ transportApi.get("/events", async (c) => {
   const s = await staff(c);
   const now = Date.now();
   const rows = await staffEventRows(c.env, now);
-  const events = [];
-  for (const ev of rows) events.push(summaryOf(s.cfg, await loadEventData(c.env, s.cfg, ev), now));
+  const events = (await loadEventsData(c.env, s.cfg, rows)).map((d) => summaryOf(s.cfg, d, now));
   return c.json({ events });
 });
 
@@ -342,7 +341,8 @@ transportApi.patch("/vehicles/:vid", async (c) => {
   const s = await staff(c);
   mustEdit(s);
   const { v, ev } = await vehicleOr404(c.env, c.req.param("vid"));
-  const body = await jsonBody(c, VehicleInputZ.partial());
+  // The edit form sends the vehicle's own kind back, "shuttle" included (updateVehicle refuses a change to or from a shuttle).
+  const body = await jsonBody(c, VehicleInputZ.partial().extend({ kind: z.enum(["bus", "car", "shuttle"]).optional() }));
   const { dropped, promoted } = await updateVehicle(c.env, v, body, s.actor);
   await audit(c.env, s.email, "transport_vehicle_update", { vehicleId: v.id, ...body });
   const after = (await getVehicle(c.env, v.id))!;
@@ -629,8 +629,7 @@ export async function myTransport(env: Env, cfg: AppConfig, userId: string, now 
       .all<TEventRow>()
   ).results;
   const myPickup = await myPickupOf(env, cfg, userId);
-  const events = [];
-  for (const ev of rows) events.push(myEvent(cfg, await loadEventData(env, cfg, ev), userId, now, myPickup));
+  const events = (await loadEventsData(env, cfg, rows)).map((d) => myEvent(cfg, d, userId, now, myPickup));
   return { events, pickupLocations: pickupLocationsOf(cfg), myPickup };
 }
 

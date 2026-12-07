@@ -277,13 +277,24 @@ export async function decideItem(env: Env, actor: Actor, itemId: string, decisio
       .run();
   } else {
     if (qty !== undefined && (!Number.isInteger(qty) || qty < 1 || qty > 10_000)) throw new ApiError(400, "bad_request", "Quantity must be 1–10,000.");
-    const cart = await openCartFor(env, i.vendor_key, i.vendor_name);
-    await env.DB.prepare(
-      "UPDATE purchase_items SET status = 'in_cart', order_id = ?2, qty = ?3, decided_by = ?4, decided_at = ?5, decision_note = ?6, updated_at = ?5 WHERE id = ?1 AND status = 'pending'",
-    )
-      .bind(itemId, cart, qty ?? i.qty, actorLabel(actor), now, n)
-      .run();
-    await env.DB.prepare("UPDATE purchase_orders SET updated_at = ?2 WHERE id = ?1").bind(cart, now).run();
+    // The item joins whichever cart is open at the instant of the write, in one statement, so it can
+    // never land on a cart that was marked ordered a moment earlier. If that just happened, nothing
+    // is written and a new cart is opened.
+    let attached = false;
+    for (let attempt = 0; attempt < 3 && !attached; attempt++) {
+      await openCartFor(env, i.vendor_key, i.vendor_name);
+      const res = await env.DB.prepare(
+        `UPDATE purchase_items SET status = 'in_cart', order_id = (SELECT id FROM purchase_orders WHERE vendor_key = ?2 AND status = 'cart'),
+           qty = ?3, decided_by = ?4, decided_at = ?5, decision_note = ?6, updated_at = ?5
+         WHERE id = ?1 AND status = 'pending' AND EXISTS (SELECT 1 FROM purchase_orders WHERE vendor_key = ?2 AND status = 'cart')`,
+      )
+        .bind(itemId, i.vendor_key, qty ?? i.qty, actorLabel(actor), now, n)
+        .run();
+      attached = !!res.meta?.changes;
+      if (!attached) await pendingItem(env, itemId); // someone else decided it meanwhile: say so
+    }
+    if (!attached) throw new ApiError(409, "conflict", `The ${i.vendor_name} cart was just marked ordered. Try again.`);
+    await env.DB.prepare("UPDATE purchase_orders SET updated_at = ?2 WHERE status = 'cart' AND id = (SELECT order_id FROM purchase_items WHERE id = ?1)").bind(itemId, now).run();
   }
   await touchRequest(env, i.request_id);
   await logPurchase(env, actorLabel(actor), "item", itemId, decision === "approve" ? "approved" : "denied", { request: i.request_id, note: n, qty: qty ?? undefined });
@@ -372,30 +383,57 @@ function orderMoney(input: PlaceOrder) {
   };
 }
 
+const cartChanged = () => new ApiError(409, "conflict", "This cart changed since you opened it. Reload and check it again.");
+
 /**
  * Mark a cart as ordered on the vendor's site. `requireAccount`: the dashboard insists on a
  * financial account; the Claude connector may leave it out (an email rarely says).
+ * `input.itemIds` (the dashboard sends it) lists the in-cart items the person was shown: if the
+ * cart holds anything else by now, nothing is written (409). Either way, exactly the items read
+ * here are ordered: an approval that lands between the read and the write refuses the order too.
  */
 export async function placeOrder(env: Env, cfg: AppConfig, actor: Actor, orderId: string, input: PlaceOrder, opts: { requireAccount?: boolean } = {}): Promise<void> {
   const o = await getOrderRow(env, orderId);
   if (!o) throw notFound("Cart not found.");
   if (o.status !== "cart") throw new ApiError(409, "conflict", "This cart was already ordered.");
   const account = resolveAccount(cfg, input.account, { required: opts.requireAccount });
-  const items = await env.DB.prepare("SELECT unit_price_cents, qty FROM purchase_items WHERE order_id = ?1 AND status = 'in_cart'").bind(orderId).all<{ unit_price_cents: number; qty: number }>();
+  const items = await env.DB.prepare("SELECT id, unit_price_cents, qty FROM purchase_items WHERE order_id = ?1 AND status = 'in_cart'")
+    .bind(orderId)
+    .all<{ id: string; unit_price_cents: number; qty: number }>();
   if (!items.results.length) throw new ApiError(409, "conflict", "This cart is empty.");
+  const ids = items.results.map((i) => i.id);
+  if (input.itemIds !== undefined) {
+    const shown = new Set(input.itemIds);
+    if (shown.size !== ids.length || !ids.every((id) => shown.has(id))) throw cartChanged();
+  }
   const m = orderMoney(input);
   const est = items.results.reduce((n, i) => n + i.unit_price_cents * i.qty, 0);
   const subtotal = m.subtotal ?? est;
   const total = m.total ?? subtotal + (m.shipping ?? 0) + (m.tax ?? 0);
   const now = Date.now();
   const placedAt = input.placedAt && Number.isFinite(input.placedAt) ? input.placedAt : now;
-  await batch(env, [
+  // One transaction. The cart becomes an order only if it is still open and its in-cart items are
+  // exactly the ones read above (ids passed as one JSON value, so a big cart needs no long
+  // parameter list); the items follow only if the cart did.
+  const idsJson = JSON.stringify(ids);
+  const res = await env.DB.batch([
     env.DB.prepare(
       `UPDATE purchase_orders SET status = 'ordered', vendor_order_no = ?2, placed_by = ?3, placed_at = ?4, subtotal_cents = ?5, shipping_cents = ?6,
-         tax_cents = ?7, total_cents = ?8, notes = COALESCE(?9, notes), updated_at = ?10, account = ?11 WHERE id = ?1 AND status = 'cart'`,
-    ).bind(orderId, clip(input.vendorOrderNo, 80), actorLabel(actor), placedAt, subtotal, m.shipping, m.tax, total, clip(input.notes, 2000), now, account),
-    env.DB.prepare("UPDATE purchase_items SET status = 'ordered', updated_at = ?2 WHERE order_id = ?1 AND status = 'in_cart'").bind(orderId, now),
+         tax_cents = ?7, total_cents = ?8, notes = COALESCE(?9, notes), updated_at = ?10, account = ?11
+       WHERE id = ?1 AND status = 'cart'
+         AND (SELECT COUNT(*) FROM purchase_items WHERE order_id = ?1 AND status = 'in_cart') = ?12
+         AND NOT EXISTS (SELECT 1 FROM purchase_items WHERE order_id = ?1 AND status = 'in_cart' AND id NOT IN (SELECT value FROM json_each(?13)))`,
+    ).bind(orderId, clip(input.vendorOrderNo, 80), actorLabel(actor), placedAt, subtotal, m.shipping, m.tax, total, clip(input.notes, 2000), now, account, ids.length, idsJson),
+    env.DB.prepare(
+      `UPDATE purchase_items SET status = 'ordered', updated_at = ?2
+       WHERE order_id = ?1 AND status = 'in_cart' AND id IN (SELECT value FROM json_each(?3))
+         AND EXISTS (SELECT 1 FROM purchase_orders WHERE id = ?1 AND status = 'ordered')`,
+    ).bind(orderId, now, idsJson),
   ]);
+  if (!res[0]?.meta?.changes) {
+    const cur = await getOrderRow(env, orderId);
+    throw cur && cur.status !== "cart" ? new ApiError(409, "conflict", "This cart was already ordered.") : cartChanged();
+  }
   await logPurchase(env, actorLabel(actor), "order", orderId, "placed", { vendor: o.vendor_key, order_no: clip(input.vendorOrderNo, 80), total, account });
 }
 

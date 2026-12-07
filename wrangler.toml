@@ -20,7 +20,10 @@ run_worker_first = ["/api/*", "/slack/*", "/auth/*", "/checkin", "/checkin/*", "
 
 [triggers]
 # Every 5 minutes: publish, calendar sync, reminders, roster refresh.
-crons = ["*/5 * * * *"]
+# Every minute: send queued Slack DMs (src/slack/outbox.ts). It is a separate trigger on purpose:
+# each trigger is its own invocation with its own 50 subrequests on the free plan. Keep both, and
+# keep the second one exactly "* * * * *" (DM_OUTBOX_CRON in src/index.ts).
+crons = ["*/5 * * * *", "* * * * *"]
 
 [[d1_databases]]
 binding = "DB"

@@ -65,8 +65,8 @@ describe("checking in implies attending", () => {
       .bind(sid, Date.now(), Date.now() + HOUR)
       .run();
     await env.DB.prepare("INSERT INTO slack_users (user_id, name, updated_at) VALUES ('U4', 'Sam', 0)").run();
-    const ticket = await makeScanTicket(env, id, Date.now());
-    const res = await app.request(`/checkin/complete?ticket=${encodeURIComponent(ticket)}`, { headers: { cookie: `att_student=${sid}` } }, env);
+    const ticket = await makeScanTicket(env, id, Date.now(), "this-browser");
+    const res = await app.request(`/checkin/complete?ticket=${encodeURIComponent(ticket)}`, { headers: { cookie: `att_student=${sid}; att_scan=this-browser` } }, env);
     expect(await res.text()).toContain("Checked in!");
     expect(await status(id, "U4")).toBe("attending");
   });

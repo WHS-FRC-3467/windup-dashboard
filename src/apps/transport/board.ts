@@ -16,11 +16,10 @@ import type {
   VehicleOption,
 } from "./types";
 import {
-  boardingOf,
   chaperoneLimits,
-  chaperonesOf,
   deadlineOf,
-  eventContext,
+  eventContexts,
+  groupRows,
   isClosed,
   legCovers,
   LEGS,
@@ -30,9 +29,7 @@ import {
   parentLinkExpiry,
   pickupByName,
   pickupPrefs,
-  shuttleRidersOf,
-  signupsOf,
-  vehiclesOf,
+  selectIn,
   type BoardingRow,
   type ChaperoneRow,
   type EventContext,
@@ -58,28 +55,71 @@ export interface EventData {
   profiles: Map<string, { name: string | null; phone: string | null }>;
 }
 
-export async function loadEventData(env: Env, cfg: AppConfig, ev: TEventRow): Promise<EventData> {
-  const [vehicles, signups, chaperones, shuttleRiders, boarding, prefs, ctx] = await Promise.all([
-    vehiclesOf(env, ev.id),
-    signupsOf(env, ev.id),
-    chaperonesOf(env, ev.id),
-    shuttleRidersOf(env, ev.id),
-    boardingOf(env, ev.id),
+/**
+ * loadEventData for many events (same order as `evs`, same data per event) with a fixed number of
+ * statements however many events there are: one per table with `tevent_id IN (...)` (split every
+ * IN_CHUNK ids, D1 allows 100 bound parameters), grouped in memory. Use it wherever a list of
+ * events is built: a query per event runs into the Workers free plan's 50 queries per invocation.
+ */
+export async function loadEventsData(env: Env, cfg: AppConfig, evs: TEventRow[]): Promise<EventData[]> {
+  if (!evs.length) return [];
+  const ids = evs.map((e) => e.id);
+  const [vehicleRows, signupRows, chaperoneRows, shuttleRows, boardingRows, prefs, contexts] = await Promise.all([
+    selectIn<VehicleRow>(env, ids, (ph) => `SELECT * FROM transport_vehicles WHERE tevent_id IN (${ph}) ORDER BY kind DESC, id`),
+    selectIn<SignupRow>(env, ids, (ph) => `SELECT * FROM transport_signups WHERE tevent_id IN (${ph})`),
+    selectIn<ChaperoneRow>(
+      env,
+      ids,
+      (ph) => `SELECT c.* FROM transport_chaperones c JOIN transport_vehicles v ON v.id = c.vehicle_id WHERE v.tevent_id IN (${ph}) ORDER BY c.signed_up_at`,
+    ),
+    selectIn<ShuttleRiderRow>(
+      env,
+      ids,
+      (ph) => `SELECT r.* FROM transport_shuttle_riders r JOIN transport_vehicles v ON v.id = r.vehicle_id WHERE v.tevent_id IN (${ph}) ORDER BY r.created_at, r.user_id`,
+    ),
+    selectIn<BoardingRow>(env, ids, (ph) => `SELECT b.* FROM transport_boarding b JOIN transport_vehicles v ON v.id = b.vehicle_id WHERE v.tevent_id IN (${ph})`),
     pickupPrefs(env),
-    eventContext(env, cfg, ev),
+    eventContexts(env, cfg, evs),
   ]);
-  const ids = new Set<string>([...ctx.roster, ...signups.map((s) => s.user_id), ...shuttleRiders.map((r) => r.user_id)]);
-  for (const v of vehicles) {
-    if (v.offered_by) ids.add(v.offered_by);
-    if (v.driver_user_id) ids.add(v.driver_user_id);
+  // Chaperones, shuttle riders and boarding marks belong to a vehicle; the vehicle says which event.
+  const eventOfVehicle = new Map(vehicleRows.map((v) => [v.id, v.tevent_id]));
+  const vehiclesBy = groupRows(vehicleRows, (v) => v.tevent_id);
+  const signupsBy = groupRows(signupRows, (s) => s.tevent_id);
+  const chaperonesBy = groupRows(chaperoneRows, (c) => eventOfVehicle.get(c.vehicle_id));
+  const shuttleBy = groupRows(shuttleRows, (r) => eventOfVehicle.get(r.vehicle_id));
+  const boardingBy = groupRows(boardingRows, (b) => eventOfVehicle.get(b.vehicle_id));
+
+  const userIds = new Set<string>([...signupRows.map((s) => s.user_id), ...shuttleRows.map((r) => r.user_id)]);
+  for (const c of contexts.values()) for (const u of c.roster) userIds.add(u);
+  for (const v of vehicleRows) {
+    if (v.offered_by) userIds.add(v.offered_by);
+    if (v.driver_user_id) userIds.add(v.driver_user_id);
   }
-  const user = await loadUsers(env, ids);
-  const profiles = new Map<string, { name: string | null; phone: string | null }>();
-  if (chaperones.length) {
+  const user = await loadUsers(env, userIds);
+  const allProfiles = new Map<string, { name: string | null; phone: string | null }>();
+  if (chaperoneRows.length) {
     const rows = (await env.DB.prepare("SELECT email, name, phone FROM mentor_profiles").all<{ email: string; name: string | null; phone: string | null }>()).results;
-    for (const r of rows) profiles.set(r.email.toLowerCase(), r);
+    for (const r of rows) allProfiles.set(r.email.toLowerCase(), r);
   }
-  return { ev, vehicles, signups, chaperones, shuttleRiders, boarding, prefs, ctx, user, profiles };
+  return evs.map((ev) => {
+    const chaperones = chaperonesBy.get(ev.id) ?? [];
+    return {
+      ev,
+      vehicles: vehiclesBy.get(ev.id) ?? [],
+      signups: signupsBy.get(ev.id) ?? [],
+      chaperones,
+      shuttleRiders: shuttleBy.get(ev.id) ?? [],
+      boarding: boardingBy.get(ev.id) ?? [],
+      prefs,
+      ctx: contexts.get(ev.id)!,
+      user,
+      profiles: chaperones.length ? allProfiles : new Map(),
+    };
+  });
+}
+
+export async function loadEventData(env: Env, cfg: AppConfig, ev: TEventRow): Promise<EventData> {
+  return (await loadEventsData(env, cfg, [ev]))[0];
 }
 
 /**
@@ -266,7 +306,29 @@ export async function latestParentLink(env: Env, teventId: string): Promise<Pare
 export const pickupLocationsOf = (cfg: AppConfig) => cfg.transport.pickup_locations.map((l) => ({ id: l.id, name: l.name, mapUrl: l.map_url ?? null }));
 
 export async function buildBoard(env: Env, cfg: AppConfig, ev: TEventRow, me: { email: string; canEdit: boolean }, now = Date.now()): Promise<TransportBoard> {
-  const d = await loadEventData(env, cfg, ev);
+  return (await buildBoards(env, cfg, [ev], me, now))[0];
+}
+
+/** buildBoard for many events (same order as `evs`) with a fixed number of statements: see loadEventsData. */
+export async function buildBoards(env: Env, cfg: AppConfig, evs: TEventRow[], me: { email: string; canEdit: boolean }, now = Date.now()): Promise<TransportBoard[]> {
+  if (!evs.length) return [];
+  const myEmail = me.email.toLowerCase();
+  const [data, linkRows, profile] = await Promise.all([
+    loadEventsData(env, cfg, evs),
+    // Newest first, as latestParentLink() picks it.
+    selectIn<ParentLinkRow>(
+      env,
+      evs.map((e) => e.id),
+      (ph) => `SELECT * FROM parent_links WHERE tevent_id IN (${ph}) ORDER BY created_at DESC, rowid DESC`,
+    ),
+    env.DB.prepare("SELECT phone FROM mentor_profiles WHERE lower(email) = ?1").bind(myEmail).first<{ phone: string | null }>(),
+  ]);
+  const linksBy = groupRows(linkRows, (l) => l.tevent_id);
+  return data.map((d) => boardOf(cfg, d, linksBy.get(d.ev.id)?.[0] ?? null, me, profile?.phone ?? null, now));
+}
+
+function boardOf(cfg: AppConfig, d: EventData, link: ParentLinkRow | null, me: { email: string; canEdit: boolean }, myPhone: string | null, now: number): TransportBoard {
+  const { ev } = d;
   const buckets = {} as TransportBoard["buckets"];
   for (const leg of LEGS) {
     const byMode = new Map<TransportMode, (PersonRef & { note: string | null; approved: boolean })[]>();
@@ -284,9 +346,7 @@ export async function buildBoard(env: Env, cfg: AppConfig, ev: TEventRow, me: { 
       .map((u) => person(d, u))
       .sort(byName);
   }
-  const link = await latestParentLink(env, ev.id);
   const myEmail = me.email.toLowerCase();
-  const profile = await env.DB.prepare("SELECT phone FROM mentor_profiles WHERE lower(email) = ?1").bind(myEmail).first<{ phone: string | null }>();
   return {
     event: summaryOf(cfg, d, now),
     vehicles: d.vehicles.map((v) => vehicleDto(cfg, d, v)),
@@ -300,7 +360,7 @@ export async function buildBoard(env: Env, cfg: AppConfig, ev: TEventRow, me: { 
     me: {
       email: me.email,
       chaperoning: [...new Set(d.chaperones.filter((c) => c.person.toLowerCase() === myEmail).map((c) => c.vehicle_id))],
-      phone: profile?.phone ?? null,
+      phone: myPhone,
     },
     pickupLocations: pickupLocationsOf(cfg),
   };

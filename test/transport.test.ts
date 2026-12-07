@@ -15,6 +15,7 @@ import { runReminders, runAnnounce, onRsvpChange, runChaperoneCheck } from "../s
 import { slackViews } from "../src/apps/transport/slack";
 import { VIEW_PICK } from "../src/apps/transport/notify";
 import { getConfig } from "../src/config/load";
+import { MANAGER_GROUP_CHECK_CAP } from "../src/apps/transport/db";
 
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
@@ -64,6 +65,9 @@ function fakeWorld() {
   const dms: { user: string; text: string }[] = [];
   const views: any[] = [];
   const cal: CalItem[] = [];
+  /** Google Group members, and every membership question asked of Google. */
+  const groupAdmins = new Set<string>();
+  const groupChecks: string[] = [];
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: any, init?: RequestInit) => {
@@ -91,10 +95,15 @@ function fakeWorld() {
           })),
         });
       }
+      if (url.startsWith("https://admin.googleapis.com/admin/directory/v1/groups/") && url.includes("/hasMember/")) {
+        const email = decodeURIComponent(url.split("/hasMember/")[1]);
+        groupChecks.push(email);
+        return json({ isMember: groupAdmins.has(email) });
+      }
       throw new Error(`Unexpected fetch ${url}`);
     }),
   );
-  return { dms, views, cal };
+  return { dms, views, cal, groupAdmins, groupChecks };
 }
 
 const app = new Hono();
@@ -173,6 +182,111 @@ describe("Windup Transport", () => {
     await syncTransport(env, cfg, Date.now());
     expect((await tevent()).status).toBe("cancelled");
     expect(world.dms.filter((d) => d.user === "U1" && d.text.includes("cancelled")).length).toBe(1);
+  });
+
+  it("a cancelled event that comes back: bus times follow its new times and riders are told it is back on", async () => {
+    const cfg = await getConfig(env);
+    await syncTransport(env, cfg, Date.now());
+    const id = (await tevent()).id;
+    const u1 = await session("slack", "U1");
+    expect((await call("PUT", `/api/transport/my/${id}/to`, u1, { mode: "team_bus" })).status).toBe(200);
+    const backOn = () => world.dms.filter((d) => d.user === "U1" && d.text.includes("is back on"));
+
+    world.cal[0].status = "cancelled";
+    await syncTransport(env, cfg, Date.now());
+    expect((await tevent()).status).toBe("cancelled");
+    expect(world.dms.filter((d) => d.user === "U1" && d.text.includes("sign-up is cancelled")).length).toBe(1);
+
+    // Back on the calendar, two hours later than when the bus times were worked out.
+    world.cal[0].status = "confirmed";
+    world.cal[0].start += 2 * HOUR;
+    world.cal[0].end += 2 * HOUR;
+    await syncTransport(env, cfg, Date.now());
+    expect(await tevent()).toMatchObject({ status: "scheduled", start_at: start + 2 * HOUR });
+    expect(await bus()).toMatchObject({ depart_at: start + 2 * HOUR - 90 * 60_000, return_at: start + 10 * HOUR + 30 * 60_000 });
+    expect(await env.DB.prepare("SELECT vehicle_id FROM transport_signups WHERE user_id = 'U1' AND leg = 'to'").first()).toEqual({ vehicle_id: (await bus()).id });
+    expect(backOn().length).toBe(1);
+    expect(backOn()[0].text).toContain("your transport sign-up still stands");
+    expect(backOn()[0].text).toContain("It has moved");
+    expect(backOn()[0].text).toContain("Team bus now leaves at");
+    expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM transport_log WHERE action = 'event_reinstated'").first()).n).toBe(1);
+    // Said once.
+    await syncTransport(env, cfg, Date.now());
+    expect(backOn().length).toBe(1);
+
+    // Cancelled and back at the same time: told it is back on, nothing about a move.
+    world.cal[0].status = "cancelled";
+    await syncTransport(env, cfg, Date.now());
+    world.cal[0].status = "confirmed";
+    await syncTransport(env, cfg, Date.now());
+    expect(backOn().length).toBe(2);
+    expect(backOn()[1].text).toContain("still stands");
+    expect(backOn()[1].text).not.toContain("moved");
+  });
+
+  it("a reinstated event with messages off: bus times are still recomputed, nobody is DMed", async () => {
+    await seedConfig(env, transportYaml().replace("send_messages: true", "send_messages: false"));
+    const cfg = await getConfig(env);
+    await syncTransport(env, cfg, Date.now());
+    const id = (await tevent()).id;
+    expect((await call("PUT", `/api/transport/my/${id}/to`, await session("slack", "U1"), { mode: "team_bus" })).status).toBe(200);
+    world.cal[0].status = "cancelled";
+    await syncTransport(env, cfg, Date.now());
+    world.cal[0].status = "confirmed";
+    world.cal[0].start += HOUR;
+    world.cal[0].end += HOUR;
+    await syncTransport(env, cfg, Date.now());
+    expect((await tevent()).status).toBe("scheduled");
+    expect((await bus()).depart_at).toBe(start + HOUR - 90 * 60_000);
+    expect(world.dms).toEqual([]);
+  });
+
+  it("manager DMs reach admins who have the role through a Google Group: cache first, resolveRole for misses, capped", async () => {
+    await seedConfig(
+      env,
+      transportYaml().replace("  admins: [admin@team3467.org]", "  admins: [admin@team3467.org]\n  admin_groups: [leads@team3467.org]\n  groups_act_as: admin@team3467.org"),
+    );
+    const cfg = await getConfig(env);
+    expect(cfg.access.admin_groups).toEqual(["leads@team3467.org"]);
+    await syncTransport(env, cfg, Date.now());
+    const id = (await tevent()).id;
+    // Gia is an admin only through the group; she has signed in to the dashboard and has a Slack account.
+    await env.DB.prepare("INSERT INTO slack_users (user_id, name, real_name, email, is_bot, deleted, updated_at) VALUES ('UGROUP', 'UGROUP', 'Gia Group', 'gia@team3467.org', 0, 0, ?1)")
+      .bind(Date.now())
+      .run();
+    await session("google", "gia@team3467.org");
+    world.groupAdmins.add("gia@team3467.org");
+    const offer = async (u: string, driver: string) =>
+      call("POST", `/api/transport/my/${id}/offer`, await session("slack", u), { leg: "both", driverKind: "parent", driverName: driver, driverPhone: "207-555-0101", capacity: 1 });
+    const told = (u: string) => world.dms.filter((d) => d.user === u && d.text.includes("needs approval")).length;
+    const stale = () => env.DB.prepare("UPDATE group_member_cache SET checked_at = ?1").bind(Date.now() - HOUR).run();
+
+    expect((await offer("U1", "Pat Anders")).status).toBe(200);
+    expect(told("UMENTOR")).toBe(1); // on the admins list
+    expect(told("UGROUP")).toBe(1); // admin through the group
+    expect(world.groupChecks).toEqual(["gia@team3467.org"]);
+
+    // A fresh cache answer needs no Google call.
+    expect((await offer("U2", "Sam Brown")).status).toBe(200);
+    expect(told("UGROUP")).toBe(2);
+    expect(world.groupChecks.length).toBe(1);
+
+    // Many staff the cache doesn't answer for: only the cap is asked, and the known admin goes first.
+    await stale();
+    for (let i = 0; i < 12; i++) await session("google", `staff${i}@team3467.org`);
+    world.groupChecks.length = 0;
+    expect((await offer("U3", "Cy Cole")).status).toBe(200);
+    expect(told("UGROUP")).toBe(3);
+    expect(world.groupChecks.length).toBe(MANAGER_GROUP_CHECK_CAP);
+    expect(world.groupChecks[0]).toBe("gia@team3467.org");
+    expect(world.dms.every((d) => ["UMENTOR", "UGROUP"].includes(d.user) || !d.text.includes("needs approval"))).toBe(true);
+
+    // Taken out of the group: resolveRole says no, so no DM.
+    world.groupAdmins.clear();
+    await stale();
+    expect((await offer("U4", "Di Diaz")).status).toBe(200);
+    expect(told("UGROUP")).toBe(3);
+    expect(told("UMENTOR")).toBe(4);
   });
 
   describe("with a synced event", () => {

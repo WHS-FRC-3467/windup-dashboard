@@ -4,9 +4,10 @@
  */
 import type { Env } from "../../env";
 import type { AppConfig, TransportMode, TransportRule } from "../../config/schema";
-import { audienceFor, eventTypeById, parseDuration, canManageTransport } from "../../config/schema";
+import { audienceFor, eventTypeById, groupsActAs, parseDuration, canManageTransport } from "../../config/schema";
 import type { EventRow, SlipRow, SlackUserRow } from "../../db/types";
 import { slipRequiredFor } from "../../slack/roster";
+import { GROUP_CACHE_MS, resolveRole } from "../../auth/roles";
 import type { Leg, SlipState, VehicleKind, VehicleLeg } from "./types";
 
 export const DAY = 86_400_000;
@@ -61,6 +62,10 @@ export interface VehicleRow {
   /** Cars: round-trip miles for the mileage log, and who entered them. */
   miles?: number | null;
   miles_by?: string | null;
+  /** Who cancelled it: staff email, a student's Slack id or "system" (migration 0021; null on older rows). */
+  cancelled_by?: string | null;
+  /** Daily shuttles: JSON array of the columns staff edited by hand; the shuttle sync leaves them alone (migration 0021). */
+  staff_edited?: string | null;
 }
 
 export interface SignupRow {
@@ -183,16 +188,117 @@ export function parentLinkExpiry(cfg: AppConfig, ev: Pick<TEventRow, "end_at">):
   return ev.end_at + parseDuration(cfg.transport.parent_view.expires_after);
 }
 
-/** Emails of admins + coordinators. */
+/** Emails of admins + coordinators on the config lists (no Google Groups: see managerEmailsWithGroups). */
 export function managerEmails(cfg: AppConfig): string[] {
   const set = new Map<string, string>();
   for (const e of [...cfg.access.admins, ...cfg.transport.coordinators]) set.set(e.toLowerCase(), e);
   return [...set.values()].filter((e) => canManageTransport(cfg, e));
 }
 
+/**
+ * How many people managerEmailsWithGroups() asks resolveRole() about in one call. Each of them can
+ * cost a D1 read, a Google call and a D1 write per configured group, and the Workers free plan
+ * allows 50 subrequests per invocation.
+ */
+export const MANAGER_GROUP_CHECK_CAP = 5;
+
+/**
+ * Emails of everyone who manages transport: managerEmails(cfg) plus people who are admins through a
+ * Google Group (access.admin_groups). There is no "list the group's members" call here, so the
+ * candidates are the staff the dashboard already knows: Google sessions, mentor profiles and people
+ * the group cache last saw as members. One query reads the group cache for all of them; a fresh
+ * answer (the same 15 minutes resolveRole uses) is taken as it is. Everyone else is a miss and goes
+ * to resolveRole, the authority, for at most MANAGER_GROUP_CHECK_CAP people per call: those last
+ * seen as admins first, then people never checked, then the rest, most recently active first.
+ * People past the cap are left out of this call. Never throws: on an error the managers found so
+ * far are returned.
+ */
+export async function managerEmailsWithGroups(env: Env, cfg: AppConfig, now = Date.now()): Promise<string[]> {
+  const out = managerEmails(cfg);
+  const adminGroups = [...new Set(cfg.access.admin_groups.map((g) => g.trim().toLowerCase()).filter(Boolean))];
+  if (!adminGroups.length || !groupsActAs(cfg)) return out;
+  try {
+    const have = new Set(out.map((e) => e.toLowerCase()));
+    const staff = (
+      await env.DB.prepare(
+        `SELECT email, MAX(seen) AS seen FROM (
+           SELECT lower(email) AS email, updated_at AS seen FROM mentor_profiles
+           UNION ALL
+           SELECT lower(subject) AS email, created_at AS seen FROM sessions WHERE kind = 'google' AND expires_at > ?1
+         ) GROUP BY email ORDER BY seen DESC LIMIT 500`,
+      )
+        .bind(now)
+        .all<{ email: string; seen: number }>()
+    ).results;
+    const cached = await selectIn<{ group_email: string; member_email: string; is_member: number; checked_at: number }>(
+      env,
+      adminGroups,
+      (ph) => `SELECT group_email, member_email, is_member, checked_at FROM group_member_cache WHERE group_email IN (${ph})`,
+    );
+    const byEmail = groupRows(cached, (r) => r.member_email.toLowerCase());
+    const seen = new Map(staff.map((r) => [r.email, r.seen]));
+    for (const [e, rows] of byEmail) if (!seen.has(e) && rows.some((r) => r.is_member === 1)) seen.set(e, 0);
+
+    const fresh = (r: { checked_at: number }) => now - r.checked_at < GROUP_CACHE_MS;
+    const toCheck: { email: string; rank: number; seen: number }[] = [];
+    for (const [email, at] of seen) {
+      if (!email || have.has(email)) continue;
+      const rows = byEmail.get(email) ?? [];
+      if (rows.some((r) => r.is_member === 1 && fresh(r))) {
+        have.add(email);
+        out.push(email);
+      } else if (!adminGroups.every((g) => rows.some((r) => r.group_email === g && fresh(r)))) {
+        // Not answered by the cache (a fresh "no" from every admin group needs no check).
+        toCheck.push({ email, rank: rows.some((r) => r.is_member === 1) ? 0 : rows.length === 0 ? 1 : 2, seen: at });
+      }
+    }
+    toCheck.sort((a, b) => a.rank - b.rank || b.seen - a.seen || a.email.localeCompare(b.email));
+    for (const c of toCheck.slice(0, MANAGER_GROUP_CHECK_CAP)) {
+      if ((await resolveRole(env, cfg, c.email)) === "admin") out.push(c.email);
+    }
+    if (toCheck.length > MANAGER_GROUP_CHECK_CAP) {
+      console.log(`transport: checked ${MANAGER_GROUP_CHECK_CAP} of ${toCheck.length} possible group admins; the rest wait for a later call`);
+    }
+  } catch (e) {
+    console.error("transport: could not look up group admins", e);
+  }
+  return out;
+}
+
 // ---------------------------------------------------------------------------
 // Reads
 // ---------------------------------------------------------------------------
+
+/** D1 allows 100 bound parameters per statement; IN (...) lists are split into chunks of this size. */
+export const IN_CHUNK = 90;
+
+/**
+ * Rows of `sql(placeholders)` for every id: one statement per IN_CHUNK ids (so one statement for up
+ * to 90 ids, none for no ids). Ids are de-duplicated; rows keep each statement's ORDER BY.
+ */
+export async function selectIn<T>(env: Env, ids: Iterable<string | number>, sql: (placeholders: string) => string): Promise<T[]> {
+  const list = [...new Set(ids)];
+  const out: T[] = [];
+  for (let i = 0; i < list.length; i += IN_CHUNK) {
+    const chunk = list.slice(i, i + IN_CHUNK);
+    const ph = chunk.map((_, j) => `?${j + 1}`).join(",");
+    out.push(...(await env.DB.prepare(sql(ph)).bind(...chunk).all<T>()).results);
+  }
+  return out;
+}
+
+/** Group rows by a key, keeping row order (rows whose key is undefined are dropped). */
+export function groupRows<T, K>(rows: T[], key: (row: T) => K | undefined): Map<K, T[]> {
+  const out = new Map<K, T[]>();
+  for (const r of rows) {
+    const k = key(r);
+    if (k === undefined) continue;
+    const list = out.get(k);
+    if (list) list.push(r);
+    else out.set(k, [r]);
+  }
+  return out;
+}
 
 export async function getTEvent(env: Env, id: string): Promise<TEventRow | null> {
   return env.DB.prepare("SELECT * FROM transport_events WHERE id = ?1").bind(id).first<TEventRow>();
@@ -273,31 +379,77 @@ export interface EventContext {
   slipFor(userId: string): SlipState;
 }
 
-export async function eventContext(env: Env, cfg: AppConfig, ev: TEventRow): Promise<EventContext> {
-  const linked = await linkedEvent(env, ev);
-  const type = linked ? eventTypeById(cfg, linked.type_id) : undefined;
-  const groups = type ? audienceFor(cfg, type) : cfg.roster.default_usergroups;
-  const roster = new Set(await groupMembers(env, cfg, groups));
-  const rsvp = new Map<string, "attending" | "not_attending">();
-  const slips = new Map<string, SlipRow["status"]>();
-  if (linked) {
-    const [r, s] = await Promise.all([
-      env.DB.prepare("SELECT user_id, status FROM responses WHERE event_id = ?1").bind(linked.id).all<{ user_id: string; status: "attending" | "not_attending" }>(),
-      env.DB.prepare("SELECT user_id, status FROM slips WHERE event_id = ?1").bind(linked.id).all<{ user_id: string; status: SlipRow["status"] }>(),
-    ]);
-    for (const x of r.results) rsvp.set(x.user_id, x.status);
-    for (const x of s.results) slips.set(x.user_id, x.status);
+/**
+ * eventContext for many events, keyed by transport event id, with a fixed number of statements
+ * however many events there are: linked events, roster groups, RSVPs and slips, one each (per
+ * IN_CHUNK ids).
+ */
+export async function eventContexts(env: Env, cfg: AppConfig, evs: TEventRow[]): Promise<Map<string, EventContext>> {
+  const linkedRows = await selectIn<EventRow>(
+    env,
+    evs.map((e) => e.event_id).filter((x): x is string => !!x),
+    (ph) => `SELECT * FROM events WHERE id IN (${ph})`,
+  );
+  const linkedById = new Map(linkedRows.map((r) => [r.id, r]));
+  const per = evs.map((ev) => {
+    const linked = (ev.event_id ? linkedById.get(ev.event_id) : undefined) ?? null;
+    const type = linked ? eventTypeById(cfg, linked.type_id) : undefined;
+    return { ev, linked, type, groups: type ? audienceFor(cfg, type) : cfg.roster.default_usergroups };
+  });
+  const allGroups = [...new Set(per.flatMap((p) => p.groups))];
+  const [members, responses, slipRows] = await Promise.all([
+    // Same filter and order as groupMembers().
+    selectIn<{ usergroup_id: string; user_id: string }>(
+      env,
+      allGroups,
+      (ph) => `SELECT DISTINCT m.usergroup_id AS usergroup_id, m.user_id AS user_id FROM usergroup_members m
+       LEFT JOIN slack_users u ON u.user_id = m.user_id
+       WHERE m.usergroup_id IN (${ph}) AND COALESCE(u.is_bot, 0) = 0 AND COALESCE(u.deleted, 0) = 0
+       ORDER BY m.user_id`,
+    ),
+    selectIn<{ event_id: string; user_id: string; status: "attending" | "not_attending" }>(
+      env,
+      linkedById.keys(),
+      (ph) => `SELECT event_id, user_id, status FROM responses WHERE event_id IN (${ph})`,
+    ),
+    selectIn<{ event_id: string; user_id: string; status: SlipRow["status"] }>(
+      env,
+      linkedById.keys(),
+      (ph) => `SELECT event_id, user_id, status FROM slips WHERE event_id IN (${ph})`,
+    ),
+  ]);
+  // More groups than one statement holds: put the rows back in user id order.
+  if (allGroups.length > IN_CHUNK) members.sort((a, b) => (a.user_id < b.user_id ? -1 : a.user_id > b.user_id ? 1 : 0));
+  const exclude = new Set(cfg.roster.exclude_slack_users);
+  const responsesBy = groupRows(responses, (r) => r.event_id);
+  const slipsBy = groupRows(slipRows, (r) => r.event_id);
+  const out = new Map<string, EventContext>();
+  for (const { ev, linked, type, groups } of per) {
+    const mine = new Set(groups);
+    const roster = new Set<string>();
+    for (const m of members) if (mine.has(m.usergroup_id) && !exclude.has(m.user_id)) roster.add(m.user_id);
+    const rsvp = new Map<string, "attending" | "not_attending">();
+    const slips = new Map<string, SlipRow["status"]>();
+    if (linked) {
+      for (const x of responsesBy.get(linked.id) ?? []) rsvp.set(x.user_id, x.status);
+      for (const x of slipsBy.get(linked.id) ?? []) slips.set(x.user_id, x.status);
+    }
+    const slipNeeded = !!type?.permission_slip?.required;
+    out.set(ev.id, {
+      linked,
+      roster,
+      rsvp,
+      slipFor(userId) {
+        if (!linked || !slipNeeded || !slipRequiredFor(roster, userId)) return "not_required";
+        return slips.get(userId) ?? "missing";
+      },
+    });
   }
-  const slipNeeded = !!type?.permission_slip?.required;
-  return {
-    linked,
-    roster,
-    rsvp,
-    slipFor(userId) {
-      if (!linked || !slipNeeded || !slipRequiredFor(roster, userId)) return "not_required";
-      return slips.get(userId) ?? "missing";
-    },
-  };
+  return out;
+}
+
+export async function eventContext(env: Env, cfg: AppConfig, ev: TEventRow): Promise<EventContext> {
+  return (await eventContexts(env, cfg, [ev])).get(ev.id)!;
 }
 
 /** Roster students still expected (not declined in attendance) with no signup for `leg`. */

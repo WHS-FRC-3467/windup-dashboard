@@ -281,6 +281,9 @@ function PlaceOrderForm({ o, accounts, onCancel, onPlaced }: { o: OrderDto; acco
   const [notes, setNotes] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  // The in-cart items shown when this popup opened. The server marks the cart ordered only if it
+  // still holds exactly these (another admin may approve or remove a part meanwhile).
+  const [itemIds] = useState(() => o.items.filter((i) => i.status === "in_cart").map((i) => i.id));
 
   const sub = parseDollars(subtotal);
   const ship = parseDollars(shipping);
@@ -308,6 +311,7 @@ function PlaceOrderForm({ o, accounts, onCancel, onPlaced }: { o: OrderDto; acco
       totalCents: tot,
       notes: notes.trim() || null,
       account: account || null,
+      itemIds,
     };
     setBusy(true);
     setProblem(null);

@@ -32,7 +32,7 @@
  *   admin   POST   /items/:id/cancel     {note?}                      -> RequestDto
  *   admin   POST   /items/:id/recheck                                 -> RequestDto (fresh price/stock)
  *   admin   POST   /orders/:id/recheck                                -> OrderDto   (every item in a cart)
- *   admin   POST   /orders/:id/place     PlaceOrder                   -> OrderDto
+ *   admin   POST   /orders/:id/place     PlaceOrder (+ itemIds)       -> OrderDto   (409 if the cart no longer holds exactly itemIds)
  *   admin   PATCH  /orders/:id           Partial<PlaceOrder>          -> OrderDto   (edit actuals/notes)
  *   admin   DELETE /orders/:id                                        -> {ok}       (past orders only)
  *   admin   POST   /orders/:id/review                                 -> OrderDto   ("Looks right": clears needsReview)
@@ -315,6 +315,11 @@ export interface PlaceOrder {
   notes?: string | null;
   /** Financial account paying for the order: a name from PurchasesMeta.accounts. The dashboard requires it. */
   account?: string | null;
+  /**
+   * POST /orders/:id/place only: ids of the in-cart items the person was shown. When sent, the
+   * cart is marked ordered only if those are exactly the items in it now; otherwise 409.
+   */
+  itemIds?: string[];
 }
 
 export interface PastOrderLine {

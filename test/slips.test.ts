@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { makeEnv, insertEvent } from "./helpers/d1";
 import { seedConfig } from "./helpers/config";
+import { drainDmOutbox } from "../src/slack/outbox";
 
 vi.mock("../src/google/auth", () => ({
   SCOPES: { drive: "https://www.googleapis.com/auth/drive", calendarRead: "x" },
@@ -216,6 +217,7 @@ describe("permission slips", () => {
     const world = fakeWorld();
     await runSlipReminders(env, new Date(now));
     await runSlipReminders(env, new Date(now + 5 * 60_000));
+    await drainDmOutbox(env);
     expect(world.dms.map((d) => d.user).sort()).toEqual(["U1", "U4"]);
     expect(world.dms.every((d) => d.text.startsWith("Reminder: 📝 District Event"))).toBe(true);
     expect(world.dms.find((d) => d.user === "U4")!.text).toContain("unsigned");
