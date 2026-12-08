@@ -185,7 +185,7 @@ camApi.post("/jobs/prepare", async (c) => {
 
 /** Store a job whose program this person's browser computed. Refused unless in browser mode. */
 camApi.post("/jobs/store", async (c) => {
-  const b = await jsonBody(c, z.object({ input: JobZ, result: z.unknown() }));
+  const b = await jsonBody(c, z.object({ input: JobZ, result: z.unknown().optional() }));
   return c.json(await storeBrowserJob(c.env, await getConfig(c.env), who(c), b.input, b.result), 201);
 });
 
