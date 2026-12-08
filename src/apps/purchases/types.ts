@@ -29,11 +29,12 @@
  *   admin   POST   /requests/:id/decide  {decision, note?}            -> RequestDto (all pending items)
  *   admin   POST   /items/:id/decide     {decision, note?, qty?}      -> RequestDto
  *   admin   POST   /items/:id/unapprove                               -> RequestDto (in_cart -> pending)
- *   admin   POST   /items/:id/cancel     {note?}                      -> RequestDto
+ *   admin   POST   /items/:id/cancel     {note?}                      -> RequestDto (a placed order's line: its estimate comes off the order's subtotal/total)
  *   admin   POST   /items/:id/recheck                                 -> RequestDto (fresh price/stock)
  *   admin   POST   /orders/:id/recheck                                -> OrderDto   (every item in a cart)
  *   admin   POST   /orders/:id/place     PlaceOrder                   -> OrderDto
- *   admin   PATCH  /orders/:id           Partial<PlaceOrder>          -> OrderDto   (edit actuals/notes)
+ *   admin   PATCH  /orders/:id           Partial<PlaceOrder>          -> OrderDto   (edit actuals/notes; amounts refused on a cart; total = subtotal + shipping + tax unless given)
+ *   admin   POST   /orders/:id/unplace                                -> OrderDto   ("Undo Mark ordered": back to the vendor's open cart, which is returned)
  *   admin   PATCH  /orders/:id/quantities {items: QtyChange[]}       -> OrderDto   (what was really ordered)
  *   admin   DELETE /orders/:id                                        -> {ok}       (past orders only)
  *   admin   POST   /orders/:id/review                                 -> OrderDto   ("Looks right": clears needsReview)
