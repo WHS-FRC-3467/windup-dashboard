@@ -64,7 +64,12 @@ export function historyUrl(vendorKey: string, sku: string | null | undefined, na
   return `${VENDORDIFF_URL}/search?${new URLSearchParams({ vendor: v.vendordiffSlug, q })}`;
 }
 
-/** Key for a non-supported store: "Home Depot" -> "home-depot". */
+/**
+ * Key for a non-supported store: "Home Depot" -> "store:home-depot"; "Amazon", "amazon.com",
+ * "www.Amazon.com" -> "store:amazon". It is the older slug (lower case, punctuation to "-") with a
+ * leading "www-" and one trailing "-com"/"-net"/"-org"/"-io" taken off. migrations/0023 rewrote the
+ * keys stored before with the same two steps in SQL, so keep the two in step.
+ */
 export function storeKey(name: string): string {
   const k = name
     .trim()
@@ -73,7 +78,19 @@ export function storeKey(name: string): string {
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 40);
-  return k ? `store:${k}` : "store:other";
+  if (!k) return "store:other";
+  const w = /^www-./.test(k) ? k.slice(4) : k;
+  return `store:${/^.+-(com|net|org|io)$/.test(w) ? w.replace(/-(com|net|org|io)$/, "") : w}`;
+}
+
+/**
+ * A vendor key as stored: a supported vendor's key unchanged, anything else (a store key in any
+ * spelling, "store:amazon-com", or a plain store name) as storeKey makes it.
+ */
+export function canonicalVendorKey(key: string): string {
+  const k = key.trim();
+  if (vendorByKey(k)) return k;
+  return storeKey(k.replace(/^store:/i, ""));
 }
 
 /** Vendor key + display name for a supported vendor key or a store name. */

@@ -6,6 +6,7 @@ import { DateTime } from "luxon";
 import type { Env } from "../../env";
 import type { AppConfig } from "../../config/schema";
 import { randomId } from "../../lib/crypto";
+import { MAX_TRACKING_FAILURES } from "./tracking";
 import type {
   BoardItem,
   FileDto,
@@ -20,7 +21,7 @@ import type {
   ShipmentStatus,
   TagDto,
 } from "./types";
-import { cartPermalink, historyUrl } from "./vendors/sites";
+import { canonicalVendorKey, cartPermalink, historyUrl } from "./vendors/sites";
 
 // ---------------------------------------------------------------------------
 // Rows
@@ -116,6 +117,11 @@ export interface ShipmentRow {
   registered: number;
   checked_at: number | null;
   created_at: number;
+  /** Tracking backoff (migration 0022, tracking.ts): consecutive failed lookups, next try, last reason. */
+  track_failures?: number;
+  track_retry_at?: number | null;
+  track_error?: string | null;
+  track_error_kind?: "rejected" | "error" | null;
 }
 
 export interface ReimbursementRow {
@@ -395,7 +401,15 @@ export function shipmentDto(s: ShipmentRow): ShipmentDto {
     eta: s.eta,
     deliveredAt: s.delivered_at,
     checkedAt: s.checked_at,
+    trackingProblem: trackingProblem(s),
   };
+}
+
+function trackingProblem(s: ShipmentRow): ShipmentDto["trackingProblem"] {
+  const n = s.track_failures ?? 0;
+  if (n <= 0) return null;
+  const stopped = n >= MAX_TRACKING_FAILURES;
+  return { kind: s.track_error_kind === "rejected" ? "rejected" : "error", reason: s.track_error ?? null, failures: n, stopped, retryAt: stopped ? null : (s.track_retry_at ?? null) };
 }
 
 const fileDto = (f: FileRow): FileDto => ({ id: f.id, driveFileId: f.drive_file_id, name: f.name, uploadedBy: f.uploaded_by, at: f.at });
@@ -577,10 +591,49 @@ export async function findDuplicateOrder(
   return null;
 }
 
+/** Days either side of a new order's date in which an order with the same vendor and total is "probably the same order". */
+export const PROBABLE_DUPLICATE_DAYS = 3;
+
+/**
+ * An existing order that a new one probably repeats although findDuplicateOrder found no match
+ * (issue #40: one copy typed without an order number): same vendor, same total, placed within
+ * PROBABLE_DUPLICATE_DAYS local days of it, not a cart or cancelled, and with no different order
+ * number (two different numbers are two orders). Null without a total. Closest date first.
+ */
+export async function findProbableDuplicateOrder(
+  env: Env,
+  cfg: AppConfig,
+  q: { vendorKey: string; totalCents: number | null | undefined; placedAt: number; vendorOrderNo?: string | null; excludeId?: string },
+): Promise<OrderRow | null> {
+  if (!q.totalCents) return null;
+  const day = DateTime.fromMillis(q.placedAt, { zone: cfg.timezone }).startOf("day");
+  const from = day.minus({ days: PROBABLE_DUPLICATE_DAYS }).toMillis();
+  const to = day.plus({ days: PROBABLE_DUPLICATE_DAYS + 1 }).toMillis();
+  return env.DB.prepare(
+    `SELECT * FROM purchase_orders
+     WHERE vendor_key = ?1 AND total_cents = ?2 AND placed_at >= ?3 AND placed_at < ?4 AND status NOT IN ('cart', 'cancelled') AND id != ?5
+       AND (?6 = '' OR vendor_order_no IS NULL OR ${ORDER_NO_SQL} = '' OR ${ORDER_NO_SQL} = ?6)
+     ORDER BY abs(placed_at - ?7), created_at LIMIT 1`,
+  )
+    .bind(q.vendorKey, q.totalCents, from, to, q.excludeId ?? "", normOrderNo(q.vendorOrderNo), q.placedAt)
+    .first<OrderRow>();
+}
+
+/** The note put on an order flagged by findProbableDuplicateOrder; the Needs review list shows it. */
+export function probableDuplicateNote(cfg: AppConfig, twin: OrderRow): string {
+  const on = twin.placed_at === null ? "" : ` placed ${DateTime.fromMillis(twin.placed_at, { zone: cfg.timezone }).toISODate()}`;
+  const no = twin.vendor_order_no ? `order ${twin.vendor_order_no}` : "order with no order number";
+  const total = `$${((twin.total_cents ?? 0) / 100).toFixed(2)}`;
+  return `Possible duplicate: same vendor and total (${total}) as ${twin.vendor_name} ${no}${on} (${twin.id}). If it is the same order, delete this one.`;
+}
+
 export interface OrderFilter {
   /** Part of the vendor's order number (any case, "#" ignored). */
   vendorOrderNo?: string;
+  /** A supported vendor's key, or a store key or store name in any spelling ("store:amazon-com", "Amazon.com"). */
   vendorKey?: string;
+  /** Exactly this total (integer cents). */
+  totalCents?: number;
   /** Placed on or after / on or before these local dates (YYYY-MM-DD). */
   from?: string;
   to?: string;
@@ -599,7 +652,8 @@ export async function findOrders(env: Env, cfg: AppConfig, f: OrderFilter): Prom
   };
   const no = normOrderNo(f.vendorOrderNo);
   if (no) add((n) => `instr(${ORDER_NO_SQL}, ${n}) > 0`, no);
-  if (f.vendorKey) add((n) => `vendor_key = ${n}`, f.vendorKey);
+  if (f.vendorKey?.trim()) add((n) => `vendor_key = ${n}`, canonicalVendorKey(f.vendorKey));
+  if (f.totalCents !== undefined) add((n) => `total_cents = ${n}`, f.totalCents);
   if (f.status) add((n) => `status = ${n}`, f.status);
   if (f.needsReview !== undefined) add((n) => `needs_review = ${n}`, f.needsReview ? 1 : 0);
   const from = f.from ? localDateMs(cfg.timezone, f.from) : null;

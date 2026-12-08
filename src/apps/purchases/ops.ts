@@ -12,6 +12,7 @@ import {
   actorLabel,
   batch,
   findDuplicateOrder,
+  findProbableDuplicateOrder,
   getItemRow,
   getOrderRow,
   getReimbursementRow,
@@ -20,6 +21,7 @@ import {
   localDateMs,
   logPurchase,
   newId,
+  probableDuplicateNote,
   resolveTagIds,
   type Actor,
   type ItemRow,
@@ -450,8 +452,8 @@ export async function setOrderQuantities(env: Env, actor: Actor, orderId: string
 /**
  * Mark a cart as ordered on the vendor's site. `requireAccount`: the dashboard insists on a
  * financial account; the Claude connector may leave it out (an email rarely says).
- * `input.items` sets the quantities really ordered first (see setOrderQuantities); with
- * `needsReview`, a quantity change puts the order under Needs review.
+ * `input.items` sets the quantities really ordered first (see setOrderQuantities).
+ * `needsReview` (the Claude connector) puts the placed order under Needs review for an admin to check.
  */
 export async function placeOrder(
   env: Env,
@@ -474,7 +476,7 @@ export async function placeOrder(
   const subtotal = m.subtotal ?? est;
   const total = m.total ?? subtotal + (m.shipping ?? 0) + (m.tax ?? 0);
   const placedAt = input.placedAt && Number.isFinite(input.placedAt) ? input.placedAt : now;
-  const review = opts.needsReview && plan.changed.length > 0 ? 1 : 0;
+  const review = opts.needsReview ? 1 : 0;
   await batch(env, [
     ...plan.stmts,
     env.DB.prepare(
@@ -537,7 +539,11 @@ export async function deletePastOrder(env: Env, actor: Actor, orderId: string): 
   await logPurchase(env, actorLabel(actor), "order", orderId, "deleted_past_order", { vendor: o.vendor_name, order_no: o.vendor_order_no });
 }
 
-/** Record an order that was placed before this app (or outside it). Skips approval. */
+/**
+ * Record an order that was placed before this app (or outside it). Skips approval. An order that
+ * probably repeats one already recorded (findProbableDuplicateOrder) is still recorded, but goes
+ * under Needs review with a note naming the other order.
+ */
 export async function createPastOrder(
   env: Env,
   cfg: AppConfig,
@@ -545,6 +551,17 @@ export async function createPastOrder(
   input: PastOrderInput,
   opts: { sourceRef?: string | null; needsReview?: boolean; requireAccount?: boolean } = {},
 ): Promise<string> {
+  return (await recordPastOrder(env, cfg, actor, input, opts)).orderId;
+}
+
+/** createPastOrder, also saying which order (if any) the new one probably duplicates. */
+async function recordPastOrder(
+  env: Env,
+  cfg: AppConfig,
+  actor: Actor,
+  input: PastOrderInput,
+  opts: { sourceRef?: string | null; needsReview?: boolean; requireAccount?: boolean },
+): Promise<{ orderId: string; probableDuplicateOf: string | null }> {
   const vendor = resolveVendor(input.vendorKey, input.storeName);
   if (!vendor) throw new ApiError(400, "bad_request", "Pick a vendor or type the store name.");
   const placedAt = isDate(input.orderedOn) ? localDateMs(cfg.timezone, input.orderedOn) : null;
@@ -583,6 +600,8 @@ export async function createPastOrder(
   const est = lines.reduce((n, l) => n + l.unit_price_cents * l.qty, 0);
   const subtotal = m.subtotal ?? est;
   const total = m.total ?? subtotal + (m.shipping ?? 0) + (m.tax ?? 0);
+  const twin = await findProbableDuplicateOrder(env, cfg, { vendorKey: vendor.key, totalCents: total, placedAt, vendorOrderNo: input.vendorOrderNo });
+  const notes = clip([twin ? probableDuplicateNote(cfg, twin) : null, input.notes?.trim()].filter(Boolean).join("\n"), 2000);
   const tagIds = await resolveTagIds(env, actorLabel(actor), input.tagIds, input.newTags);
   const now = Date.now();
   const reqId = newId("pr");
@@ -610,11 +629,11 @@ export async function createPastOrder(
       m.shipping,
       m.tax,
       total,
-      clip(input.notes, 2000),
+      notes,
       receivedAt,
       now,
       clip(opts.sourceRef, 300),
-      opts.needsReview ? 1 : 0,
+      opts.needsReview || twin ? 1 : 0,
       account,
     ),
     ...lines.map((l) => insertItem(env, reqId, l, now, status, orderId, input.received ? l.qty : 0, input.received ? who : null, receivedAt)),
@@ -627,8 +646,8 @@ export async function createPastOrder(
   ]);
   // Items of a past order were never "decided": mark who recorded them.
   await env.DB.prepare("UPDATE purchase_items SET decided_by = ?2, decided_at = ?3 WHERE request_id = ?1").bind(reqId, who, now).run();
-  await logPurchase(env, who, "order", orderId, "recorded_past_order", { vendor: vendor.name, lines: lines.length, total, received: input.received, account });
-  return orderId;
+  await logPurchase(env, who, "order", orderId, "recorded_past_order", { vendor: vendor.name, lines: lines.length, total, received: input.received, account, probableDuplicateOf: twin?.id ?? null });
+  return { orderId, probableDuplicateOf: twin?.id ?? null };
 }
 
 // ---------------------------------------------------------------------------
@@ -641,14 +660,15 @@ export const IMPORT_TAG = "from-email";
 /**
  * Record an order found outside Windup (e.g. in an email) unless it is already here: the same
  * `sourceRef` (the email's Message-ID) or the same vendor + order number returns the existing
- * order's id and writes nothing. New orders are tagged "from-email" and wait under Needs review.
+ * order's id and writes nothing. New orders are tagged "from-email" and wait under Needs review;
+ * `probableDuplicateOf` names an order with the same vendor and total placed a few days apart.
  */
 export async function recordImportedOrder(
   env: Env,
   cfg: AppConfig,
   actor: Actor,
   input: PastOrderInput & { sourceRef?: string | null },
-): Promise<{ duplicate: boolean; orderId: string }> {
+): Promise<{ duplicate: boolean; orderId: string; probableDuplicateOf?: string | null }> {
   const { sourceRef, ...past } = input;
   const vendor = resolveVendor(past.vendorKey, past.storeName);
   const dup = await findDuplicateOrder(env, { vendorKey: vendor?.key, vendorOrderNo: past.vendorOrderNo, sourceRef });
@@ -656,22 +676,21 @@ export async function recordImportedOrder(
   // At most 10 tags are kept, picked ids first: leave room so "from-email" always makes it.
   const tagIds = (past.tagIds ?? []).slice(0, 9);
   const newTags = [IMPORT_TAG, ...(past.newTags ?? []).filter((t) => t.trim().toLowerCase() !== IMPORT_TAG)];
-  let orderId: string;
   try {
-    orderId = await createPastOrder(env, cfg, actor, { ...past, tagIds, newTags }, { sourceRef: sourceRef?.trim() || null, needsReview: true });
+    const r = await recordPastOrder(env, cfg, actor, { ...past, tagIds, newTags }, { sourceRef: sourceRef?.trim() || null, needsReview: true });
+    return { duplicate: false, ...r };
   } catch (e) {
     // Another call recorded the same email a moment ago (unique index on source_ref, migration 0012).
     const again = sourceRef && /UNIQUE/i.test(String((e as Error)?.message)) ? await findDuplicateOrder(env, { sourceRef }) : null;
     if (again) return { duplicate: true, orderId: again.id };
     throw e;
   }
-  return { duplicate: false, orderId };
 }
 
 /**
  * placeOrder for an order confirmation found outside Windup: refuses an order number another order
  * already has. Quantities that differ from the cart (`input.items`) are set to what the
- * confirmation says, and the order then waits under Needs review.
+ * confirmation says. The placed order always waits under Needs review until an admin checks it.
  */
 export async function placeImportedOrder(env: Env, cfg: AppConfig, actor: Actor, orderId: string, input: PlaceOrder): Promise<QtyChanged[]> {
   const o = await getOrderRow(env, orderId);
@@ -772,13 +791,15 @@ export async function updateShipment(
       .bind(id, patch.status, patch.status === "delivered" ? (s.delivered_at ?? now) : null, now)
       .run();
   }
-  // A new carrier means registering with 17TRACK again (it needs the carrier for some numbers).
+  // A new carrier or number means registering with 17TRACK again (it needs the carrier for some
+  // numbers), on the next poll, with the failed-lookup backoff cleared (tracking.ts, #41).
+  const retrack = "registered = 0, checked_at = NULL, track_failures = 0, track_retry_at = NULL, track_error = NULL, track_error_kind = NULL";
   if (patch.carrier !== undefined)
-    await env.DB.prepare("UPDATE purchase_shipments SET carrier = ?2, registered = 0, checked_at = NULL WHERE id = ?1").bind(id, clip(patch.carrier, 20)?.toLowerCase() ?? null).run();
+    await env.DB.prepare(`UPDATE purchase_shipments SET carrier = ?2, ${retrack} WHERE id = ?1`).bind(id, clip(patch.carrier, 20)?.toLowerCase() ?? null).run();
   if (patch.trackingNo !== undefined) {
     const n = patch.trackingNo.replace(/\s+/g, "").slice(0, 60);
     if (n.length < 5) throw new ApiError(400, "bad_request", "That tracking number looks too short.");
-    await env.DB.prepare("UPDATE purchase_shipments SET tracking_no = ?2, registered = 0, status_source = 'manual' WHERE id = ?1").bind(id, n).run();
+    await env.DB.prepare(`UPDATE purchase_shipments SET tracking_no = ?2, status_source = 'manual', ${retrack} WHERE id = ?1`).bind(id, n).run();
   }
   if (patch.eta !== undefined) await env.DB.prepare("UPDATE purchase_shipments SET eta = ?2 WHERE id = ?1").bind(id, clip(patch.eta, 40)).run();
   await logPurchase(env, actorLabel(actor), "shipment", id, "edited", patch);

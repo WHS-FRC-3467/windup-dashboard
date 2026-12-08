@@ -147,10 +147,11 @@ const findOrdersTool = defineTool({
   name: "purchases_find_orders",
   title: "Find orders",
   description:
-    "Find orders and carts, newest first (at most 100). Always call this before recording, placing or adding to an order, to see whether it is already in Windup: search by the vendor's order number first. Dates filter on the day the order was placed.",
+    "Find orders and carts, newest first (at most 100). Always call this before recording, placing or adding to an order, to see whether it is already in Windup: search by the vendor's order number first, then by vendor + totalCents + a few days around the order date, because an order may have been recorded without its number. Dates filter on the day the order was placed.",
   input: z.object({
     vendorOrderNo: z.string().max(80).optional().describe('The vendor\'s order number, or part of it (any case, a leading "#" is ignored).'),
-    vendorKey: z.string().max(40).optional().describe("Vendor key from purchases_list_vendors, or a store key like \"store:amazon\"."),
+    vendorKey: z.string().max(60).optional().describe('Vendor key from purchases_list_vendors, or a store key like "store:amazon" or the store\'s name ("Amazon.com" finds store:amazon).'),
+    totalCents: Cents.optional().describe("Only orders with exactly this total (integer cents)."),
     from: DateStr.optional().describe("Placed on or after this date, YYYY-MM-DD."),
     to: DateStr.optional().describe("Placed on or before this date, YYYY-MM-DD."),
     status: z.enum(["cart", "ordered", "received", "cancelled"]).optional().describe("cart = approved parts not ordered yet; ordered = on the way; received; cancelled."),
@@ -264,8 +265,8 @@ const placeCartOrder = defineTool({
   name: "purchases_place_cart_order",
   title: "Mark a cart ordered",
   description:
-    "An order confirmation matches one of Windup's open carts (see purchases_open_carts): mark that cart as ordered with the vendor's order number, date and actual totals. " +
-    "Compare each cart item's qty with the confirmation: for every line where the confirmation's quantity differs, pass it in quantities so Windup records what was really ordered (the order then waits under Needs review for a mentor to check). " +
+    "An order confirmation matches one of Windup's open carts (see purchases_open_carts): mark that cart as ordered with the vendor's order number, date and actual totals. The order then waits under Needs review for an admin to check. " +
+    "Compare each cart item's qty with the confirmation: for every line where the confirmation's quantity differs, pass it in quantities so Windup records what was really ordered. " +
     "Refused if another order already has this vendor order number (check purchases_find_orders first). Pass account only when the email or the person says which of the team's accounts paid.",
   input: PlaceZ.omit({ placedAt: true, items: true }).extend({
     orderId: OrderId,
@@ -381,7 +382,7 @@ const recordOrder = defineTool({
   name: "purchases_record_order",
   title: "Record an order",
   description:
-    "Record an order that was NOT placed through Windup (e.g. found in an order confirmation email). Check purchases_find_orders and purchases_open_carts first: if it matches an open cart use purchases_place_cart_order instead. If the same email (sourceRef) or the same vendor + order number is already recorded, nothing is written and you get {duplicate: true, orderId}. New orders are tagged \"from-email\" and wait for a mentor to check them. " +
+    "Record an order that was NOT placed through Windup (e.g. found in an order confirmation email). Check purchases_find_orders and purchases_open_carts first: if it matches an open cart use purchases_place_cart_order instead. If the same email (sourceRef) or the same vendor + order number is already recorded, nothing is written and you get {duplicate: true, orderId}. New orders are tagged \"from-email\" and wait for a mentor to check them. If an order with the same vendor and total was placed within a few days, the new order is still recorded but noted as a possible duplicate (probableDuplicateOf names the other order); tell the person. " +
     TAGGING_GUIDE,
   input: PastZ.extend({
     sourceRef: z.string().max(300).optional().describe("The source email's Message-ID header, so the same email is never recorded twice."),
@@ -390,7 +391,7 @@ const recordOrder = defineTool({
   async run(ctx, input) {
     const r = await recordImportedOrder(ctx.env, ctx.cfg, mcpActor(ctx), input);
     if (r.duplicate) return { duplicate: true, orderId: r.orderId, message: "Already recorded; nothing was written. Use purchases_get_order to see it." };
-    return { duplicate: false, orderId: r.orderId, order: orderSummary(ctx, await orderOr404(ctx, r.orderId)) };
+    return { duplicate: false, orderId: r.orderId, probableDuplicateOf: r.probableDuplicateOf ?? null, order: orderSummary(ctx, await orderOr404(ctx, r.orderId)) };
   },
 });
 

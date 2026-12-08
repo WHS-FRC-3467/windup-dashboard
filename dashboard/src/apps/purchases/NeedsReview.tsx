@@ -10,8 +10,8 @@ import { API, ItemName, OrderStatusBadge } from "./shared";
 type Flash = (tone: "good" | "bad" | "warn", text: string) => void;
 
 /**
- * Orders recorded through the Claude connector (e.g. from vendor emails) that no admin has checked
- * yet. Shown only while there are any. "Looks right" clears the flag; "Delete" removes the import.
+ * Orders recorded or placed (carts marked ordered) through the Claude connector, e.g. from vendor
+ * emails, that no admin has checked yet. Shown only while there are any. "Looks right" clears the flag; "Delete" removes the import.
  */
 export function NeedsReview({ meta, flash, onChange }: { meta: PurchasesMeta; flash: Flash; onChange: () => void }) {
   const { data, setData } = useApi<OrderDto[]>(`${API}/orders?view=review`);
@@ -25,7 +25,8 @@ export function NeedsReview({ meta, flash, onChange }: { meta: PurchasesMeta; fl
     <section className="card" aria-labelledby="pu-review-h">
       <h2 id="pu-review-h">Needs review</h2>
       <p className="muted small">
-        Claude recorded {plural(orders.length, "order")} from email, or changed their quantities to match one. Check each against the vendor's confirmation once.
+        {plural(orders.length, "order")} to check once: recorded by Claude from email, a cart Claude marked ordered, quantities Claude changed to match a
+        confirmation, or an order that looks like one already recorded (same store and total a few days apart).
       </p>
       <ul className="pu-shipments">
         {orders.map((o) => (
@@ -54,6 +55,9 @@ function ReviewRow({ o: initial, meta, flash, onDone }: { o: OrderDto; meta: Pur
       setBusy(false);
     }
   };
+  // The server starts the note with this when the order looks like one already recorded (probableDuplicateNote).
+  const dupNote = o.notes?.split("\n").find((l) => l.startsWith("Possible duplicate:")) ?? null;
+  const fromEmail = !!o.sourceRef || o.items.some((i) => i.tags.some((t) => t.name === "from-email"));
   const approve = () => run(() => api<OrderDto>(`${API}/orders/${id}/review`, { method: "POST" }), "Marked as checked.");
   const del = () => {
     if (!confirm(`Delete this recorded ${o.vendorName} order (${money(o.totalCents ?? o.estimatedCents)})? This can't be undone.`)) return;
@@ -72,7 +76,8 @@ function ReviewRow({ o: initial, meta, flash, onDone }: { o: OrderDto; meta: Pur
           </span>{" "}
           <span className="badges">
             <OrderStatusBadge status={o.status} />
-            <Badge tone="warn">From email</Badge>
+            {fromEmail && <Badge tone="warn">From email</Badge>}
+            {dupNote && <Badge tone="warn">Possible duplicate</Badge>}
             {o.items.some((i) => i.requestedQty !== null) && <Badge tone="warn">Quantities changed</Badge>}
           </span>
         </summary>
@@ -91,6 +96,7 @@ function ReviewRow({ o: initial, meta, flash, onDone }: { o: OrderDto; meta: Pur
         {o.shipments.length > 0 && <p className="muted small">Tracking: {o.shipments.map((s) => s.trackingNo).join(", ")}</p>}
         {o.notes && <p className="muted small">{o.notes}</p>}
       </details>
+      {dupNote && <p className="small">{dupNote}</p>}
       <OrderAccount o={o} meta={meta} onChange={setO} flash={flash} />
       {admin && (
         <div className="btn-row">
