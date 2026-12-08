@@ -422,7 +422,7 @@ transportApi.post("/vehicles/:vid/chaperones", async (c) => {
 transportApi.delete("/vehicles/:vid/chaperones/:email", async (c) => {
   const s = await staff(c);
   const { v, ev } = await vehicleOr404(c.env, c.req.param("vid"));
-  const email = decodeURIComponent(c.req.param("email"));
+  const email = c.req.param("email"); // already decoded by Hono
   if (email.toLowerCase() !== s.email.toLowerCase()) mustEdit(s);
   await removeChaperone(c.env, v, email, s.actor);
   await audit(c.env, s.email, "transport_chaperone_remove", { vehicleId: v.id, email });

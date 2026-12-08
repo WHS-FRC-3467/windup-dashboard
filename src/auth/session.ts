@@ -3,7 +3,7 @@
  * Sessions live in D1; the cookie holds only a random id.
  */
 import type { Context, MiddlewareHandler } from "hono";
-import { getCookie, setCookie, deleteCookie } from "hono/cookie";
+import { getCookie, generateCookie } from "hono/cookie";
 import type { AppEnv, Env } from "../env";
 import { randomId } from "../lib/crypto";
 import { getConfig } from "../config/load";
@@ -20,14 +20,45 @@ export const COOKIE = { google: "att_dash", slack: "att_student" } as const;
 export const SESSION_TTL_MS = { google: 14 * 86_400_000, slack: 180 * 86_400_000 } as const;
 
 function setSessionCookie(c: Context<AppEnv>, kind: SessionKind, id: string): void {
-  setCookie(c, COOKIE[kind], id, {
+  sendSessionCookie(c, COOKIE[kind], generateCookie(COOKIE[kind], id, {
     httpOnly: true,
     secure: true,
     sameSite: "Lax",
     path: "/",
     maxAge: Math.floor(SESSION_TTL_MS[kind] / 1000),
-  });
+  }));
 }
+
+/**
+ * Session cookies set (or cleared) during this request, latest per cookie name. Hono applies
+ * `c.header` only to responses it builds (c.json, c.redirect, ...); a handler that returns its
+ * own `new Response(...)` (CSV exports, /authorize, ...) drops them. `sessionCookies` puts them
+ * back on whatever response the request ends with.
+ */
+const pendingCookies = new WeakMap<Context, Map<string, string>>();
+
+function sendSessionCookie(c: Context<AppEnv>, name: string, cookie: string): void {
+  c.header("Set-Cookie", cookie, { append: true });
+  let m = pendingCookies.get(c);
+  if (!m) pendingCookies.set(c, (m = new Map()));
+  m.set(name, cookie);
+}
+
+/**
+ * Outermost middleware (src/index.ts): after the route has answered, adds any session cookie set
+ * during the request that the final response doesn't carry. A response built with c.json & co.
+ * already has it, so it isn't sent twice.
+ */
+export const sessionCookies: MiddlewareHandler<AppEnv> = async (c, next) => {
+  await next();
+  const pending = pendingCookies.get(c);
+  if (!pending) return;
+  const sent = c.res.headers.getSetCookie();
+  for (const [name, cookie] of pending) {
+    // c.header copies a finished (possibly immutable) response before changing it.
+    if (!sent.some((h) => h.startsWith(`${name}=`))) c.header("Set-Cookie", cookie, { append: true });
+  }
+};
 
 export interface SessionRow {
   id: string;
@@ -69,7 +100,7 @@ export async function getSession(c: Context<AppEnv>, kind: SessionKind): Promise
 export async function destroySession(c: Context<AppEnv>, kind: SessionKind): Promise<void> {
   const id = getCookie(c, COOKIE[kind]);
   if (id) await c.env.DB.prepare("DELETE FROM sessions WHERE id = ?1").bind(id).run();
-  deleteCookie(c, COOKIE[kind], { path: "/" });
+  sendSessionCookie(c, COOKIE[kind], generateCookie(COOKIE[kind], "", { path: "/", maxAge: 0 }));
 }
 
 export async function purgeExpiredSessions(env: Env): Promise<void> {
@@ -128,10 +159,12 @@ export async function createOAuthState(env: Env, kind: string, redirect: string 
 
 /** Consume (delete) an OAuth state; returns it if valid. */
 export async function consumeOAuthState(env: Env, state: string, kind: string): Promise<{ redirect: string | null; nonce: string | null } | null> {
-  const row = await env.DB.prepare("SELECT redirect, nonce, expires_at FROM oauth_states WHERE state = ?1 AND kind = ?2")
-    .bind(state, kind)
-    .first<{ redirect: string | null; nonce: string | null; expires_at: number }>();
-  await env.DB.prepare("DELETE FROM oauth_states WHERE state = ?1").bind(state).run();
+  // One statement, so two requests can't both use the same state. A state presented with the
+  // wrong kind is still used up, as before.
+  const rows = await env.DB.prepare("DELETE FROM oauth_states WHERE state = ?1 RETURNING kind, redirect, nonce, expires_at")
+    .bind(state)
+    .all<{ kind: string; redirect: string | null; nonce: string | null; expires_at: number }>();
+  const row = rows.results?.find((r) => r.kind === kind);
   if (!row || row.expires_at < Date.now()) return null;
   return { redirect: row.redirect, nonce: row.nonce };
 }
