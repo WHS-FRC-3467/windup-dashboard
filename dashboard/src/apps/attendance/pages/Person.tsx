@@ -1,4 +1,4 @@
-import { Link, useParams } from "react-router-dom";
+import { Link, useParams } from "react-router";
 import type { PersonDetail } from "../../../../../src/api/types";
 import { driveUrl } from "../../../api";
 import { Avatar, Badge, ErrorBox, Loading, PageHeader, useApi } from "../../../components";

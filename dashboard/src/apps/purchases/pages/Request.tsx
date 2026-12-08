@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 import type { RequestDto } from "../../../../../src/apps/purchases/types";
 import { api } from "../../../api";
 import { PageHeader } from "../../../components";

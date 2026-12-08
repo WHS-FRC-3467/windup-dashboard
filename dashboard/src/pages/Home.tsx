@@ -1,4 +1,4 @@
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 import { APPS } from "../apps/index";
 import { homeFor, visibleApps } from "../apps/visible";
 import { useMe } from "../components";

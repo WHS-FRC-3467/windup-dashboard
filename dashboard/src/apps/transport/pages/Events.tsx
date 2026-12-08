@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router";
 import type { PreviewResult, RulePreviewItem, TrackEventInput, TransportBoard, TransportEventSummary } from "../../../../../src/apps/transport/types";
 import { api, errorMessage } from "../../../api";
 import { Badge, ErrorBox, Loading, PageHeader, useApi, useMe } from "../../../components";

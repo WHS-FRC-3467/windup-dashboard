@@ -1,4 +1,4 @@
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 import type { SpendingDto, SpendingRow } from "../../../../../src/apps/purchases/types";
 import { ErrorBox, Loading, PageHeader, useApi } from "../../../components";
 import { fmtDate } from "../../../format";

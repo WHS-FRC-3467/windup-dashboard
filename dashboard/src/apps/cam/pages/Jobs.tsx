@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 import type { JobDto } from "../../../../../src/apps/cam/types";
 import { Badge, ErrorBox, Loading, PageHeader, useApi } from "../../../components";
 import { fmtDateTime } from "../../../format";

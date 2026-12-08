@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 import type { PurchasesMeta, RequestDto } from "../../../../../src/apps/purchases/types";
 import { api, errorMessage } from "../../../api";
 import { ErrorBox, Loading, PageHeader, useApi, useFlash } from "../../../components";
