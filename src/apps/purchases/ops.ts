@@ -21,6 +21,7 @@ import {
   localDateMs,
   logPurchase,
   newId,
+  ownsRow,
   probableDuplicateNote,
   resolveTagIds,
   type Actor,
@@ -217,7 +218,7 @@ export async function createRequest(env: Env, cfg: AppConfig, actor: Actor, inpu
 }
 
 function ownsRequest(actor: Actor, r: { requester_kind: string; requester_id: string }): boolean {
-  return actor.kind === r.requester_kind && actor.id.toLowerCase() === r.requester_id.toLowerCase();
+  return ownsRow(actor, r.requester_kind, r.requester_id);
 }
 
 async function requireEditable(env: Env, actor: Actor, id: string) {

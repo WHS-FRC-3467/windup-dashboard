@@ -29,6 +29,8 @@ import {
   listRequestRows,
   listTags,
   ensureTag,
+  ownsRow,
+  staffSlackId,
   reimbursementDtos,
   requestDtos,
   seasonFor,
@@ -93,7 +95,8 @@ purchasesApi.use("*", async (c, next) => {
 export async function currentActor(c: Context<any>, cfg: AppConfig): Promise<Actor | null> {
   const g = await getSession(c, "google");
   const role = g ? await resolveRole(c.env, cfg, g.subject) : null;
-  if (g && role) return { kind: "google", id: g.subject, name: g.name, role };
+  // Staff also own the requests they made in Slack (stored under their Slack id, #42).
+  if (g && role) return { kind: "google", id: g.subject, name: g.name, role, slackId: await staffSlackId(c.env, g.subject) };
   const s = await getSession(c, "slack");
   if (s) return { kind: "slack", id: s.subject, name: s.name, role: "student" };
   if (g) throw new ApiError(403, "forbidden", "Your account is not on the dashboard allowlist.");
@@ -209,14 +212,20 @@ purchasesApi.post("/requests", async (c) => {
 
 purchasesApi.get("/my/requests", async (c) => {
   const a = c.get("actor");
-  const { results } = await c.env.DB.prepare("SELECT * FROM purchase_requests WHERE requester_kind = ?1 AND lower(requester_id) = lower(?2) AND source != 'past_order' ORDER BY created_at DESC LIMIT 200")
-    .bind(a.kind, a.id)
+  // Staff: also the requests they made in Slack, under their own Slack id (ownsRow). ?3 is null for students.
+  const slackId = a.kind === "google" && isStaff(a) ? (a.slackId ?? null) : null;
+  const { results } = await c.env.DB.prepare(
+    `SELECT * FROM purchase_requests
+      WHERE ((requester_kind = ?1 AND lower(requester_id) = lower(?2)) OR (?3 IS NOT NULL AND requester_kind = 'slack' AND requester_id = ?3))
+        AND source != 'past_order' ORDER BY created_at DESC LIMIT 200`,
+  )
+    .bind(a.kind, a.id, slackId)
     .all<RequestRow>();
   return c.json(await requestDtos(c.env, results, a));
 });
 
 function canSeeRequest(a: Actor, r: RequestRow): boolean {
-  return isStaff(a) || (a.kind === r.requester_kind && a.id.toLowerCase() === r.requester_id.toLowerCase());
+  return isStaff(a) || ownsRow(a, r.requester_kind, r.requester_id);
 }
 
 purchasesApi.get("/requests/:id", async (c) => {
