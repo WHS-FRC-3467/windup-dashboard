@@ -293,13 +293,76 @@ export async function decideItem(env: Env, actor: Actor, itemId: string, decisio
   return (await getItemRow(env, itemId))!;
 }
 
-/** Approve or deny every pending item of a request. Returns the ids decided. */
+/**
+ * The open cart of each vendor, created when needed (openCartFor for many vendors at once): one
+ * batch of inserts and one read, however many vendors (#36).
+ */
+async function openCartsFor(env: Env, vendors: Map<string, string>): Promise<Map<string, string>> {
+  const keys = [...vendors.keys()];
+  if (!keys.length) return new Map();
+  const now = Date.now();
+  await batch(
+    env,
+    keys.map((k) =>
+      env.DB.prepare(
+        `INSERT INTO purchase_orders (id, vendor_key, vendor_name, status, origin, created_at, updated_at)
+         SELECT ?1, ?2, ?3, 'cart', 'cart', ?4, ?4
+         WHERE NOT EXISTS (SELECT 1 FROM purchase_orders WHERE vendor_key = ?2 AND status = 'cart')`,
+      ).bind(newId("po"), k, vendors.get(k)!, now),
+    ),
+  );
+  const { results } = await env.DB.prepare(`SELECT id, vendor_key FROM purchase_orders WHERE status = 'cart' AND vendor_key IN (${keys.map((_, i) => `?${i + 1}`).join(",")})`)
+    .bind(...keys)
+    .all<{ id: string; vendor_key: string }>();
+  const carts = new Map(results.map((x) => [x.vendor_key, x.id]));
+  for (const k of keys) if (!carts.has(k)) throw new Error(`could not open a cart for ${k}`);
+  return carts;
+}
+
+/**
+ * Approve or deny every pending item of a request. Returns the ids decided. Does what decideItem
+ * does for each item, in a constant number of D1 round trips (#36): read the items, open the carts,
+ * then one batch for every item, cart, the request and the log.
+ */
 export async function decideRequest(env: Env, actor: Actor, requestId: string, decision: "approve" | "deny", note?: string | null): Promise<string[]> {
   const r = await getRequestRow(env, requestId);
   if (!r) throw notFound("Request not found.");
-  const { results } = await env.DB.prepare("SELECT id FROM purchase_items WHERE request_id = ?1 AND status = 'pending'").bind(requestId).all<{ id: string }>();
+  const { results } = await env.DB.prepare("SELECT * FROM purchase_items WHERE request_id = ?1 AND status = 'pending'").bind(requestId).all<ItemRow>();
   if (!results.length) throw new ApiError(409, "conflict", "Nothing in this request is waiting for a decision.");
-  for (const x of results) await decideItem(env, actor, x.id, decision, note);
+  const n = clip(note, 500);
+  const who = actorLabel(actor);
+  const carts = decision === "approve" ? await openCartsFor(env, new Map(results.map((i) => [i.vendor_key, i.vendor_name]))) : new Map<string, string>();
+  const now = Date.now();
+  const stmts: D1PreparedStatement[] = [];
+  for (const i of results) {
+    if (decision === "deny") {
+      stmts.push(
+        env.DB.prepare("UPDATE purchase_items SET status = 'denied', decided_by = ?2, decided_at = ?3, decision_note = ?4, updated_at = ?3 WHERE id = ?1 AND status = 'pending'").bind(i.id, who, now, n),
+      );
+    } else {
+      stmts.push(
+        env.DB.prepare(
+          "UPDATE purchase_items SET status = 'in_cart', order_id = ?2, requested_qty = CASE WHEN ?3 != qty THEN COALESCE(requested_qty, qty) ELSE requested_qty END, qty = ?3, decided_by = ?4, decided_at = ?5, decision_note = ?6, updated_at = ?5 WHERE id = ?1 AND status = 'pending'",
+        ).bind(i.id, carts.get(i.vendor_key)!, i.qty, who, now, n),
+      );
+    }
+  }
+  for (const cart of new Set(carts.values())) stmts.push(env.DB.prepare("UPDATE purchase_orders SET updated_at = ?2 WHERE id = ?1").bind(cart, now));
+  stmts.push(env.DB.prepare("UPDATE purchase_requests SET updated_at = ?2 WHERE id = ?1").bind(requestId, now));
+  // The same log rows decideItem writes (logPurchase), one per item, in item order.
+  for (const i of results) {
+    stmts.push(
+      env.DB.prepare("INSERT INTO purchase_log (at, actor, entity, entity_id, action, detail) VALUES (?1, ?2, ?3, ?4, ?5, ?6)").bind(
+        now,
+        who,
+        "item",
+        i.id,
+        decision === "approve" ? "approved" : "denied",
+        JSON.stringify({ request: requestId, note: n }),
+      ),
+    );
+  }
+  await batch(env, stmts);
   return results.map((x) => x.id);
 }
 
