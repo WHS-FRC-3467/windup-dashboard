@@ -25,7 +25,7 @@
     "hono": "^4.6.14",
     "luxon": "^3.5.0",
     "yaml": "^2.6.1",
-    "zod": "^3.24.1"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261103.1",

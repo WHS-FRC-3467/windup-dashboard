@@ -5,6 +5,9 @@
 import { z } from "zod";
 import YAML from "yaml";
 
+// Object (and object-list) defaults use .prefault(), which parses the default through the schema,
+// so `{}` fills in every inner default. zod 4's .default() returns the value as is.
+
 /** Duration strings like "30m", "24h", "21d", "1w", "0m". */
 export const durationRe = /^(\d+)(m|h|d|w)$/;
 export const Duration = z.string().regex(durationRe, 'Use a number followed by m, h, d or w (e.g. "30m", "24h", "21d")');
@@ -91,7 +94,7 @@ export const EventType = z.object({
       /** Slips are due this long before the event. */
       deadline_before: Duration.default("7d"),
       /** DM attendees without a slip at these offsets before the deadline. */
-      reminders: z.array(Reminder).default([{ before: "3d" }, { before: "1d" }]),
+      reminders: z.array(Reminder).prefault([{ before: "3d" }, { before: "1d" }]),
     })
     .optional(),
   checkin: z
@@ -102,7 +105,7 @@ export const EventType = z.object({
       /** Check-ins later than start + late_after are flagged late. */
       late_after: Duration.default("10m"),
     })
-    .default({}),
+    .prefault({}),
   /** Count checked-in events toward hours / attendance rate. */
   counts_for_hours: z.boolean().default(true),
   /** Hours credited per day for all-day events (scheduled duration is used for timed events). */
@@ -131,9 +134,9 @@ export const BusTemplate = z.object({
    */
   depart: z.object({ location: Id, before_start: Duration.default("90m"), all_day_at: TimeOfDay.default("06:00") }),
   /** "From" leg: leaves the venue this long after the event ends; all-day events use `all_day_at` on the last day. */
-  return: z.object({ after_end: Duration.default("0m"), all_day_at: TimeOfDay.default("18:00") }).default({}),
+  return: z.object({ after_end: Duration.default("0m"), all_day_at: TimeOfDay.default("18:00") }).prefault({}),
   /** Mentors sign up to chaperone; at most `max`, flagged when fewer than `min`. */
-  chaperones: z.object({ min: z.number().int().min(0).default(1), max: z.number().int().min(1).default(1) }).default({}),
+  chaperones: z.object({ min: z.number().int().min(0).default(1), max: z.number().int().min(1).default(1) }).prefault({}),
 });
 export type BusTemplate = z.infer<typeof BusTemplate>;
 
@@ -164,11 +167,11 @@ export const TransportRule = z.object({
       depart_at: TimeOfDay.default("07:30"),
       return_at: TimeOfDay.default("18:30"),
     })
-    .default({}),
+    .prefault({}),
   /** Which offers / choices need a mentor's approval. */
   approval: z
     .object({ drive_self: z.boolean().default(true), student_driver: z.boolean().default(true), carpool: z.boolean().default(true) })
-    .default({}),
+    .prefault({}),
 });
 export type TransportRule = z.infer<typeof TransportRule>;
 
@@ -190,7 +193,7 @@ export const TransportConfig = z.object({
       /** Parent links stop working this long after the event ends. */
       expires_after: Duration.default("3d"),
     })
-    .default({}),
+    .prefault({}),
   /** How far ahead to look in the calendar for events that need transport. */
   lookahead: Duration.default("60d"),
   rules: z.array(TransportRule).default([]),
@@ -211,7 +214,7 @@ export const PurchasesConfig = z.object({
         .regex(/^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/, "MM-DD")
         .default("06-01"),
     })
-    .default({}),
+    .prefault({}),
   /** Starter tags offered to requesters. People can add more (stored in D1, not here). */
   tags: z
     .array(z.string().trim().min(1).max(40))
@@ -236,7 +239,7 @@ export const PurchasesConfig = z.object({
       per_minute: z.number().int().min(1).max(120).default(20),
       per_day: z.number().int().min(10).max(10_000).default(500),
     })
-    .default({}),
+    .prefault({}),
 });
 export type PurchasesConfig = z.infer<typeof PurchasesConfig>;
 
@@ -276,13 +279,13 @@ export const AppConfig = z
         /** Workspace admin the service account acts as to read group members (default: calendar_edits.act_as). */
         groups_act_as: z.string().email().optional(),
       })
-      .default({}),
+      .prefault({}),
     roster: z
       .object({
         default_usergroups: z.array(z.string()).default([]),
         exclude_slack_users: z.array(z.string()).default([]),
       })
-      .default({}),
+      .prefault({}),
     slips: z
       .object({
         /** Drive folder (in a Shared Drive) under which per-event folders are created. */
@@ -295,16 +298,16 @@ export const AppConfig = z
         /** The displayed code changes this often. Shorter = harder to share; longer = more forgiving on slow phones. */
         rotation_seconds: z.number().int().min(10).max(600).default(30),
       })
-      .default({}),
+      .prefault({}),
     /** First matching type wins. */
     event_types: z.array(EventType).min(1),
     /** Windup Dashboard hub settings. */
     hub: z
       .object({
         /** Per-app switches, e.g. { transport: { enabled: true } }. Unlisted apps are on, except APPS_OFF_BY_DEFAULT. */
-        apps: z.record(z.string(), z.object({ enabled: z.boolean().default(true) })).default({}),
+        apps: z.record(z.string(), z.object({ enabled: z.boolean().default(true) })).prefault({}),
       })
-      .default({}),
+      .prefault({}),
     /**
      * The Claude connector (MCP server at /mcp, docs/MCP_PLAN.md). Off by default. Each app's tools
      * are switched on in `apps.<id>.enabled`; its tools that change data also need `apps.<id>.write`
@@ -313,15 +316,15 @@ export const AppConfig = z
     mcp: z
       .object({
         enabled: z.boolean().default(false),
-        apps: z.record(z.string(), z.object({ enabled: z.boolean().optional(), write: z.boolean().optional() })).default({}),
+        apps: z.record(z.string(), z.object({ enabled: z.boolean().optional(), write: z.boolean().optional() })).prefault({}),
       })
-      .default({}),
+      .prefault({}),
     /** Windup Transport settings. */
-    transport: TransportConfig.default({}),
+    transport: TransportConfig.prefault({}),
     /** Windup Purchases settings. */
-    purchases: PurchasesConfig.default({}),
+    purchases: PurchasesConfig.prefault({}),
     /** Windup CAM settings. */
-    cam: CamConfig.default({}),
+    cam: CamConfig.prefault({}),
     /**
      * Edit Google Calendar when an admin cancels or reinstates an event on the dashboard: the title
      * gets a "❌ CANCELLED: " prefix and the reason goes at the top of the description. Needs
@@ -333,7 +336,7 @@ export const AppConfig = z
         enabled: z.boolean().default(false),
         act_as: z.string().email().optional(),
       })
-      .default({}),
+      .prefault({}),
   })
   .superRefine((cfg, ctx) => {
     if (cfg.calendar_edits.enabled && !cfg.calendar_edits.act_as) {

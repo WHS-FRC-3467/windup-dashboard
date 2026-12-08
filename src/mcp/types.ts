@@ -31,7 +31,7 @@ export interface McpToolContext {
   waitUntil(p: Promise<unknown>): void;
 }
 
-export interface McpTool<I extends z.AnyZodObject = z.AnyZodObject> {
+export interface McpTool<I extends z.ZodObject = z.ZodObject> {
   /** "<app id>_<verb>_<noun>", e.g. "purchases_find_orders". */
   name: string;
   /** Short human title, e.g. "Find orders". */
@@ -70,7 +70,7 @@ export function imagesOf(value: unknown): McpImage[] {
 }
 
 /** Declare a tool with its input type inferred from the schema. */
-export function defineTool<I extends z.AnyZodObject>(tool: McpTool<I>): McpTool {
+export function defineTool<I extends z.ZodObject>(tool: McpTool<I>): McpTool {
   return tool as unknown as McpTool;
 }
 
