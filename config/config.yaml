@@ -209,7 +209,7 @@ transport:
 # See docs/PURCHASES_PLAN.md.
 purchases:
   # Slack DMs/posts from Purchases. The Slack request modal works either way.
-  send_messages: true
+  send_messages: false
   budget:
     season_total: 5000 # dollars, one budget for the whole season
     season_start: "06-01" # MM-DD; a season runs from this day for a year
