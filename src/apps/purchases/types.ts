@@ -34,6 +34,7 @@
  *   admin   POST   /orders/:id/recheck                                -> OrderDto   (every item in a cart)
  *   admin   POST   /orders/:id/place     PlaceOrder                   -> OrderDto
  *   admin   PATCH  /orders/:id           Partial<PlaceOrder>          -> OrderDto   (edit actuals/notes)
+ *   admin   PATCH  /orders/:id/quantities {items: QtyChange[]}       -> OrderDto   (what was really ordered)
  *   admin   DELETE /orders/:id                                        -> {ok}       (past orders only)
  *   admin   POST   /orders/:id/review                                 -> OrderDto   ("Looks right": clears needsReview)
  *   admin   POST   /orders/past          PastOrderInput               -> OrderDto
@@ -221,7 +222,10 @@ export interface ItemDto {
   url: string | null;
   imageUrl: string | null;
   unitPriceCents: number;
+  /** How many are (or will be) ordered. */
   qty: number;
+  /** How many were asked for, when an admin changed qty since (approval or the real order); null = same as qty. */
+  requestedQty: number | null;
   lineCents: number;
   inStockAtRequest: boolean | null;
   inStockNow: boolean | null;
@@ -315,6 +319,14 @@ export interface PlaceOrder {
   notes?: string | null;
   /** Financial account paying for the order: a name from PurchasesMeta.accounts. The dashboard requires it. */
   account?: string | null;
+  /** Quantities actually ordered, for cart items where the real order differs (POST /place only). */
+  items?: QtyChange[];
+}
+
+/** A new ordered quantity for one item of an order. */
+export interface QtyChange {
+  id: string;
+  qty: number;
 }
 
 export interface PastOrderLine {

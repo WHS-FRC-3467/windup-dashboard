@@ -2874,3 +2874,33 @@ input[type="color"] {
 .modal select {
   width: 100%;
 }
+
+/* Ordered-quantity boxes (QtyInputs in apps/purchases/QtyInputs.tsx) */
+.pu-qty-edit {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.pu-qty-edit legend {
+  padding: 0 4px;
+  font-weight: 700;
+}
+.pu-qty-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 0;
+}
+.pu-qty-row label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pu-qty-row .pu-qty {
+  flex: none;
+}
+.pu-asked {
+  font-weight: 400;
+}

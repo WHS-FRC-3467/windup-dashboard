@@ -6,7 +6,8 @@ import { fmtDate, relative } from "../../../format";
 import { money, plural } from "../logic";
 import { NeedsReview } from "../NeedsReview";
 import { OrderDetails } from "../OrderDetails";
-import { API, ExtLink, FileLinks, ItemName, OrderStatusBadge, SHIP_LABEL, ShipmentBadge, TrackingSwitch, UploadButton, uploadFile, WithMeta } from "../shared";
+import { API, AskedFor, ExtLink, FileLinks, ItemName, OrderStatusBadge, SHIP_LABEL, ShipmentBadge, TrackingSwitch, UploadButton, uploadFile, WithMeta } from "../shared";
+import { QtyInputs, qtyChanges } from "../QtyInputs";
 
 type Flash = (tone: "good" | "bad" | "warn", text: string) => void;
 
@@ -241,8 +242,45 @@ function AddTracking({ disabled, onAdd }: { disabled: boolean; onAdd: (no: strin
   );
 }
 
+/** Admins: set how many of each item were really ordered (PATCH /orders/:id/quantities). */
+function ChangeQuantities({ o, busy, call, onClose }: { o: OrderDto; busy: boolean; call: (path: string, method: string, body: unknown, ok: string) => Promise<boolean>; onClose: () => void }) {
+  const [qtys, setQtys] = useState<Record<string, string>>({});
+  const [problem, setProblem] = useState<string | null>(null);
+  const live = o.items.filter((i) => i.status === "ordered" || i.status === "received");
+  const q = qtyChanges(live, qtys);
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (q.problem) return setProblem(q.problem);
+    if (!q.changes.length) return onClose();
+    setProblem(null);
+    if (await call(`${API}/orders/${encodeURIComponent(o.id)}/quantities`, "PATCH", { items: q.changes }, q.changes.length === 1 ? "Quantity changed." : "Quantities changed.")) onClose();
+  };
+  return (
+    <form onSubmit={save}>
+      <QtyInputs
+        items={live}
+        values={qtys}
+        onChange={setQtys}
+        disabled={busy}
+        legend="Quantities ordered"
+        hint="Set what the store's order really has. The order's recorded total stays as it is."
+      />
+      {problem && <ErrorBox message={problem} />}
+      <div className="btn-row">
+        <button type="submit" className="btn btn-small btn-primary" disabled={busy}>
+          Save quantities
+        </button>
+        <button type="button" className="btn btn-small btn-ghost" disabled={busy} onClick={onClose}>
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+}
+
 function ReceivePanel({ o, admin, busy, call }: { o: OrderDto; admin: boolean; busy: boolean; call: (path: string, method: string, body: unknown, ok: string) => Promise<boolean> }) {
   const [counts, setCounts] = useState<Record<string, string>>({});
+  const [editingQty, setEditingQty] = useState(false);
   const id = encodeURIComponent(o.id);
   const live = o.items.filter((i) => i.status !== "cancelled" && i.status !== "withdrawn" && i.status !== "denied");
   const allIn = live.every((i) => i.receivedQty >= i.qty);
@@ -277,6 +315,7 @@ function ReceivePanel({ o, admin, busy, call }: { o: OrderDto; admin: boolean; b
                 <td data-label="For">{i.requesterName ?? "—"}</td>
                 <td data-label="Ordered" className="num">
                   {i.qty}
+                  <AskedFor i={i} />
                 </td>
                 <td data-label="Received" className="num">
                   {admin ? (
@@ -299,7 +338,8 @@ function ReceivePanel({ o, admin, busy, call }: { o: OrderDto; admin: boolean; b
           </tbody>
         </table>
       </div>
-      {admin && (
+      {admin && editingQty && <ChangeQuantities o={o} busy={busy} call={call} onClose={() => setEditingQty(false)} />}
+      {admin && !editingQty && (
         <div className="btn-row">
           <button
             type="button"
@@ -323,6 +363,9 @@ function ReceivePanel({ o, admin, busy, call }: { o: OrderDto; admin: boolean; b
               Received all
             </button>
           )}
+          <button type="button" className="btn btn-small btn-ghost" disabled={busy} onClick={() => setEditingQty(true)}>
+            Change quantities…
+          </button>
         </div>
       )}
     </>

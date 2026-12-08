@@ -163,7 +163,8 @@ All need Purchases switched on. Read tools: any staff member. Write tools: admin
 | `purchases_list_requests` | `status?`, `from?` | Requests and their items | requests query |
 | `purchases_spending` | none | Season budget, spent, committed, by tag | `spendingFor` |
 | `purchases_search_parts` | `vendorKey`, `query` | Live part search. **Goes through `vendorFetch()`** with its rate limits and cache | `searchVendor` |
-| `purchases_place_cart_order` | `orderId`, `vendorOrderNo`, `orderedOn`, totals | Email confirms an order placed **from one of our carts** | `placeOrder` |
+| `purchases_place_cart_order` | `orderId`, `vendorOrderNo`, `orderedOn`, totals, `quantities?` | Email confirms an order placed **from one of our carts**. Lines whose quantity on the confirmation differs from the cart are set to it, and the order then waits under Needs review | `placeOrder` |
+| `purchases_update_order_quantities` | `orderId`, `quantities` | Email confirms an order already marked ordered (e.g. on the dashboard) with different quantities: set them to what was ordered; the order waits under Needs review | `setOrderQuantities` |
 | `purchases_create_request` | write | A part request (vendor parts found with `purchases_search_parts`, or any store by link), tagged; waits under Approvals. The same parts from the same person within a day are not requested twice | `createRequest` |
 | `purchases_record_order` | `PastOrderInput` (+ `sourceRef`) | Email is an order **not placed through Windup** | `createPastOrder` |
 | `purchases_add_tracking` | `orderId`, `trackingNo`, `carrier?` | Shipping email → tracking (17TRACK polls it after) | `addShipment` |
@@ -182,7 +183,10 @@ Email is untrusted text: anyone can send a message that looks like an order conf
 - **Marked for review.** Orders made through the connector get the tag `from-email` and a new
   `needs_review` flag. The Orders page shows them under **Needs review** with **Looks right** /
   **Delete**, so a person checks each import once. (Question 2 in §12.)
-- **Writes only add.** Nothing Claude can call approves spending, pays anyone or deletes data.
+- **Writes only add.** Nothing Claude can call approves spending, pays anyone or deletes data. The
+  one change it makes to existing rows is setting ordered quantities to what a confirmation says
+  (never below 1, so it can't drop a line); that puts the order under **Needs review**, the item
+  keeps what was asked for (`purchase_items.requested_qty`, shown as "asked for N"), and the change is logged.
 
 ## 7. Attendance tools
 
@@ -251,8 +255,10 @@ A mentor asks Claude (or uses the plugin's skill):
 1. Gmail search: order confirmations and shipping notices from the vendor domains
    (`purchases_list_vendors` gives the names), newer than the last `from-email` order.
 2. For each confirmation: `purchases_find_orders` by order number.
-   - Found → skip, or only add what's missing (tracking, invoice).
-   - Matches an open cart (`purchases_open_carts`: same vendor, same parts) → `purchases_place_cart_order`.
+   - Found → skip, or only add what's missing (tracking, invoice). If its quantities differ from the
+     confirmation → `purchases_update_order_quantities`.
+   - Matches an open cart (`purchases_open_carts`: same vendor, same parts) → `purchases_place_cart_order`,
+     with `quantities` for lines the confirmation orders a different number of.
    - Otherwise → `purchases_record_order` with `sourceRef`.
 3. For each shipping notice: `purchases_add_tracking`.
 4. Invoice PDFs: `purchases_attach_invoice`.

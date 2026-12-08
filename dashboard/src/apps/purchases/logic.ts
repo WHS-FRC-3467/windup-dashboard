@@ -196,3 +196,33 @@ export function todayIso(): string {
 
 /** Case-insensitive, trimmed tag name compare. */
 export const sameTag = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/** Most quantity an order line may have (MAX_LINE_QTY on the server). */
+export const MAX_LINE_QTY = 100_000;
+
+/**
+ * Typed ordered quantities (item id → text) against the items' current quantities: the changes
+ * to send ({id, qty}, only those that differ), each item's quantity as typed (for estimates), and
+ * the first problem (a blank or invalid box), if any.
+ */
+export function qtyChanges(
+  items: Array<{ id: string; name: string; qty: number }>,
+  typed: Record<string, string>,
+): { changes: Array<{ id: string; qty: number }>; qtyOf: Map<string, number>; problem: string | null } {
+  const changes: Array<{ id: string; qty: number }> = [];
+  const qtyOf = new Map<string, number>();
+  let problem: string | null = null;
+  for (const i of items) {
+    const raw = typed[i.id];
+    if (raw === undefined) continue;
+    const t = raw.trim();
+    const n = /^\d+$/.test(t) ? Number(t) : NaN;
+    if (!Number.isInteger(n) || n < 1 || n > MAX_LINE_QTY) {
+      problem ??= `Quantity for ${i.name} must be a whole number from 1 to ${MAX_LINE_QTY.toLocaleString("en-US")}.`;
+      continue;
+    }
+    qtyOf.set(i.id, n);
+    if (n !== i.qty) changes.push({ id: i.id, qty: n });
+  }
+  return { changes, qtyOf, problem };
+}

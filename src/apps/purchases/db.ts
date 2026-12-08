@@ -58,6 +58,8 @@ export interface ItemRow {
   photo_checked_at?: number | null;
   unit_price_cents: number;
   qty: number;
+  /** What was asked for, once an admin changed qty (migration 0020); null = never changed. */
+  requested_qty?: number | null;
   in_stock_at_request: number | null;
   in_stock_now: number | null;
   price_now_cents: number | null;
@@ -334,6 +336,7 @@ export function itemDto(i: ItemRow, order: OrderRow | undefined, ships: Shipment
     imageUrl: i.image_url,
     unitPriceCents: i.unit_price_cents,
     qty: i.qty,
+    requestedQty: i.requested_qty != null && i.requested_qty !== i.qty ? i.requested_qty : null,
     lineCents: lineCents(i),
     inStockAtRequest: bool(i.in_stock_at_request),
     inStockNow: bool(i.in_stock_now),

@@ -17,7 +17,7 @@ import { parseProduct, parseSuggest, variantInStock } from "../src/apps/purchase
 import { parseRevFeed, revProducts, searchRevProducts, splitRevName } from "../src/apps/purchases/vendors/rev";
 import { parseProductPage, isPublicUrl, storeNameForHost } from "../src/apps/purchases/vendors/generic";
 import { cartPermalink, vendorByKey, vendorOfUrl, storeKey, historyUrl, VENDORS, vendorInfo } from "../src/apps/purchases/vendors/sites";
-import { vendorForSku } from "../dashboard/src/apps/purchases/logic";
+import { qtyChanges, vendorForSku } from "../dashboard/src/apps/purchases/logic";
 import { takeToken, vendorFetch, VendorBusy, VendorError, cached, looksLikeChallenge } from "../src/apps/purchases/vendors/fetcher";
 import { productFor, searchVendor } from "../src/apps/purchases/vendors/index";
 import { allocate } from "../src/apps/purchases/spending";
@@ -247,6 +247,21 @@ describe("helpers", () => {
     expect(allocate(1000, [0, 0])).toEqual([500, 500]);
     expect(allocate(1099, [300, 700]).reduce((a, b) => a + b)).toBe(1099);
   });
+  it("reads typed ordered quantities: only changes are sent, bad boxes are reported", () => {
+    const items = [
+      { id: "a", name: "Kraken", qty: 2 },
+      { id: "b", name: "Vac", qty: 1 },
+      { id: "c", name: "Tape", qty: 5 },
+    ];
+    const ok = qtyChanges(items, { a: "3", b: "1" });
+    expect(ok).toMatchObject({ changes: [{ id: "a", qty: 3 }], problem: null });
+    expect(ok.qtyOf.get("a")).toBe(3);
+    expect(ok.qtyOf.has("c")).toBe(false);
+    expect(qtyChanges(items, { a: "", b: "1.5" }).problem).toMatch(/Kraken/);
+    expect(qtyChanges(items, { c: "0" }).problem).toMatch(/Tape/);
+    expect(qtyChanges(items, { c: "-2" }).changes).toEqual([]);
+  });
+
   it("derives request status", () => {
     expect(requestStatus([{ status: "pending" }, { status: "in_cart" }])).toBe("partly_approved");
     expect(requestStatus([{ status: "denied" }, { status: "in_cart" }])).toBe("approved");
@@ -436,6 +451,56 @@ describe("purchases API", () => {
     expect(done.status).toBe("received");
     expect((await call("GET", "/orders?view=history", viewer)).data).toHaveLength(1);
     expect((await call("GET", `/requests/${r1.id}`, student)).data.status).toBe("received");
+  });
+
+  it("admins change ordered quantities on a cart, while marking it ordered, and on a placed order", async () => {
+    const r = (await call("POST", "/requests", student, { newTags: ["Drivetrain"], items: [{ ...kraken, qty: 3 }, vac] })).data;
+    await call("POST", `/items/${r.items[0].id}/decide`, admin, { decision: "approve", qty: 4 }); // approved with a different qty
+    await call("POST", `/items/${r.items[1].id}/decide`, admin, { decision: "approve" });
+    const carts = (await call("GET", "/orders?view=carts", viewer)).data;
+    const wcp = carts.find((c: any) => c.vendorKey === "wcp");
+    const hd = carts.find((c: any) => c.vendorKey !== "wcp");
+    const k = r.items[0].id;
+    const v = r.items[1].id;
+    expect(wcp.items[0]).toMatchObject({ qty: 4, requestedQty: 3 });
+
+    // Only admins, only items of this order, whole numbers ≥ 1.
+    expect((await call("PATCH", `/orders/${wcp.id}/quantities`, viewer, { items: [{ id: k, qty: 2 }] })).status).toBe(403);
+    expect((await call("PATCH", `/orders/${wcp.id}/quantities`, admin, { items: [{ id: v, qty: 2 }] })).status).toBe(400);
+    expect((await call("PATCH", `/orders/${wcp.id}/quantities`, admin, { items: [{ id: k, qty: 0 }] })).status).toBe(400);
+    expect((await call("PATCH", `/orders/${wcp.id}/quantities`, admin, { items: [{ id: k, qty: 2 }, { id: k, qty: 3 }] })).status).toBe(400);
+
+    // On a cart: the estimate follows, and the request keeps what was asked for.
+    const c2 = (await call("PATCH", `/orders/${wcp.id}/quantities`, admin, { items: [{ id: k, qty: 2 }] })).data;
+    expect(c2.estimatedCents).toBe(21799 * 2);
+    expect(c2.items[0]).toMatchObject({ qty: 2, requestedQty: 3, status: "in_cart" });
+    expect(c2.needsReview).toBe(false);
+    const mine = (await call("GET", `/requests/${r.id}`, student)).data;
+    expect(mine.items[0]).toMatchObject({ qty: 2, requestedQty: 3 });
+
+    // Marking ordered with quantities: the estimated subtotal uses them.
+    const placed = (await call("POST", `/orders/${hd.id}/place`, admin, { account: "WHS", vendorOrderNo: "HD1", items: [{ id: v, qty: 2 }] })).data;
+    expect(placed).toMatchObject({ status: "ordered", subtotalCents: 4998 * 2, totalCents: 4998 * 2, needsReview: false });
+    expect(placed.items[0]).toMatchObject({ qty: 2, requestedQty: 1, status: "ordered" });
+
+    // On a placed order: lowering to what arrived closes it; raising it again reopens it.
+    await call("POST", `/orders/${hd.id}/receive`, admin, { items: [{ id: v, qty: 1 }] });
+    const lower = (await call("PATCH", `/orders/${hd.id}/quantities`, admin, { items: [{ id: v, qty: 1 }] })).data;
+    expect(lower.status).toBe("received");
+    expect(lower.items[0]).toMatchObject({ qty: 1, receivedQty: 1, status: "received", requestedQty: null }); // back to what was asked
+    expect(lower.totalCents).toBe(4998 * 2); // recorded amounts stay
+    const raise = (await call("PATCH", `/orders/${hd.id}/quantities`, admin, { items: [{ id: v, qty: 3 }] })).data;
+    expect(raise.status).toBe("ordered");
+    expect(raise.items[0]).toMatchObject({ qty: 3, receivedQty: 1, status: "ordered", requestedQty: 1 });
+
+    const log = await env.DB.prepare("SELECT detail FROM purchase_log WHERE entity_id = ?1 AND action = 'quantities_changed' ORDER BY id").bind(hd.id).all();
+    expect(log.results.map((l: any) => JSON.parse(l.detail).items[0])).toEqual([
+      { id: v, name: "Shop vac", from: 2, to: 1 },
+      { id: v, name: "Shop vac", from: 1, to: 3 },
+    ]);
+    // The order edit route ignores items.
+    const edited = (await call("PATCH", `/orders/${hd.id}`, admin, { notes: "x", items: [{ id: v, qty: 9 }] })).data;
+    expect(edited.items[0].qty).toBe(3);
   });
 
   it("deny, withdraw, unapprove and cancel", async () => {

@@ -25,7 +25,7 @@ export function NeedsReview({ meta, flash, onChange }: { meta: PurchasesMeta; fl
     <section className="card" aria-labelledby="pu-review-h">
       <h2 id="pu-review-h">Needs review</h2>
       <p className="muted small">
-        Claude recorded {plural(orders.length, "order")} from email. Check each against the vendor's confirmation once.
+        Claude recorded {plural(orders.length, "order")} from email, or changed their quantities to match one. Check each against the vendor's confirmation once.
       </p>
       <ul className="pu-shipments">
         {orders.map((o) => (
@@ -73,6 +73,7 @@ function ReviewRow({ o: initial, meta, flash, onDone }: { o: OrderDto; meta: Pur
           <span className="badges">
             <OrderStatusBadge status={o.status} />
             <Badge tone="warn">From email</Badge>
+            {o.items.some((i) => i.requestedQty !== null) && <Badge tone="warn">Quantities changed</Badge>}
           </span>
         </summary>
         <ul className="pu-plain-list">
@@ -80,7 +81,10 @@ function ReviewRow({ o: initial, meta, flash, onDone }: { o: OrderDto; meta: Pur
             <li key={i.id} className="pu-review-line">
               <span className="pu-review-qty">{i.qty} ×</span>
               <ItemName i={i} showVendor={false} />
-              <span className="muted small pu-review-each">{money(i.unitPriceCents)} each</span>
+              <span className="muted small pu-review-each">
+                {money(i.unitPriceCents)} each
+                {i.requestedQty !== null && <Badge tone="warn">Asked for {i.requestedQty}</Badge>}
+              </span>
             </li>
           ))}
         </ul>
