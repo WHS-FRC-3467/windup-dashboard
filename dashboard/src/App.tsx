@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { NavLink, Navigate, Route, Routes, useLocation } from "react-router";
 import type { MeResponse } from "../../src/api/types";
 import { api, ApiError, AUTH_EVENT, signInUrl, signOut, slackSignInUrl, type AuthProblem } from "./api";
 import { ErrorBox, Loading, MeContext } from "./components";

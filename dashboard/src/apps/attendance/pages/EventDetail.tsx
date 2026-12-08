@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useParams } from "react-router";
 import type { CalendarEditOutcome, CancelEventResult, EventDetail, EventPerson, ReinstateEventResult, ResponsesOverrideResult } from "../../../../../src/api/types";
 import { api, driveUrl, errorMessage } from "../../../api";
 import { Avatar, Badge, ErrorBox, Loading, PageHeader, useApi, useFlash, useIsAdmin, useMe } from "../../../components";

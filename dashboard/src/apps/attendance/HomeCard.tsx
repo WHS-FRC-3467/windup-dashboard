@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 import type { EventSummary } from "../../../../src/api/types";
 import { Loading, useApi } from "../../components";
 import { fmtWhen } from "../../format";

@@ -1,6 +1,6 @@
 /** Small pieces shared by the Windup Purchases pages. */
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 import type {
   ItemDto,
   ItemStatus,

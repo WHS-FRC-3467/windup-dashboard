@@ -1,4 +1,4 @@
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 import { NumberInput, TextInput } from "./fields";
 import type { Path } from "./yamlDoc";
 import type { NavNode } from "./SettingsNav";

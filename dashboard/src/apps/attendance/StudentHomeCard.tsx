@@ -1,4 +1,4 @@
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 import type { StudentOverview } from "../../../../src/api/types";
 import { Loading, useApi } from "../../components";
 import { fmtWhen } from "../../format";
