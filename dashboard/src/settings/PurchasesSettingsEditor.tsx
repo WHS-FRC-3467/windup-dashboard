@@ -44,7 +44,7 @@ export function PurchasesSettingsEditor({ p, appOff, set }: PurchasesSettingsPro
           label="Send Slack messages from Purchases"
           checked={!!p?.send_messages}
           onChange={(v) => set(path("send_messages"), v)}
-          hint="Off: the dashboard and the Slack request form (/purchase) work, but the app never DMs or posts to anyone."
+          hint="On: the person who asked for a part gets a DM when it is approved, denied, shipped or arrives. Off: the dashboard and the Slack request form (/purchase) work, but the app never messages anyone."
         />
       </section>
 

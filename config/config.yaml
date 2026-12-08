@@ -208,7 +208,8 @@ transport:
 # Windup Purchases: part requests, approvals, per-vendor carts, order tracking, spending.
 # See docs/PURCHASES_PLAN.md.
 purchases:
-  # Slack DMs/posts from Purchases. The Slack request modal works either way.
+  # Slack DMs from Purchases: the requester hears when their parts are approved, denied, shipped
+  # or arrive. The Slack request form works either way.
   send_messages: false
   budget:
     season_total: 5000 # dollars, one budget for the whole season

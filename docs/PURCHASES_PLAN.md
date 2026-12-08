@@ -28,7 +28,7 @@ budget.
 | Approvals | **Dashboard only** in v1; no Slack approvals channel. |
 | Orders | **One order per vendor cart**: order #, shipping, tax and one or more tracking numbers per cart. Items are received individually (partial shipments). |
 | Tracking | **17TRACK API**, with manual status and a carrier link as the fallback when no key is set. |
-| Extras in v1 | Auto tracking, **receipts to Drive**, **reimbursements**. Requester status DMs are not in v1 (see §9). |
+| Extras in v1 | Auto tracking, **receipts to Drive**, **reimbursements**. Requester status DMs were added later, behind `send_messages` (§7). |
 
 ## 2. Part data: straight from the vendors
 
@@ -255,8 +255,22 @@ The item list is kept in the view's `private_metadata` (Slack allows 3,000 chara
 option (§9).
 
 **Message switch**: like Transport, `purchases.send_messages` (default **false**) gates every
-Slack post or DM, through a single `notify.ts` `dm()`/`post()` that logs via `SlackClient.postDm`
-(new `DmMeta` kinds `purchase_*`). The modal itself works either way.
+Slack DM, through the single send path `dmQueue()` in `notify.ts`. The modal itself works either way.
+
+**Requester DMs** (`notifyRequesters()` in `notify.ts`, DM kind `purchases`): the person who asked
+for a part gets one DM when it is
+
+- **approved** (with the quantity, and what they asked for if an admin changed it),
+- **denied** (with the admin's note),
+- **shipped** (when the order gets its first tracking number; the number itself is not sent),
+- **arrived** (when the item becomes fully received).
+
+One DM per person per action, listing their items (ten at most, the rest counted) with a link to
+My requests. Nobody is told about their own action, past orders and withdrawn requests are
+skipped, and a request made with Google sign-in reaches the one roster account with that email
+(none or several: no DM). The DMs are queued in the DM outbox, so the admin's request makes no
+Slack call, and they are sent from the dashboard API only: tracking added through the Claude
+connector messages nobody. Marking a cart ordered sends nothing.
 
 ## 8. Dashboard
 
@@ -296,7 +310,6 @@ exports cover it; easy to add later).
 
 ## 9. Not in v1 (candidates for later)
 
-- Requester DMs on approve/deny/ship/receive (all the plumbing is there behind `send_messages`).
 - Inventory / "we already have 12 of these" lookups.
 - Slack Approve/Deny panels in an approvals channel.
 - Separate budgets per tag, multi-season comparisons, purchase-order PDFs for the school.

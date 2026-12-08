@@ -1200,9 +1200,9 @@ export async function maybeCloseOrder(env: Env, orderId: string): Promise<void> 
 
 /**
  * Record what arrived. `items` sets each item's received quantity (absolute, 0..qty); `all`
- * marks every item fully received.
+ * marks every item fully received. Returns the ids of the items that became fully received now.
  */
-export async function receive(env: Env, actor: Actor, orderId: string, input: { items?: Array<{ id: string; qty: number }>; all?: boolean }): Promise<void> {
+export async function receive(env: Env, actor: Actor, orderId: string, input: { items?: Array<{ id: string; qty: number }>; all?: boolean }): Promise<string[]> {
   const o = await getOrderRow(env, orderId);
   if (!o) throw notFound("Order not found.");
   if (o.status === "cart") throw new ApiError(409, "conflict", "This cart hasn't been ordered yet.");
@@ -1212,12 +1212,14 @@ export async function receive(env: Env, actor: Actor, orderId: string, input: { 
   const who = actorLabel(actor);
   const changes: Array<{ id: string; qty: number }> = input.all ? items.map((i) => ({ id: i.id, qty: i.qty })) : (input.items ?? []);
   const stmts: D1PreparedStatement[] = [];
+  const arrived: string[] = [];
   for (const ch of changes) {
     const i = byId.get(ch.id);
     if (!i) throw new ApiError(400, "bad_request", "An item isn't part of this order.");
     if (!Number.isInteger(ch.qty) || ch.qty < 0) throw new ApiError(400, "bad_request", "Received quantity must be 0 or more.");
     const q = Math.min(ch.qty, i.qty);
     const full = q >= i.qty;
+    if (full && i.status !== "received") arrived.push(i.id);
     stmts.push(
       env.DB.prepare("UPDATE purchase_items SET received_qty = ?2, status = ?3, received_by = ?4, received_at = ?5, updated_at = ?6 WHERE id = ?1").bind(
         i.id,
@@ -1232,6 +1234,7 @@ export async function receive(env: Env, actor: Actor, orderId: string, input: { 
   await batch(env, stmts);
   await maybeCloseOrder(env, orderId);
   await logPurchase(env, who, "order", orderId, "received", { items: changes });
+  return arrived;
 }
 
 // ---------------------------------------------------------------------------
