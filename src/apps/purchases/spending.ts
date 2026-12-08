@@ -5,6 +5,8 @@
  * An order's actual total is split over its items in proportion to their estimated cost; a
  * request with two tags counts toward both tags. Financial accounts are separate from tags: an
  * order or paid reimbursement has at most one, so "by account" adds up to the money spent.
+ * Orders under Needs review (`needs_review = 1`) still count as spent; the part of Spent they make
+ * up is also reported on its own (awaitingReview*), with the same per-order amount.
  */
 import { DateTime } from "luxon";
 import type { Env } from "../../env";
@@ -87,11 +89,19 @@ export async function spendingFor(env: Env, cfg: AppConfig, now = Date.now()): P
   const byAccount = new Rows();
   /** Accounts in Settings, by lowercase name: an old spelling in a row still lands on the current one. */
   const known = new Map(cfg.purchases.accounts.map((a) => [a.toLowerCase(), a]));
-  const spentFrom = (account: string | null | undefined, cents: number) => {
+  const accountOf = (account: string | null | undefined) => {
     const name = account?.trim() || null;
     const label = name ? (known.get(name.toLowerCase()) ?? name) : NO_ACCOUNT;
-    byAccount.add(name ? `account:${label.toLowerCase()}` : "none", label, "spentCents", cents);
+    return { key: name ? `account:${label.toLowerCase()}` : "none", label };
   };
+  const spentFrom = (account: string | null | undefined, cents: number) => {
+    const a = accountOf(account);
+    byAccount.add(a.key, a.label, "spentCents", cents);
+  };
+  /** Spent orders still under Needs review: a part of Spent, per account key too. */
+  let reviewCents = 0;
+  let reviewOrders = 0;
+  const reviewByAccount = new Map<string, number>();
   const byMonth = new Map<string, number>();
   const lines: SpendLine[] = [];
   let spent = 0;
@@ -112,20 +122,28 @@ export async function spendingFor(env: Env, cfg: AppConfig, now = Date.now()): P
     const actual = orderActual(o, est);
     spent += actual;
     spentFrom(o.account, actual);
+    const awaiting = !!o.needs_review;
+    if (awaiting) {
+      reviewCents += actual;
+      reviewOrders++;
+      const key = accountOf(o.account).key;
+      reviewByAccount.set(key, (reviewByAccount.get(key) ?? 0) + actual);
+    }
+    const lineStatus = (status: string) => (awaiting ? `${status} (awaiting review)` : status);
     const month = DateTime.fromMillis(o.placed_at!, { zone: tz }).toFormat("yyyy-LL");
     byMonth.set(month, (byMonth.get(month) ?? 0) + actual);
     if (!its.length) {
       // No ordered or received items to split over: the page counts the whole total (Untagged),
       // so the CSV gets one line for the order itself and adds up to the same amount.
       credit([], o.vendor_key, o.vendor_name, "spentCents", actual);
-      lines.push({ kind: "order", date: o.placed_at!, vendor: o.vendor_name, orderNo: o.vendor_order_no, sku: null, name: "Order total (no ordered items)", qty: 0, cents: actual, tags: [], account: o.account ?? null, status: o.status });
+      lines.push({ kind: "order", date: o.placed_at!, vendor: o.vendor_name, orderNo: o.vendor_order_no, sku: null, name: "Order total (no ordered items)", qty: 0, cents: actual, tags: [], account: o.account ?? null, status: lineStatus(o.status) });
       continue;
     }
     const parts = allocate(actual, its.map((i) => i.unit_price_cents * i.qty));
     its.forEach((i, k) => {
       const tags = tagsOf.get(i.request_id) ?? [];
       credit(tags, o.vendor_key, o.vendor_name, "spentCents", parts[k]);
-      lines.push({ kind: "order", date: o.placed_at!, vendor: o.vendor_name, orderNo: o.vendor_order_no, sku: i.sku, name: i.name, qty: i.qty, cents: parts[k], tags, account: o.account ?? null, status: i.status });
+      lines.push({ kind: "order", date: o.placed_at!, vendor: o.vendor_name, orderNo: o.vendor_order_no, sku: i.sku, name: i.name, qty: i.qty, cents: parts[k], tags, account: o.account ?? null, status: lineStatus(i.status) });
     });
   }
 
@@ -163,9 +181,11 @@ export async function spendingFor(env: Env, cfg: AppConfig, now = Date.now()): P
     committedCents: committed,
     pendingCents: pending,
     remainingCents: budget - spent - committed,
+    awaitingReviewCents: reviewCents,
+    awaitingReviewOrders: reviewOrders,
     byTag: byTag.list(),
     byVendor: byVendor.list(),
-    byAccount: accountRows(cfg, byAccount.list()),
+    byAccount: accountRows(cfg, byAccount.list()).map((r) => ({ ...r, awaitingReviewCents: reviewByAccount.get(r.key) ?? 0 })),
     byMonth: [...byMonth].sort(([a], [b]) => a.localeCompare(b)).map(([month, spentCents]) => ({ month, spentCents })),
     lines: lines.sort((a, b) => a.date - b.date),
   };
@@ -198,5 +218,6 @@ export interface SpendLine {
   tags: string[];
   /** Financial account that paid; null = not set. */
   account: string | null;
+  /** Item (or order) status; " (awaiting review)" is added while the order is under Needs review. */
   status: string;
 }

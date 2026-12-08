@@ -391,6 +391,8 @@ export interface SpendingRow {
   spentCents: number;
   committedCents: number;
   pendingCents: number;
+  /** byAccount only: the part of spentCents from orders still under Needs review. */
+  awaitingReviewCents?: number;
 }
 
 export interface SpendingDto {
@@ -405,6 +407,13 @@ export interface SpendingDto {
   /** Items awaiting approval + submitted reimbursements. */
   pendingCents: number;
   remainingCents: number;
+  /**
+   * The part of spentCents from placed orders still under Needs review (recorded through the
+   * Claude connector or flagged as a probable duplicate). Already included in spentCents.
+   */
+  awaitingReviewCents: number;
+  /** How many orders make up awaitingReviewCents. */
+  awaitingReviewOrders: number;
   /** Per tag. A request with two tags counts toward both, so these can add up to more than the total. */
   byTag: SpendingRow[];
   byVendor: SpendingRow[];

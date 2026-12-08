@@ -705,7 +705,8 @@ describe("purchases API", () => {
         return String(u).includes("suggest.json") ? json(fixture("wcp-suggest.json")) : json({}, 404);
       }),
     );
-    expect(await fillMissingPhotos(env, cfgOf(PURCHASES_YAML))).toBe(1);
+    // Five lookups in one go (a tick allows one) so every item is tried here.
+    expect(await fillMissingPhotos(env, cfgOf(PURCHASES_YAML), Date.now(), 5, 5)).toBe(1);
     const after = (await call("GET", `/orders/${o.id}`, viewer)).data;
     const kraken = after.items.filter((i: any) => i.name.startsWith("Kraken"));
     expect(kraken.every((i: any) => /^https:\/\//.test(i.imageUrl) && i.url === "https://wcproducts.com/products/wcp-0940")).toBe(true);

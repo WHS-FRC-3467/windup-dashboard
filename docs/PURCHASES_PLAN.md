@@ -184,6 +184,9 @@ be edited or deleted (admin, logged).
   awaiting approval. Shown as a bar against the budget, plus a breakdown **by tag** and by vendor, month
   by month, with a CSV export. A request with two tags counts toward both, so the per-tag totals
   can add up to more than the total spent (the page says so); the budget bar uses each dollar once.
+- Orders under **Needs review** (recorded through the Claude connector, or a probable duplicate)
+  still count as spent; the page, the By account table, the CSV status column and the connector's
+  `purchases_spending` also show how much of Spent they make up until an admin presses "Looks right".
 - Shipping and tax are recorded per order, not per item. For the tag breakdown they are split
   across the order's items in proportion to their cost.
 - **Who sees it:** every mentor (`requireMentor`: mentors and admins). Students never see the tab,
