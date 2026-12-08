@@ -201,9 +201,9 @@ describe("typeahead", () => {
       let done = false;
       void pending.then(() => (done = true));
       // Wait (real time, not a number of turns: a loaded CI runner needs more of them) until the
-      // handler has set its deadline timer. Date and setImmediate are not faked here.
-      const giveUp = Date.now() + 10_000;
-      while (vi.getTimerCount() === 0 && Date.now() < giveUp) await new Promise((r) => setImmediate(r));
+      // handler has set its deadline timer. performance.now and setImmediate are never faked here.
+      const giveUp = performance.now() + 10_000;
+      while (vi.getTimerCount() === 0 && performance.now() < giveUp) await new Promise((r) => setImmediate(r));
       expect(vi.getTimerCount()).toBe(1);
       await vi.advanceTimersByTimeAsync(OPTIONS_DEADLINE_MS - 1);
       expect(done).toBe(false); // still waiting on the vendor just before the deadline
