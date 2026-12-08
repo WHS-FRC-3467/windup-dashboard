@@ -30,6 +30,9 @@ updates the Slack post and may DM a slip prompt.
 circuit breaker on 429/403/5xx/bot pages, 1 h cache). Never add another path to a vendor, never
 crawl a catalog (Shopify `/products.json` answers 429), and never fetch VendorDiff (we only link to it).
 Purchases is off by default (`APPS_OFF_BY_DEFAULT`); students never see spending.
+**Purchases never sends a Slack message while `purchases.send_messages` is false** (the default): `dmQueue()` in
+`src/apps/purchases/notify.ts` is its only send path. Requester DMs (approved, denied, shipped, arrived) go
+through `notifyRequesters()` there, called from the dashboard API only, never from a connector tool.
 **Windup CAM makes G-code that runs a machine.** The generator is PenguinCAM
 (`WHS-FRC-3467/PenguinCAM`). It runs in one of two places, chosen by `camMode()` in
 `src/apps/cam/service.ts`: with only the KV namespace `CAM_FILES` bound, in the signed-in person's

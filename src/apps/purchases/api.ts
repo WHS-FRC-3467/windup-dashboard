@@ -78,6 +78,7 @@ import { vendorByKey } from "./vendors/sites";
 import { spendingFor } from "./spending";
 import { attachOrderFile, readUpload, receiptsEnabled, uploadReceipt } from "./files";
 import { refreshShipments, trackingAuto } from "./tracking";
+import { messagingOn, notifyRequesters } from "./notify";
 import { DateStr, DecideAllZ, DecideZ, OptText, PastZ, PlaceCartZ, PlaceZ, QtyChangesZ, ReimbZ, RequestZ, TagsZ } from "./schemas";
 
 type PEnv = { Bindings: Env; Variables: AppEnv["Variables"] & { actor: Actor; cfg: AppConfig } };
@@ -363,6 +364,22 @@ async function recheckNow(c: C, items: ItemRow[]): Promise<void> {
   await recheckItems(c.env, c.get("cfg"), items, RECHECK_NOW_MAX);
 }
 
+/** Tell requesters their order shipped: on its first tracking number only, for the items not here yet. */
+async function notifyShipped(c: C, orderId: string): Promise<void> {
+  if (!(await messagingOn(c.env))) return;
+  const [n, items] = await c.env.DB.batch<{ n?: number; id?: string }>([
+    c.env.DB.prepare("SELECT COUNT(*) AS n FROM purchase_shipments WHERE order_id = ?1").bind(orderId),
+    c.env.DB.prepare("SELECT id FROM purchase_items WHERE order_id = ?1 AND status = 'ordered'").bind(orderId),
+  ]);
+  if (n.results[0]?.n !== 1) return;
+  await notifyRequesters(
+    c.env,
+    c.get("actor"),
+    items.results.map((i) => i.id!),
+    "shipped",
+  );
+}
+
 const reqDto = async (c: C, id: string): Promise<RequestDto> => (await getRequestDto(c.env, id, c.get("actor")))!;
 const ordDto = async (c: C, id: string): Promise<OrderDto> => {
   const o = await getOrderDto(c.env, id);
@@ -376,6 +393,7 @@ purchasesApi.post("/requests/:id/decide", async (c) => {
   const qtyChanges = decision === "approve" && items?.length ? await setPendingQuantities(c.env, c.get("actor"), c.req.param("id"), items) : [];
   const ids = await decideRequest(c.env, c.get("actor"), c.req.param("id"), decision, note);
   await adminAudit(c, `request.${decision}`, { request: c.req.param("id"), items: ids.length, ...(qtyChanges.length ? { quantities: qtyChanges } : {}) });
+  await later(c, notifyRequesters(c.env, c.get("actor"), ids, decision === "approve" ? "approved" : "denied"));
   if (decision === "approve") {
     // One read for all the approved items, in request order.
     const { results } = await c.env.DB.prepare("SELECT * FROM purchase_items WHERE id IN (SELECT value FROM json_each(?1)) ORDER BY rowid").bind(JSON.stringify(ids)).all<ItemRow>();
@@ -388,6 +406,7 @@ purchasesApi.post("/items/:id/decide", async (c) => {
   const { decision, note, qty } = await jsonBody(c as any, DecideZ);
   const item = await decideItem(c.env, c.get("actor"), c.req.param("id"), decision, note, qty);
   await adminAudit(c, `item.${decision}`, { item: item.id, request: item.request_id });
+  await later(c, notifyRequesters(c.env, c.get("actor"), [item.id], decision === "approve" ? "approved" : "denied"));
   if (decision === "approve") await later(c, recheckNow(c, [item]));
   return c.json(await reqDto(c, item.request_id));
 });
@@ -489,6 +508,7 @@ purchasesApi.post("/orders/:id/shipments", async (c) => {
   const id = await addShipment(c.env, c.get("actor"), c.req.param("id"), tracking_no, carrier);
   const row = await c.env.DB.prepare("SELECT * FROM purchase_shipments WHERE id = ?1").bind(id).first<ShipmentRow>();
   if (row) await later(c, refreshShipments(c.env, [row]));
+  await later(c, notifyShipped(c, c.req.param("id")));
   return c.json(await ordDto(c, c.req.param("id")));
 });
 
@@ -519,7 +539,8 @@ purchasesApi.post("/shipments/:id/refresh", async (c) => {
 purchasesApi.post("/orders/:id/receive", async (c) => {
   const input = await jsonBody(c as any, z.object({ items: z.array(z.object({ id: z.string(), qty: z.number().int().min(0).max(100_000) })).max(200).optional(), all: z.boolean().optional() }));
   if (!input.all && !input.items?.length) throw new ApiError(400, "bad_request", "Say which items arrived.");
-  await receive(c.env, c.get("actor"), c.req.param("id"), input);
+  const arrived = await receive(c.env, c.get("actor"), c.req.param("id"), input);
+  await later(c, notifyRequesters(c.env, c.get("actor"), arrived, "received"));
   await adminAudit(c, "order.receive", { order: c.req.param("id"), ...(input.all ? { all: true } : { items: input.items }) });
   return c.json(await ordDto(c, c.req.param("id")));
 });
