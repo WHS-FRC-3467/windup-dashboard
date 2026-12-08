@@ -170,10 +170,36 @@ export interface Actor {
   id: string;
   name: string | null;
   role: "admin" | "mentor" | "student";
+  /**
+   * Staff only: their own Slack user id (see staffSlackId), so requests they made in Slack, which
+   * are stored under that Slack id, count as theirs. Never set for students.
+   */
+  slackId?: string | null;
 }
 
 export const actorLabel = (a: Actor) => a.name || a.id;
 export const isStaff = (a: Actor) => a.role === "admin" || a.role === "mentor";
+
+/**
+ * Whether a row made by (kind, id) belongs to this actor: same identity, or, for staff, the row
+ * was made in Slack by their own Slack account (#42). A student only ever matches their own id.
+ */
+export function ownsRow(a: Actor, kind: string, id: string): boolean {
+  if (a.kind === kind && a.id.toLowerCase() === id.toLowerCase()) return true;
+  return a.kind === "google" && isStaff(a) && !!a.slackId && kind === "slack" && id === a.slackId;
+}
+
+/**
+ * A staff member's own Slack user id: the roster account (slack_users, synced from Slack profiles)
+ * whose email is their sign-in email. Null when none or more than one account has that email, so an
+ * ambiguous roster never links a mentor to someone else's Slack requests.
+ */
+export async function staffSlackId(env: Env, email: string): Promise<string | null> {
+  const { results } = await env.DB.prepare("SELECT user_id FROM slack_users WHERE lower(email) = lower(?1) AND deleted = 0 LIMIT 2")
+    .bind(email)
+    .all<{ user_id: string }>();
+  return results.length === 1 ? results[0].user_id : null;
+}
 
 export const newId = (prefix: string) => `${prefix}_${randomId(9)}`;
 
@@ -463,7 +489,7 @@ export async function requestDtos(env: Env, reqs: RequestRow[], viewer?: Actor):
   return reqs.map((r) => {
     const its = byReq.get(r.id) ?? [];
     const dtos = its.map((i) => itemDto(i, i.order_id ? orders.get(i.order_id) : undefined, i.order_id ? (ships.get(i.order_id) ?? []) : []));
-    const own = !!viewer && viewer.kind === r.requester_kind && viewer.id.toLowerCase() === r.requester_id.toLowerCase();
+    const own = !!viewer && ownsRow(viewer, r.requester_kind, r.requester_id);
     return {
       id: r.id,
       requester: { kind: r.requester_kind, id: r.requester_id, name: r.requester_name },

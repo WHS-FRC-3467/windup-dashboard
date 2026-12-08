@@ -16,6 +16,8 @@ import {
   ACTION_VARIANT,
   ACTION_VENDOR,
   hitText,
+  OPTIONS_DEADLINE_MS,
+  STILL_SEARCHING,
   STOCK_KEY,
   readState,
   requestModal,
@@ -160,6 +162,71 @@ describe("typeahead", () => {
     for (const o of opts) {
       expect(Array.from(o.text.text as string).length).toBeLessThanOrEqual(75);
       expect(o.value.length).toBeLessThanOrEqual(150);
+    }
+  });
+
+  it("answers a fast search directly, with no background work", async () => {
+    fakeWorld();
+    const { ctx, promises } = fakeCtx();
+    const view = viewWith(env, { v: "wcp", r: 0, i: [] }, { vendor: { [ACTION_VENDOR]: { selected_option: { value: "wcp" } } } });
+    const body: any = await (await slackRoutes.request("/options", await signedPayload({ type: "block_suggestion", action_id: ACTION_PART, value: "kraken x60", view, user: { id: "U1" } }), env, ctx)).json();
+    expect(body.option_groups[0].options.length).toBeGreaterThan(0);
+    expect(promises).toEqual([]);
+  });
+
+  it("answers in time when the vendor is slow, finishes in the background and serves the cache next", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const vendor: string[] = [];
+      let answer!: (r: Response) => void;
+      const slow = new Promise<Response>((r) => (answer = r));
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: any) => {
+          const url = typeof input === "string" ? input : input.url;
+          vendor.push(url);
+          return url.startsWith("https://wcproducts.com/search/suggest.json") ? slow : new Response("not found", { status: 404 });
+        }),
+      );
+      const view = viewWith(env, { v: "wcp", r: 0, i: [] }, { vendor: { [ACTION_VENDOR]: { selected_option: { value: "wcp" } } } });
+      const ask = async (ctx: any) => {
+        const pending = slackRoutes.request("/options", await signedPayload({ type: "block_suggestion", action_id: ACTION_PART, value: "Kraken", view, user: { id: "U1" } }), env, ctx);
+        let done = false;
+        void pending.then(() => (done = true));
+        // Wait (real time) until the handler has set its deadline timer.
+        for (let i = 0; i < 1000 && vi.getTimerCount() === 0; i++) await new Promise((r) => setImmediate(r));
+        expect(vi.getTimerCount()).toBe(1);
+        await vi.advanceTimersByTimeAsync(OPTIONS_DEADLINE_MS - 1);
+        expect(done).toBe(false); // still waiting on the vendor just before the deadline
+        await vi.advanceTimersByTimeAsync(1);
+        return (await (await pending).json()) as any;
+      };
+
+      // 1. The vendor hasn't answered by the deadline: a hint, and the search keeps running.
+      const first = fakeCtx();
+      expect(await ask(first.ctx)).toEqual({ options: [{ text: { type: "plain_text", text: STILL_SEARCHING, emoji: true }, value: "none" }] });
+      expect(first.promises).toHaveLength(1);
+      expect(vendor.filter((u) => u.includes("suggest.json"))).toHaveLength(1);
+
+      // 2. The same words again while it's still running: no second request to the vendor.
+      const second = fakeCtx();
+      expect((await ask(second.ctx)).options[0].text.text).toBe(STILL_SEARCHING);
+      expect(vendor.filter((u) => u.includes("suggest.json"))).toHaveLength(1);
+
+      // 3. The vendor answers; the background work caches it without tripping the breaker.
+      answer(json(fixture("wcp-suggest.json")));
+      await Promise.all([...first.promises, ...second.promises]);
+      const guard = await env.DB.prepare("SELECT breaker_until, breaker_level FROM purchase_fetch_guard WHERE host = 'wcproducts.com'").first();
+      expect(guard).toMatchObject({ breaker_until: 0, breaker_level: 0 });
+
+      // 4. Next time it's served from the cache, at once.
+      const third = fakeCtx();
+      const res: any = await (await slackRoutes.request("/options", await signedPayload({ type: "block_suggestion", action_id: ACTION_PART, value: "kraken", view, user: { id: "U1" } }), env, third.ctx)).json();
+      expect(res.option_groups[0].options[0].value).toBe("h:wcp-0940");
+      expect(third.promises).toEqual([]);
+      expect(vendor.filter((u) => u.includes("suggest.json"))).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
     }
   });
 
