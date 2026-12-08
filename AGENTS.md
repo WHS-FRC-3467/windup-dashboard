@@ -220,6 +220,8 @@ and `npm run build`; these are exactly what the deploy workflow runs.
   `requireAdmin` (role re-read from config on each request); student routes use `requireStudent`
   and must only read the signed-in student's own rows; mutating `/api` calls reject
   cross-site `Origin`; admin actions call `audit()`. Keep it that way for new endpoints.
+  Request bodies are capped at 1 MB, counted as they are read (`requestBodyLimit`, `src/api/bodyLimit.ts`);
+  a route that takes files gets a larger limit in `BODY_LIMITS` in `src/index.ts`, a little above its file cap.
 - **Claude connector tools** (`src/apps/<id>/mcp.ts`): call the same functions the app's API calls (no
   second copy of a rule), **never send Slack messages or DMs** (no publish, cancel, RSVP or anything that
   reaches `dm()`/`postDm`), return names and Slack ids but never emails, phone numbers, addresses, parent
