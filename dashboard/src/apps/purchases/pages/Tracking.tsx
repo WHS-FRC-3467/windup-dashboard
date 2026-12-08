@@ -176,6 +176,7 @@ function ShipmentRow({
             .join(" · ")}
         </span>
       </p>
+      {trackingAuto && s.trackingProblem && <TrackingProblemNote s={s} />}
       {(admin || (canTrack && trackingAuto)) && (
         <div className="btn-row">
           {admin && manual && (
@@ -208,6 +209,22 @@ function ShipmentRow({
         </div>
       )}
     </li>
+  );
+}
+
+/** Automatic tracking keeps failing on this number (#41): say so, and whether the cron gave up. */
+function TrackingProblemNote({ s }: { s: ShipmentDto }) {
+  const p = s.trackingProblem!;
+  // The reason is often already the last event ("Automatic tracking couldn't start: …").
+  const why = p.reason && !s.lastEvent?.includes(p.reason) ? ` (${p.reason})` : "";
+  const what = p.kind === "rejected" ? `Rejected by the carrier lookup${why}.` : `The carrier lookup failed ${plural(p.failures, "time")} in a row${why}.`;
+  const next = p.stopped
+    ? `Automatic tracking stopped. ${p.kind === "rejected" ? "Check the number and carrier, then press" : "Press"} Refresh tracking to try again.`
+    : `Trying again ${p.retryAt && p.retryAt > Date.now() ? relative(p.retryAt) : "soon"}.`;
+  return (
+    <p className="note small" role="status">
+      {what} {next}
+    </p>
   );
 }
 

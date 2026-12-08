@@ -206,6 +206,21 @@ export interface ShipmentDto {
   eta: string | null;
   deliveredAt: number | null;
   checkedAt: number | null;
+  /** Automatic tracking keeps failing on this number (null when healthy). Staff pages only. */
+  trackingProblem: TrackingProblem | null;
+}
+
+/** Consecutive failed 17TRACK lookups of one shipment (#41). */
+export interface TrackingProblem {
+  /** "rejected": 17TRACK turned the number down; "error": it gave no usable answer (network, 5xx…). */
+  kind: "rejected" | "error";
+  /** 17TRACK's reason or the error, if any. */
+  reason: string | null;
+  failures: number;
+  /** The cron gave up; only Refresh tracking (or editing the number or carrier) tries again. */
+  stopped: boolean;
+  /** When the cron tries again (null when stopped). */
+  retryAt: number | null;
 }
 
 export interface ItemDto {

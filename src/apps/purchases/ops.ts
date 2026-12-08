@@ -772,13 +772,15 @@ export async function updateShipment(
       .bind(id, patch.status, patch.status === "delivered" ? (s.delivered_at ?? now) : null, now)
       .run();
   }
-  // A new carrier means registering with 17TRACK again (it needs the carrier for some numbers).
+  // A new carrier or number means registering with 17TRACK again (it needs the carrier for some
+  // numbers), on the next poll, with the failed-lookup backoff cleared (tracking.ts, #41).
+  const retrack = "registered = 0, checked_at = NULL, track_failures = 0, track_retry_at = NULL, track_error = NULL, track_error_kind = NULL";
   if (patch.carrier !== undefined)
-    await env.DB.prepare("UPDATE purchase_shipments SET carrier = ?2, registered = 0, checked_at = NULL WHERE id = ?1").bind(id, clip(patch.carrier, 20)?.toLowerCase() ?? null).run();
+    await env.DB.prepare(`UPDATE purchase_shipments SET carrier = ?2, ${retrack} WHERE id = ?1`).bind(id, clip(patch.carrier, 20)?.toLowerCase() ?? null).run();
   if (patch.trackingNo !== undefined) {
     const n = patch.trackingNo.replace(/\s+/g, "").slice(0, 60);
     if (n.length < 5) throw new ApiError(400, "bad_request", "That tracking number looks too short.");
-    await env.DB.prepare("UPDATE purchase_shipments SET tracking_no = ?2, registered = 0, status_source = 'manual' WHERE id = ?1").bind(id, n).run();
+    await env.DB.prepare(`UPDATE purchase_shipments SET tracking_no = ?2, status_source = 'manual', ${retrack} WHERE id = ?1`).bind(id, n).run();
   }
   if (patch.eta !== undefined) await env.DB.prepare("UPDATE purchase_shipments SET eta = ?2 WHERE id = ?1").bind(id, clip(patch.eta, 40)).run();
   await logPurchase(env, actorLabel(actor), "shipment", id, "edited", patch);

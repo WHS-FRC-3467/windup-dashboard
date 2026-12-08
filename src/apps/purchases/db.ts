@@ -6,6 +6,7 @@ import { DateTime } from "luxon";
 import type { Env } from "../../env";
 import type { AppConfig } from "../../config/schema";
 import { randomId } from "../../lib/crypto";
+import { MAX_TRACKING_FAILURES } from "./tracking";
 import type {
   BoardItem,
   FileDto,
@@ -116,6 +117,11 @@ export interface ShipmentRow {
   registered: number;
   checked_at: number | null;
   created_at: number;
+  /** Tracking backoff (migration 0022, tracking.ts): consecutive failed lookups, next try, last reason. */
+  track_failures?: number;
+  track_retry_at?: number | null;
+  track_error?: string | null;
+  track_error_kind?: "rejected" | "error" | null;
 }
 
 export interface ReimbursementRow {
@@ -395,7 +401,15 @@ export function shipmentDto(s: ShipmentRow): ShipmentDto {
     eta: s.eta,
     deliveredAt: s.delivered_at,
     checkedAt: s.checked_at,
+    trackingProblem: trackingProblem(s),
   };
+}
+
+function trackingProblem(s: ShipmentRow): ShipmentDto["trackingProblem"] {
+  const n = s.track_failures ?? 0;
+  if (n <= 0) return null;
+  const stopped = n >= MAX_TRACKING_FAILURES;
+  return { kind: s.track_error_kind === "rejected" ? "rejected" : "error", reason: s.track_error ?? null, failures: n, stopped, retryAt: stopped ? null : (s.track_retry_at ?? null) };
 }
 
 const fileDto = (f: FileRow): FileDto => ({ id: f.id, driveFileId: f.drive_file_id, name: f.name, uploadedBy: f.uploaded_by, at: f.at });
