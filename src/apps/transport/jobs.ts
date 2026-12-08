@@ -7,7 +7,7 @@ import type { Env } from "../../env";
 import type { AppConfig } from "../../config/schema";
 import { parseDuration } from "../../config/schema";
 import { getConfig } from "../../config/load";
-import { jobRan, recordJob } from "../../jobs/jobRuns";
+import { jobRan, jobsRan, recordJob, recordJobs } from "../../jobs/jobRuns";
 import { esc } from "../../slack/blocks";
 import { formatShort } from "../../lib/time";
 import { loadUsers } from "../../api/data";
@@ -26,14 +26,14 @@ import {
   ruleOf,
   requireSlipOf,
   selectIn,
-  slackIdForEmail,
+  slackIdsForEmails,
   type SignupRow,
   type TEventRow,
 } from "./db";
 import { isSeated, loadEventsData, person, seatedOn, type EventData } from "./board";
 import { cancelVehicle, notifyPromoted, removeShuttleRides, removeSignups } from "./ops";
 import { syncTransport } from "./sync";
-import { ACTION_CHAPERONE, dm, dmMany, eventLine, legName, signupPrompt } from "./notify";
+import { ACTION_CHAPERONE, dm, dmMany, dmQueue, eventLine, legName, signupPrompt, type TransportDm } from "./notify";
 
 const SYNC_EVERY_MS = 15 * 60_000;
 
@@ -65,47 +65,56 @@ async function unansweredByEvent(env: Env, cfg: AppConfig, evs: TEventRow[]): Pr
 
 /** DM roster students once when an event's sign-ups are open. */
 export async function runAnnounce(env: Env, cfg: AppConfig, now: number): Promise<number> {
-  let sent = 0;
   const open = (await upcoming(env, now, "AND announced_at IS NULL")).filter((ev) => !isClosed(cfg, ev, now));
+  if (!open.length) return 0;
   const unanswered = await unansweredByEvent(env, cfg, open);
-  for (const ev of open) {
-    const r = await env.DB.prepare("UPDATE transport_events SET announced_at = ?2 WHERE id = ?1 AND announced_at IS NULL").bind(ev.id, now).run();
-    if (!r.meta.changes) continue;
+  // Claimed first, in one batch; an event another run claimed meanwhile is skipped.
+  const claimed = await env.DB.batch(open.map((ev) => env.DB.prepare("UPDATE transport_events SET announced_at = ?2 WHERE id = ?1 AND announced_at IS NULL").bind(ev.id, now)));
+  const dms: TransportDm[] = [];
+  open.forEach((ev, i) => {
+    if (!claimed[i]?.meta?.changes) return;
     const msg = signupPrompt(env, cfg, ev, `Transport sign-ups are open (until ${formatShort(cfg.timezone, deadlineOf(cfg, ev))}).`);
-    for (const u of unanswered.get(ev.id) ?? []) if (await dm(env, u, msg.text, msg.blocks)) sent++;
-  }
-  return sent;
+    for (const userId of unanswered.get(ev.id) ?? []) dms.push({ userId, ...msg });
+  });
+  return dmQueue(env, dms);
 }
 
 /** Reminders at rule.reminders offsets before the deadline, to roster students without an answer. Each fires once. */
 export async function runReminders(env: Env, cfg: AppConfig, now: number): Promise<number> {
-  let sent = 0;
   // First find the events with a reminder that hasn't gone out, then read who hasn't answered for all of them at once.
-  const fresh: { ev: TEventRow; deadline: number; keys: string[] }[] = [];
+  const candidates: { ev: TEventRow; deadline: number; keys: string[] }[] = [];
   for (const ev of await upcoming(env, now)) {
     const rule = ruleOf(cfg, ev);
     if (!rule || !rule.reminders.length || isClosed(cfg, ev, now)) continue;
     const deadline = deadlineOf(cfg, ev);
     // All reminders that are due; only the latest one is sent (no burst when an event is tracked late).
     const due = rule.reminders.filter((r) => now >= deadline - parseDuration(r.before));
-    const keys: string[] = [];
-    for (const r of due) {
-      const key = `transport_reminder:${ev.id}:${r.before}`;
-      if (!(await jobRan(env, "transport-reminders", key))) keys.push(key);
-    }
-    if (keys.length) fresh.push({ ev, deadline, keys });
+    if (due.length) candidates.push({ ev, deadline, keys: due.map((r) => `transport_reminder:${ev.id}:${r.before}`) });
   }
+  const ran = await jobsRan(
+    env,
+    "transport-reminders",
+    candidates.flatMap((c) => c.keys),
+  );
+  const fresh = candidates.map((c) => ({ ...c, keys: c.keys.filter((k) => !ran.has(k)) })).filter((c) => c.keys.length);
+  if (!fresh.length) return 0;
   const unanswered = await unansweredByEvent(
     env,
     cfg,
     fresh.map((f) => f.ev),
   );
-  for (const { ev, deadline, keys } of fresh) {
-    for (const key of keys) await recordJob(env, "transport-reminders", key, now);
+  await recordJobs(
+    env,
+    "transport-reminders",
+    fresh.flatMap((f) => f.keys),
+    now,
+  );
+  const dms: TransportDm[] = [];
+  for (const { ev, deadline } of fresh) {
     const msg = signupPrompt(env, cfg, ev, `⏰ Reminder: transport sign-ups close ${formatShort(cfg.timezone, deadline)}.`);
-    for (const u of unanswered.get(ev.id) ?? []) if (await dm(env, u, msg.text, msg.blocks)) sent++;
+    for (const userId of unanswered.get(ev.id) ?? []) dms.push({ userId, ...msg });
   }
-  return sent;
+  return dmQueue(env, dms);
 }
 
 function rideLines(cfg: AppConfig, d: EventData, userId: string): string[] {
@@ -161,28 +170,34 @@ export async function runTomorrow(env: Env, cfg: AppConfig, now: number): Promis
   const local = DateTime.fromMillis(now, { zone: cfg.timezone });
   if (local.hour < 18) return 0;
   const tomorrow = local.plus({ days: 1 }).toISODate();
-  let sent = 0;
-  const due: TEventRow[] = [];
-  for (const ev of await upcoming(env, now, `AND start_at < ${Math.floor(now + 2 * 86_400_000)}`)) {
-    if (DateTime.fromMillis(ev.start_at, { zone: cfg.timezone }).toISODate() !== tomorrow) continue;
-    if (!(await jobRan(env, "transport-tomorrow", `transport_tomorrow:${ev.id}`))) due.push(ev);
-  }
-  for (const d of await loadEventsData(env, cfg, due)) {
+  const key = (ev: TEventRow) => `transport_tomorrow:${ev.id}`;
+  const forTomorrow = (await upcoming(env, now, `AND start_at < ${Math.floor(now + 2 * 86_400_000)}`)).filter(
+    (ev) => DateTime.fromMillis(ev.start_at, { zone: cfg.timezone }).toISODate() === tomorrow,
+  );
+  const ran = await jobsRan(env, "transport-tomorrow", forTomorrow.map(key));
+  const due = forTomorrow.filter((ev) => !ran.has(key(ev)));
+  const data = await loadEventsData(env, cfg, due);
+  await recordJobs(env, "transport-tomorrow", due.map(key), now);
+  const chaperoneIds = await slackIdsForEmails(
+    env,
+    data.flatMap((d) => d.chaperones.map((c) => c.person)),
+  );
+  const dms: TransportDm[] = [];
+  for (const d of data) {
     const { ev } = d;
-    await recordJob(env, "transport-tomorrow", `transport_tomorrow:${ev.id}`, now);
     const users = new Set(d.signups.map((s) => s.user_id));
     for (const v of d.vehicles) if (v.status !== "cancelled" && v.offered_by) users.add(v.offered_by);
     const slipWarn = requireSlipOf(cfg, ev);
     for (const u of users) {
       const slip = d.ctx.slipFor(u);
       const warn = slipWarn && slip !== "verified" && slip !== "not_required" ? "\n⚠️ Your permission slip hasn't been verified yet. Bring a signed paper copy or upload it today." : "";
-      if (await dm(env, u, `🚌 Your ride for ${eventLine(cfg, ev)} tomorrow:\n${rideLines(cfg, d, u).join("\n")}${warn}`)) sent++;
+      dms.push({ userId: u, text: `🚌 Your ride for ${eventLine(cfg, ev)} tomorrow:\n${rideLines(cfg, d, u).join("\n")}${warn}` });
     }
     // Chaperones: the bus manifest.
     for (const c of d.chaperones) {
       const v = d.vehicles.find((x) => x.id === c.vehicle_id);
       if (!v || v.status !== "open") continue;
-      const sid = await slackIdForEmail(env, c.person);
+      const sid = chaperoneIds.get(c.person.toLowerCase());
       if (!sid) continue;
       const legs = LEGS.map((leg) => {
         const riders = seatedOn(d.signups, v.id, leg).map((s) => {
@@ -192,17 +207,16 @@ export async function runTomorrow(env: Env, cfg: AppConfig, now: number): Promis
         const at = leg === "to" ? v.depart_at : v.return_at;
         return `• ${cap(legName(leg))}${at ? ` (leaves ${formatShort(cfg.timezone, at)})` : ""}: ${riders.length ? riders.join(", ") : "no riders"}`;
       });
-      if (await dm(env, sid, `🧭 You're chaperoning *${esc(v.label)}* for ${eventLine(cfg, ev)} tomorrow.\n${legs.join("\n")}`)) sent++;
+      dms.push({ userId: sid, text: `🧭 You're chaperoning *${esc(v.label)}* for ${eventLine(cfg, ev)} tomorrow.\n${legs.join("\n")}` });
     }
   }
-  sent += await runShuttleTomorrow(env, cfg, tomorrow!);
-  return sent;
+  return (await dmQueue(env, dms)) + (await runShuttleTomorrow(env, cfg, tomorrow!, now));
 }
 
-/** Each daily shuttle's riders get a DM the evening before its day (once per shuttle). */
-async function runShuttleTomorrow(env: Env, cfg: AppConfig, tomorrow: string): Promise<number> {
-  let sent = 0;
-  const shuttles = (
+/** Each daily shuttle's riders get a DM the evening before its day (once per shuttle). A fixed number of statements (#36). */
+async function runShuttleTomorrow(env: Env, cfg: AppConfig, tomorrow: string, now: number): Promise<number> {
+  const key = (v: VehicleRow) => `transport_shuttle_tomorrow:${v.id}`;
+  const all = (
     await env.DB.prepare(
       `SELECT v.* FROM transport_vehicles v JOIN transport_events e ON e.id = v.tevent_id
        WHERE v.kind = 'shuttle' AND v.status = 'open' AND v.service_date = ?1 AND e.enabled = 1 AND e.status = 'scheduled' ORDER BY v.id`,
@@ -210,32 +224,49 @@ async function runShuttleTomorrow(env: Env, cfg: AppConfig, tomorrow: string): P
       .bind(tomorrow)
       .all<VehicleRow>()
   ).results;
+  const ran = await jobsRan(env, "transport-tomorrow", all.map(key));
+  const shuttles = all.filter((v) => !ran.has(key(v)));
+  if (!shuttles.length) return 0;
+  const [events, riders] = await Promise.all([
+    selectIn<TEventRow>(
+      env,
+      shuttles.map((v) => v.tevent_id),
+      (ph) => `SELECT * FROM transport_events WHERE id IN (${ph})`,
+    ),
+    selectIn<{ vehicle_id: number; user_id: string }>(
+      env,
+      shuttles.map((v) => v.id),
+      (ph) => `SELECT vehicle_id, user_id FROM transport_shuttle_riders WHERE vehicle_id IN (${ph}) ORDER BY rowid`,
+    ),
+  ]);
+  await recordJobs(env, "transport-tomorrow", shuttles.map(key), now);
+  const eventBy = new Map(events.map((e) => [e.id, e]));
+  const ridersBy = groupRows(riders, (r) => r.vehicle_id);
+  const dms: TransportDm[] = [];
   for (const v of shuttles) {
-    const key = `transport_shuttle_tomorrow:${v.id}`;
-    if (await jobRan(env, "transport-tomorrow", key)) continue;
-    await recordJob(env, "transport-tomorrow", key, Date.now());
-    const ev = (await env.DB.prepare("SELECT * FROM transport_events WHERE id = ?1").bind(v.tevent_id).first<TEventRow>())!;
-    const riders = (await env.DB.prepare("SELECT user_id FROM transport_shuttle_riders WHERE vehicle_id = ?1").bind(v.id).all<{ user_id: string }>()).results;
+    const ev = eventBy.get(v.tevent_id);
+    if (!ev) continue;
     const parts = [`*${esc(v.label)}*`];
     if (v.depart_at) parts.push(`leaves ${v.depart_location ? `${esc(v.depart_location)} ` : ""}at ${formatShort(cfg.timezone, v.depart_at)}`);
     if (v.return_at) parts.push(`heads back at ${formatShort(cfg.timezone, v.return_at)}`);
-    for (const r of riders) if (await dm(env, r.user_id, `🚐 Your shuttle tomorrow for ${eventLine(cfg, ev)}: ${parts.join(", ")}.`)) sent++;
+    for (const r of ridersBy.get(v.id) ?? []) dms.push({ userId: r.user_id, text: `🚐 Your shuttle tomorrow for ${eventLine(cfg, ev)}: ${parts.join(", ")}.` });
   }
-  return sent;
+  return dmQueue(env, dms);
 }
 
 /** ~3 days before: DM admins + coordinators about buses below chaperones.min, with a Chaperone button. */
 export async function runChaperoneCheck(env: Env, cfg: AppConfig, now: number): Promise<number> {
-  let sent = 0;
-  const due: TEventRow[] = [];
-  for (const ev of await upcoming(env, now, `AND start_at <= ${Math.floor(now + 3 * 86_400_000)}`)) {
-    if (!(await jobRan(env, "transport-chaperone-check", `transport_chaperones:${ev.id}`))) due.push(ev);
-  }
+  const key = (ev: TEventRow) => `transport_chaperones:${ev.id}`;
+  const soon = await upcoming(env, now, `AND start_at <= ${Math.floor(now + 3 * 86_400_000)}`);
+  const ran = await jobsRan(env, "transport-chaperone-check", soon.map(key));
+  const due = soon.filter((ev) => !ran.has(key(ev)));
+  const data = await loadEventsData(env, cfg, due);
+  await recordJobs(env, "transport-chaperone-check", due.map(key), now);
   // Looked up once, and only when a bus is short: admins through Google Groups can cost Google calls.
   let managers: string[] | null = null;
-  for (const d of await loadEventsData(env, cfg, due)) {
+  const dms: TransportDm[] = [];
+  for (const d of data) {
     const { ev } = d;
-    await recordJob(env, "transport-chaperone-check", `transport_chaperones:${ev.id}`, now);
     const short = d.vehicles.filter(
       (v) => v.kind === "bus" && v.status === "open" && d.chaperones.filter((c) => c.vehicle_id === v.id).length < chaperoneLimits(cfg, v).min,
     );
@@ -253,13 +284,10 @@ export async function runChaperoneCheck(env: Env, cfg: AppConfig, now: number): 
         })),
       },
     ];
-    managers ??= await managerEmailsWithGroups(env, cfg);
-    for (const e of managers) {
-      const sid = await slackIdForEmail(env, e);
-      if (sid && (await dm(env, sid, text, blocks))) sent++;
-    }
+    managers ??= [...new Set((await slackIdsForEmails(env, await managerEmailsWithGroups(env, cfg))).values())];
+    for (const userId of managers) dms.push({ userId, text, blocks });
   }
-  return sent;
+  return dmQueue(env, dms);
 }
 
 export const transportJobs: AppJob[] = [

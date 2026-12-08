@@ -20,6 +20,7 @@ import {
   legsOf,
   logTransport,
   modesOf,
+  selectIn,
   slackUserRow,
   vehiclesOf,
   signupsOf,
@@ -29,7 +30,7 @@ import {
 } from "./db";
 import { isSeated, seatsLeft, seatsTaken } from "./board";
 import { displayName } from "../../db/types";
-import { dm, eventLine, legName, vehicleLine } from "./notify";
+import { dm, dmQueue, eventLine, legName, vehicleLine } from "./notify";
 
 /** Who is making a change. `id` is an email (staff), a Slack id (student) or "system". */
 export interface Actor {
@@ -112,11 +113,23 @@ async function promoteAll(env: Env, v: Pick<VehicleRow, "id" | "leg">, now: numb
 
 /** Tell promoted students they have a seat (dm() is silent while transport.send_messages is off). */
 export async function notifyPromoted(env: Env, cfg: AppConfig, ev: TEventRow, promoted: Promoted[]): Promise<void> {
-  for (const p of promoted) {
-    const v = await getVehicle(env, p.vehicleId);
-    if (!v) continue;
-    await dm(env, p.userId, `🎉 A seat opened up: you're off the waiting list for ${legName(p.leg)} to ${eventLine(cfg, ev)}. Your ride: ${vehicleLine(cfg, v, p.leg)}.`);
-  }
+  if (!promoted.length) return;
+  const vehicles = new Map(
+    (
+      await selectIn<VehicleRow>(
+        env,
+        promoted.map((p) => p.vehicleId),
+        (ph) => `SELECT * FROM transport_vehicles WHERE id IN (${ph})`,
+      )
+    ).map((v) => [v.id, v]),
+  );
+  await dmQueue(
+    env,
+    promoted.flatMap((p) => {
+      const v = vehicles.get(p.vehicleId);
+      return v ? [{ userId: p.userId, text: `🎉 A seat opened up: you're off the waiting list for ${legName(p.leg)} to ${eventLine(cfg, ev)}. Your ride: ${vehicleLine(cfg, v, p.leg)}.` }] : [];
+    }),
+  );
 }
 
 // ---------------------------------------------------------------------------

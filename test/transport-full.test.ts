@@ -11,6 +11,20 @@ vi.mock("../src/google/auth", () => ({
   googleFetch: vi.fn(async (_env: unknown, _scopes: string[], url: string, init?: RequestInit) => fetch(url, init)),
 }));
 
+// Transport queues its fan-out DMs in the DM outbox, which a cron trigger of its own sends a minute
+// later. Here they are sent as soon as they are queued (by the real drain), so each test sees them.
+vi.mock("../src/slack/outbox", async (orig) => {
+  const actual = (await orig()) as typeof import("../src/slack/outbox");
+  return {
+    ...actual,
+    queueDms: async (...args: Parameters<typeof actual.queueDms>) => {
+      const n = await actual.queueDms(...args);
+      for (let left = n; left > 0; left -= actual.DRAIN_MAX) await actual.drainDmOutbox(args[0]);
+      return n;
+    },
+  };
+});
+
 import { transportApp } from "../src/apps/transport/index";
 import { syncTransport } from "../src/apps/transport/sync";
 import { onRsvpChange, runTomorrow } from "../src/apps/transport/jobs";
