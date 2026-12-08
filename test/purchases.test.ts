@@ -810,8 +810,8 @@ describe("purchases API", () => {
   });
 });
 
-describe("store vendor keys stored before #40 (migration 0022)", () => {
-  const MIGRATION = readFileSync(join(__dirname, "..", "migrations", "0022_store_vendor_keys.sql"), "utf8");
+describe("store vendor keys stored before #40 (migration 0023)", () => {
+  const MIGRATION = readFileSync(join(__dirname, "..", "migrations", "0023_store_vendor_keys.sql"), "utf8");
   const human = { kind: "google" as const, id: ADMIN, name: "Ada Admin", role: "admin" as const };
 
   it("rewrites old store keys, merges carts that become one store, and leaves supported vendors alone", async () => {

@@ -67,7 +67,7 @@ export function historyUrl(vendorKey: string, sku: string | null | undefined, na
 /**
  * Key for a non-supported store: "Home Depot" -> "store:home-depot"; "Amazon", "amazon.com",
  * "www.Amazon.com" -> "store:amazon". It is the older slug (lower case, punctuation to "-") with a
- * leading "www-" and one trailing "-com"/"-net"/"-org"/"-io" taken off. migrations/0022 rewrote the
+ * leading "www-" and one trailing "-com"/"-net"/"-org"/"-io" taken off. migrations/0023 rewrote the
  * keys stored before with the same two steps in SQL, so keep the two in step.
  */
 export function storeKey(name: string): string {
