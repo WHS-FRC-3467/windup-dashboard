@@ -141,6 +141,54 @@ describe("purchases MCP tools", () => {
     await expect(run("purchases_get_order", { orderId: "po_nope" })).rejects.toThrow(/No order/);
   });
 
+  it("record_order flags an order like one placed from a cart without its number (#40), and find_orders finds it by total", async () => {
+    // A mentor marks an Amazon cart ordered without typing the order number...
+    const reqId = await createRequest(env, cfg, human, { items: [{ vendorKey: "other", storeName: "Amazon", source: "manual", name: "Zip ties", unitPriceCents: 999, qty: 2 }] }, { verifyPrices: false });
+    await decideRequest(env, human, reqId, "approve");
+    const cartId = (await listOrders(env, "carts"))[0].id;
+    await placeOrder(env, cfg, human, cartId, { placedAt: Date.parse("2026-11-10T15:00:00Z"), totalCents: 2498 });
+    // ...then Claude reads the confirmation email, where the store is spelled "Amazon.com".
+    const email = { storeName: "Amazon.com", vendorOrderNo: "112-555", orderedOn: "2026-11-12", lines: [{ name: "Zip ties", unitPriceCents: 999, qty: 2 }], shippingCents: 500, received: false, sourceRef: "<amz@x>" };
+
+    // Before recording, Claude can find it by vendor (any spelling) + total + dates.
+    const found = await run("purchases_find_orders", { vendorKey: "Amazon.com", totalCents: 2498, from: "2026-11-09", to: "2026-11-15" });
+    expect(found.orders.map((o: any) => o.id)).toEqual([cartId]);
+    expect((await run("purchases_find_orders", { vendorKey: "store:amazon-com" })).orders.map((o: any) => o.id)).toEqual([cartId]);
+
+    const r = await run("purchases_record_order", email);
+    expect(r).toMatchObject({ duplicate: false, probableDuplicateOf: cartId });
+    expect(r.order.needsReview).toBe(true);
+    expect(r.order.vendorKey).toBe("store:amazon");
+    expect(r.order.notes).toMatch(new RegExp(`^Possible duplicate: same vendor and total \\(\\$24\\.98\\) as Amazon order with no order number placed 2026-11-10 \\(${cartId}\\)`));
+    // Recorded all the same: two orders until someone deletes one.
+    expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM purchase_orders WHERE status != 'cart'").first()).n).toBe(2);
+    // The same email again is still an exact duplicate.
+    expect(await run("purchases_record_order", email)).toMatchObject({ duplicate: true, orderId: r.orderId });
+  });
+
+  it("record_order does not flag a different total, another store, more than 3 days apart, a different order number, or no total", async () => {
+    const base = { storeName: "Home Depot", orderedOn: "2026-11-10", lines: [{ name: "Shop vac", unitPriceCents: 4998, qty: 1 }], received: true };
+    const first = await run("purchases_record_order", { ...base, vendorOrderNo: "HD-1", sourceRef: "<a@x>" });
+    expect(first.probableDuplicateOf).toBeNull();
+    const cases = [
+      { ...base, sourceRef: "<b@x>", shippingCents: 100 }, // different total
+      { ...base, storeName: "Lowe's", sourceRef: "<c@x>" }, // another store
+      { ...base, orderedOn: "2026-11-14", sourceRef: "<d@x>" }, // 4 days later
+      { ...base, orderedOn: "2026-11-06", sourceRef: "<e@x>" }, // 4 days earlier
+      { ...base, vendorOrderNo: "HD-2", sourceRef: "<f@x>" }, // both have numbers, and they differ
+      { ...base, lines: [{ name: "Free sticker", unitPriceCents: 0, qty: 1 }], sourceRef: "<g@x>" }, // no total to compare
+    ];
+    for (const c of cases) {
+      const r = await run("purchases_record_order", c);
+      expect(r.probableDuplicateOf).toBeNull();
+      expect(r.order.notes ?? "").not.toMatch(/Possible duplicate/);
+    }
+    // 3 days later, without a number: flagged.
+    const ace = await run("purchases_record_order", { ...base, storeName: "Ace Hardware", vendorOrderNo: "ACE-1", sourceRef: "<i@x>" });
+    const near = await run("purchases_record_order", { ...base, storeName: "Ace Hardware", orderedOn: "2026-11-13", sourceRef: "<h@x>" });
+    expect(near.probableDuplicateOf).toBe(ace.orderId);
+  });
+
   it("add_tracking adds a shipment to an order", async () => {
     const id = (await run("purchases_record_order", { ...confirmation, trackingNumbers: [] })).orderId;
     const o = await run("purchases_add_tracking", { orderId: id, trackingNo: "9400 1000 0000 0000 0000 00" });

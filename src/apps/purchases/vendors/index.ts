@@ -12,7 +12,7 @@ import { handleOfUrl, productShopify, resolveShortLink, searchShopify } from "./
 import { findRevProduct, revFeed, revHit, revProducts, searchRevProducts } from "./rev";
 import { isPublicUrl, readOtherStore, storeNameForHost } from "./generic";
 
-export { VENDORS, vendorByKey, vendorOfUrl, historyUrl, cartPermalink, resolveVendor, storeKey } from "./sites";
+export { VENDORS, vendorByKey, vendorOfUrl, historyUrl, cartPermalink, resolveVendor, storeKey, canonicalVendorKey } from "./sites";
 
 const HOUR = 3_600_000;
 

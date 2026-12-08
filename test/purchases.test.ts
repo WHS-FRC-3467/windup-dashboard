@@ -16,7 +16,9 @@ import { purchasesApp } from "../src/apps/purchases/index";
 import { parseProduct, parseSuggest, variantInStock } from "../src/apps/purchases/vendors/shopify";
 import { parseRevFeed, revProducts, searchRevProducts, splitRevName } from "../src/apps/purchases/vendors/rev";
 import { parseProductPage, isPublicUrl, storeNameForHost } from "../src/apps/purchases/vendors/generic";
-import { cartPermalink, vendorByKey, vendorOfUrl, storeKey, historyUrl, VENDORS, vendorInfo } from "../src/apps/purchases/vendors/sites";
+import { cartPermalink, vendorByKey, vendorOfUrl, storeKey, historyUrl, VENDORS, vendorInfo, canonicalVendorKey, resolveVendor } from "../src/apps/purchases/vendors/sites";
+import { createRequest, decideRequest } from "../src/apps/purchases/ops";
+import { findDuplicateOrder, findOrders, listOrders } from "../src/apps/purchases/db";
 import { qtyChanges, vendorForSku } from "../dashboard/src/apps/purchases/logic";
 import { takeToken, vendorFetch, VendorBusy, VendorError, cached, looksLikeChallenge } from "../src/apps/purchases/vendors/fetcher";
 import { productFor, searchVendor } from "../src/apps/purchases/vendors/index";
@@ -97,6 +99,25 @@ describe("vendor parsing", () => {
     expect(isPublicUrl(new URL("https://www.homedepot.com/p/1"))).toBe(true);
     expect(storeNameForHost("www.homedepot.com")).toBe("Home Depot");
     expect(storeKey("Lowe's")).toBe("store:lowes");
+  });
+
+  it("gives a store one key however its name is spelled (#40)", () => {
+    for (const n of ["Amazon", "amazon", "Amazon.com", "amazon.com", "www.amazon.com", " AMAZON.COM "]) expect(storeKey(n)).toBe("store:amazon");
+    expect(storeKey("Home Depot")).toBe("store:home-depot");
+    expect(storeKey("homedepot.com")).toBe("store:homedepot");
+    expect(storeKey("McMaster-Carr")).toBe("store:mcmaster-carr");
+    expect(storeKey("digikey.net")).toBe("store:digikey");
+    expect(storeKey("bambulab.io")).toBe("store:bambulab");
+    // Nothing but a suffix or "www" is left alone rather than emptied.
+    expect(storeKey("com")).toBe("store:com");
+    expect(storeKey("www")).toBe("store:www");
+    expect(storeKey("")).toBe("store:other");
+    expect(canonicalVendorKey("wcp")).toBe("wcp");
+    expect(canonicalVendorKey("store:amazon-com")).toBe("store:amazon");
+    expect(canonicalVendorKey("Amazon.com")).toBe("store:amazon");
+    expect(canonicalVendorKey("store:amazon")).toBe("store:amazon");
+    // Supported vendors keep their fixed keys.
+    for (const v of VENDORS) expect(resolveVendor(v.key, "anything")?.key).toBe(v.key);
   });
 
   it("knows vendor links, history links and cart permalinks", () => {
@@ -567,6 +588,24 @@ describe("purchases API", () => {
     expect((await call("DELETE", `/orders/${cart.id}`, admin)).status).toBe(409);
   });
 
+  it("Record a past order: one like an order already recorded is kept but goes under Needs review, saying which (#40)", async () => {
+    const lines = [{ name: "Zip ties", qty: 2, unitPriceCents: 999 }];
+    const first = (await call("POST", "/orders/past", admin, { account: "WHS", storeName: "Amazon.com", vendorOrderNo: "112-1", orderedOn: "2026-11-10", lines, received: false })).data;
+    expect(first.needsReview).toBe(false);
+    // Typed again without the order number, a day later, spelled "Amazon".
+    const again = (await call("POST", "/orders/past", admin, { account: "WHS", storeName: "Amazon", orderedOn: "2026-11-11", lines, received: false, notes: "From the receipt" })).data;
+    expect(again).toMatchObject({ vendorKey: "store:amazon", needsReview: true, status: "ordered" });
+    expect(again.notes).toBe(`Possible duplicate: same vendor and total ($19.98) as Amazon.com order 112-1 placed 2026-11-10 (${first.id}). If it is the same order, delete this one.\nFrom the receipt`);
+    expect((await call("GET", "/orders?view=review", viewer)).data.map((o: any) => o.id)).toEqual([again.id]);
+    // An exact repeat by order number is still recorded as before (the dashboard doesn't refuse it), and flagged.
+    const third = (await call("POST", "/orders/past", admin, { account: "WHS", storeName: "amazon", vendorOrderNo: "#112-1", orderedOn: "2026-11-10", lines, received: false })).data;
+    expect(third.needsReview).toBe(true);
+    // A cancelled order is not counted as a twin.
+    await env.DB.prepare("UPDATE purchase_orders SET status = 'cancelled' WHERE id IN (?1, ?2, ?3)").bind(first.id, again.id, third.id).run();
+    const fourth = (await call("POST", "/orders/past", admin, { account: "WHS", storeName: "Amazon", orderedOn: "2026-11-10", lines, received: false })).data;
+    expect(fourth.needsReview).toBe(false);
+  });
+
   it("reimbursements: submit, receipt needed while uploads are off, approve, pay", async () => {
     const r = (await call("POST", "/reimbursements", other, { store: "Home Depot", purchasedOn: "2026-11-01", amountCents: 2599, description: "Cleaning supplies", newTags: ["Shop supplies"] })).data;
     expect(r).toMatchObject({ status: "submitted", receiptNeeded: true });
@@ -768,5 +807,90 @@ describe("purchases API", () => {
     const summary = await runScheduledJobs(env, new Date(), [purchasesApp]);
     // (The shared roster steps call Slack, which isn't stubbed here.)
     expect(summary.errors.filter((e) => e.startsWith("purchases"))).toEqual([]);
+  });
+});
+
+describe("store vendor keys stored before #40 (migration 0022)", () => {
+  const MIGRATION = readFileSync(join(__dirname, "..", "migrations", "0022_store_vendor_keys.sql"), "utf8");
+  const human = { kind: "google" as const, id: ADMIN, name: "Ada Admin", role: "admin" as const };
+
+  it("rewrites old store keys, merges carts that become one store, and leaves supported vendors alone", async () => {
+    const env = makeEnv();
+    const cfg = cfgOf(PURCHASES_YAML);
+    await seedConfig(env, PURCHASES_YAML);
+    const t = 1_760_000_000_000;
+    const order = (id: string, key: string, name: string, status: string, created: number) =>
+      env.DB.prepare("INSERT INTO purchase_orders (id, vendor_key, vendor_name, status, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5)").bind(id, key, name, status, created).run();
+    await env.DB.prepare("INSERT INTO purchase_requests (id, requester_kind, requester_id, created_at, updated_at) VALUES ('pr_old', 'google', 'x', ?1, ?1)").bind(t).run();
+    const item = (id: string, key: string, name: string, orderId: string | null, status: string) =>
+      env.DB.prepare(
+        "INSERT INTO purchase_items (id, request_id, vendor_key, vendor_name, source, name, qty, status, order_id, created_at, updated_at) VALUES (?1, 'pr_old', ?2, ?3, 'manual', ?4, 1, ?5, ?6, ?7, ?7)",
+      )
+        .bind(id, key, name, `part ${id}`, status, orderId, t)
+        .run();
+    // Written with the old storeKey: three open carts that are all Amazon, one Lowe's cart, a received order.
+    await order("po_a1", "store:amazon-com", "Amazon.com", "cart", t);
+    await order("po_a2", "store:amazon", "Amazon", "cart", t + 1);
+    await order("po_a3", "store:www-amazon-com", "www.amazon.com", "cart", t + 2);
+    await order("po_l", "store:lowes-com", "lowes.com", "cart", t);
+    await order("po_hd", "store:home-depot", "Home Depot", "cart", t);
+    await order("po_wcp", "wcp", "WCP", "cart", t);
+    await order("po_done", "store:amazon-com", "Amazon.com", "received", t);
+    await item("pi_1", "store:amazon-com", "Amazon.com", "po_a1", "in_cart");
+    await item("pi_2", "store:amazon", "Amazon", "po_a2", "in_cart");
+    await item("pi_3", "store:www-amazon-com", "www.amazon.com", "po_a3", "in_cart");
+    await item("pi_4", "store:lowes-com", "lowes.com", "po_l", "in_cart");
+    await item("pi_5", "store:amazon-com", "Amazon.com", "po_done", "received");
+    await item("pi_6", "store:amazon-com", "Amazon.com", null, "pending");
+    await item("pi_7", "wcp", "WCP", "po_wcp", "in_cart");
+
+    await env.DB.exec(MIGRATION);
+
+    const orders = Object.fromEntries((await env.DB.prepare("SELECT id, vendor_key FROM purchase_orders").all()).results.map((r: any) => [r.id, r.vendor_key]));
+    // The cart already on the new key keeps everything; the others stay, empty, on their old keys.
+    expect(orders).toEqual({
+      po_a1: "store:amazon-com",
+      po_a2: "store:amazon",
+      po_a3: "store:www-amazon-com",
+      po_l: "store:lowes",
+      po_hd: "store:home-depot",
+      po_wcp: "wcp",
+      po_done: "store:amazon",
+    });
+    const items = Object.fromEntries((await env.DB.prepare("SELECT id, vendor_key, order_id FROM purchase_items").all()).results.map((r: any) => [r.id, [r.vendor_key, r.order_id]]));
+    expect(items).toEqual({
+      pi_1: ["store:amazon", "po_a2"],
+      pi_2: ["store:amazon", "po_a2"],
+      pi_3: ["store:amazon", "po_a2"],
+      pi_4: ["store:lowes", "po_l"],
+      pi_5: ["store:amazon", "po_done"],
+      pi_6: ["store:amazon", null],
+      pi_7: ["wcp", "po_wcp"],
+    });
+    expect((await env.DB.prepare("SELECT name FROM sqlite_master WHERE name LIKE '\\_vendor\\_key%' ESCAPE '\\'").all()).results).toEqual([]);
+
+    // Carts list one Amazon cart, and newly approved parts spelled either way land in it.
+    const amazonCarts = async () => (await listOrders(env, "carts")).filter((o) => o.vendorKey.startsWith("store:amazon")).map((o) => [o.id, o.items.length]);
+    expect(await amazonCarts()).toEqual([["po_a2", 3]]);
+    await decideRequest(env, human, "pr_old", "approve"); // pi_6, typed as Amazon.com before
+    const req = await createRequest(env, cfg, human, { items: [{ vendorKey: "other", storeName: "AMAZON.COM", source: "manual", name: "Velcro", unitPriceCents: 500, qty: 1 }] }, { verifyPrices: false });
+    await decideRequest(env, human, req, "approve");
+    expect(await amazonCarts()).toEqual([["po_a2", 5]]);
+    // Running it again changes nothing.
+    await env.DB.exec(MIGRATION);
+    expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM purchase_items WHERE order_id = 'po_a2'").first()).n).toBe(5);
+  });
+
+  it("an order stored under an old key is found by any spelling of the store", async () => {
+    const env = makeEnv();
+    const cfg = cfgOf(PURCHASES_YAML);
+    await seedConfig(env, PURCHASES_YAML);
+    await env.DB.prepare(
+      "INSERT INTO purchase_orders (id, vendor_key, vendor_name, status, vendor_order_no, placed_at, total_cents, created_at, updated_at) VALUES ('po_x', 'store:mcmaster-com', 'mcmaster.com', 'ordered', 'MM-1', 1, 100, 1, 1)",
+    ).run();
+    await env.DB.exec(MIGRATION);
+    expect((await findDuplicateOrder(env, { vendorKey: resolveVendor(null, "McMaster.com")!.key, vendorOrderNo: "mm-1" }))?.id).toBe("po_x");
+    expect((await findOrders(env, cfg, { vendorKey: "store:mcmaster-com" })).map((o) => o.id)).toEqual(["po_x"]);
+    expect((await findOrders(env, cfg, { vendorKey: "mcmaster.com" })).map((o) => o.id)).toEqual(["po_x"]);
   });
 });
