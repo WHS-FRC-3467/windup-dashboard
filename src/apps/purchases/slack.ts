@@ -580,23 +580,57 @@ const SEARCH_TIMEOUT_MS = 8000;
 export const STILL_SEARCHING = "Still searching… type another letter or try again in a moment.";
 
 /**
- * Searches in progress in this isolate, by vendor and normalized query: a repeat of the same words
- * while the vendor is still answering waits for that search instead of asking the vendor again.
+ * How long a search counts as in progress. A search can make two vendor calls one after the other
+ * (the suggest search, then the product page for SKU-like words), each up to SEARCH_TIMEOUT_MS.
+ * An older mark is treated as absent, so a search whose background work was cut off can't block
+ * its words for longer than this.
  */
-const searching = new Map<string, Promise<SearchResponse>>();
+export const SEARCH_MARK_MS = 2 * SEARCH_TIMEOUT_MS + 2000;
+const MAX_SEARCH_MARKS = 200;
 
-function searchOnce(env: Env, cfg: AppConfig, vendor: string, query: string): Promise<SearchResponse> {
-  const key = `${vendor}\n${normalizeQuery(query)}`;
-  const running = searching.get(key);
-  if (running) return running;
-  const p = searchVendor(env, cfg, vendor, query, { timeoutMs: SEARCH_TIMEOUT_MS })
+/**
+ * Searches in progress in this isolate: vendor + normalized query -> when it started. Plain numbers
+ * only: a Worker request must never await another request's promise (its I/O belongs to that
+ * request), so a repeat of the same words while one is running gets the "still searching" hint
+ * and asks the vendor nothing. The owner clears its mark once its search has settled, which is
+ * after the search wrote the cache, so the next keystroke reads the cache.
+ */
+const searchMarks = new Map<string, number>();
+
+function searchKey(vendor: string, query: string): string {
+  return `${vendor}\n${normalizeQuery(query)}`;
+}
+
+/** Mark this search as started; false when the same search is already running (fresh mark). */
+function markSearch(key: string, now: number): boolean {
+  const at = searchMarks.get(key);
+  if (at !== undefined && now - at < SEARCH_MARK_MS) return false;
+  searchMarks.delete(key);
+  if (searchMarks.size >= MAX_SEARCH_MARKS) {
+    for (const [k, t] of searchMarks) if (now - t >= SEARCH_MARK_MS) searchMarks.delete(k);
+    // Still full: drop the oldest (Map keeps insertion order).
+    for (const k of searchMarks.keys()) {
+      if (searchMarks.size < MAX_SEARCH_MARKS) break;
+      searchMarks.delete(k);
+    }
+  }
+  searchMarks.set(key, now);
+  return true;
+}
+
+/** Number of searches marked in progress (tests). */
+export const searchMarkCount = () => searchMarks.size;
+
+function startSearch(env: Env, cfg: AppConfig, vendor: string, query: string, key: string, startedAt: number): Promise<SearchResponse> {
+  return searchVendor(env, cfg, vendor, query, { timeoutMs: SEARCH_TIMEOUT_MS })
     .catch((e): SearchResponse => {
       console.warn("purchases: Slack part search failed", (e as Error)?.message);
       return { results: [], stale: true, note: null };
     })
-    .finally(() => searching.delete(key));
-  searching.set(key, p);
-  return p;
+    .finally(() => {
+      // Only our own mark: a newer search of the same words may have replaced a stale one.
+      if (searchMarks.get(key) === startedAt) searchMarks.delete(key);
+    });
 }
 
 /** The promise's value, or null when it isn't ready within `ms`. Clears its timer either way. */
@@ -622,11 +656,17 @@ function keepRunning(c: Context<AppEnv>, p: Promise<unknown>): void {
 const partOptions: SlackOptionsHandler = async ({ c, env, cfg, payload }) => {
   const vendor: string | undefined = valueOf(payload.view, ACTION_VENDOR)?.selected_option?.value ?? readState(payload.view).v;
   if (!vendor || vendor === OTHER || !vendorByKey(vendor)) return { options: [opt("Pick a store first", NONE)] };
-  const search = searchOnce(env, cfg, vendor, String(payload.value ?? ""));
+  const query = String(payload.value ?? "");
+  const key = searchKey(vendor, query);
+  const startedAt = Date.now();
+  const stillSearching = { options: [opt(STILL_SEARCHING, NONE)] };
+  // The same words are being searched (by an earlier request): don't ask the vendor again.
+  if (!markSearch(key, startedAt)) return stillSearching;
+  const search = startSearch(env, cfg, vendor, query, key, startedAt);
   const res = await within(search, OPTIONS_DEADLINE_MS);
   if (!res) {
     keepRunning(c, search);
-    return { options: [opt(STILL_SEARCHING, NONE)] };
+    return stillSearching;
   }
   const options: object[] = [];
   const seen = new Set<string>();

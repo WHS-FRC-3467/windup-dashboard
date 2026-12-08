@@ -238,6 +238,9 @@ and `npm run build`; these are exactly what the deploy workflow runs.
   The dashboard requires one (Mark ordered popup, Record a past order, Mark paid); the Claude connector
   may leave it out, and those show as "No account" under Spending → By account until an admin sets it.
   Staff only: students never see accounts.
+- **Purchases request ownership goes through `ownsRow`** (`src/apps/purchases/db.ts`): a request belongs to
+  the identity that made it, and a staff member also owns requests made from their own Slack id
+  (`staffSlackId`: the one roster account with their sign-in email), so Slack-made requests show under My requests.
 - **Secrets** live only in Cloudflare (`wrangler secret put`) and GitHub Actions secrets. Never
   commit `.dev.vars`, keys or tokens. `npx wrangler secret list` shows which are set.
 - **Dashboard style** follows team3467.org: dark only, gold `#FFC000` accent, headings
