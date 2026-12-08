@@ -97,7 +97,9 @@ function CartCard({ o, meta, onChange, onPlaced, flash, reload }: { o: OrderDto;
     setBusy(true);
     try {
       onChange(await api<OrderDto>(`${API}/orders/${id}/recheck`, { method: "POST", body: {} }));
-      flash("good", `Re-checked ${o.vendorName} prices and stock.`);
+      // The server asks the vendor about a few products per press (RECHECK_NOW_MAX in ops.ts) and
+      // leaves the rest of a big cart to the cron re-check, a few minutes later.
+      flash("good", o.items.length > 3 ? `Re-checked the first ${o.vendorName} items. The rest update on their own in a few minutes.` : `Re-checked ${o.vendorName} prices and stock.`);
     } catch (e) {
       flash("bad", errorMessage(e));
     } finally {
