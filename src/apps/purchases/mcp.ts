@@ -11,13 +11,13 @@ import { ApiError } from "../../api/http";
 import { isoDate } from "../../lib/time";
 import { defineTool, type McpTool, type McpToolContext } from "../../mcp/types";
 import { findOrders, getOrderDto, getRequestDto, listOrders, listRequestRows, listTags, localDateMs, requestDtos, type Actor, type ShipmentRow } from "./db";
-import { addShipment, createRequest, placeImportedOrder, recordImportedOrder } from "./ops";
+import { addShipment, createRequest, placeImportedOrder, recordImportedOrder, setOrderQuantities } from "./ops";
 import { attachOrderFile, receiptsEnabled } from "./files";
 import { refreshShipments } from "./tracking";
 import { spendingFor } from "./spending";
 import { searchVendor, vendorList } from "./vendors/index";
 import { vendorByKey } from "./vendors/sites";
-import { Cents, DateStr, OptText, PastZ, PlaceZ, TagsZ } from "./schemas";
+import { Cents, DateStr, MAX_LINE_QTY, OptText, PastZ, PlaceZ, TagsZ } from "./schemas";
 import type { OrderDto, RequestDto } from "./types";
 
 /** Max decoded size of an attached invoice. */
@@ -58,6 +58,7 @@ function orderSummary(ctx: McpToolContext, o: OrderDto) {
       name: i.name,
       variantLabel: i.variantLabel,
       qty: i.qty,
+      requestedQty: i.requestedQty,
       unitPriceCents: i.unitPriceCents,
       status: i.status,
       receivedQty: i.receivedQty,
@@ -249,22 +250,55 @@ const searchParts = defineTool({
 // Write tools (admins only, checked by the server)
 // ---------------------------------------------------------------------------
 
+const QtyLinesZ = z
+  .array(
+    z.object({
+      itemId: z.string().min(1).max(40).describe("The item's id from purchases_open_carts / purchases_get_order."),
+      qty: z.number().int().min(1).max(MAX_LINE_QTY).describe("How many the confirmation says were ordered."),
+    }),
+  )
+  .min(1)
+  .max(200);
+
 const placeCartOrder = defineTool({
   name: "purchases_place_cart_order",
   title: "Mark a cart ordered",
   description:
-    "An order confirmation matches one of Windup's open carts (see purchases_open_carts): mark that cart as ordered with the vendor's order number, date and actual totals. Refused if another order already has this vendor order number (check purchases_find_orders first). Pass account only when the email or the person says which of the team's accounts paid.",
-  input: PlaceZ.omit({ placedAt: true }).extend({
+    "An order confirmation matches one of Windup's open carts (see purchases_open_carts): mark that cart as ordered with the vendor's order number, date and actual totals. " +
+    "Compare each cart item's qty with the confirmation: for every line where the confirmation's quantity differs, pass it in quantities so Windup records what was really ordered (the order then waits under Needs review for a mentor to check). " +
+    "Refused if another order already has this vendor order number (check purchases_find_orders first). Pass account only when the email or the person says which of the team's accounts paid.",
+  input: PlaceZ.omit({ placedAt: true, items: true }).extend({
     orderId: OrderId,
     vendorOrderNo: z.string().min(1).max(80).describe("The vendor's order number, as printed on the confirmation."),
     orderedOn: DateStr.describe("Date the order was placed, YYYY-MM-DD (team's local date)."),
+    quantities: QtyLinesZ.optional().describe("Cart items whose ordered quantity on the confirmation differs from the cart. Leave out when every quantity matches."),
   }),
   access: "write",
-  async run(ctx, { orderId, orderedOn, ...rest }) {
+  async run(ctx, { orderId, orderedOn, quantities, ...rest }) {
     const placedAt = localDateMs(ctx.cfg.timezone, orderedOn);
     if (placedAt === null) throw new ApiError(400, "bad_request", "orderedOn must be a date (YYYY-MM-DD).");
-    await placeImportedOrder(ctx.env, ctx.cfg, mcpActor(ctx), orderId, { ...rest, placedAt });
-    return orderSummary(ctx, await orderOr404(ctx, orderId));
+    const changed = await placeImportedOrder(ctx.env, ctx.cfg, mcpActor(ctx), orderId, { ...rest, placedAt, items: quantities?.map((q) => ({ id: q.itemId, qty: q.qty })) });
+    return { ...orderSummary(ctx, await orderOr404(ctx, orderId)), quantitiesChanged: changed };
+  },
+});
+
+const updateQuantities = defineTool({
+  name: "purchases_update_order_quantities",
+  title: "Correct ordered quantities",
+  description:
+    "An order already in Windup (found with purchases_find_orders, e.g. a mentor marked the cart ordered before the confirmation email arrived) lists different quantities than the confirmation: " +
+    "set each differing line to the quantity actually ordered. Only lines that differ change; the order then waits under Needs review for a mentor to check. " +
+    "For an open cart use purchases_place_cart_order with quantities instead. Never use this to remove a line: if a part wasn't ordered at all, tell the person.",
+  input: z.object({
+    orderId: OrderId,
+    quantities: QtyLinesZ.describe("Items whose ordered quantity differs from the confirmation."),
+  }),
+  access: "write",
+  async run(ctx, { orderId, quantities }) {
+    const o = await orderOr404(ctx, orderId);
+    if (o.status === "cart") throw new ApiError(409, "conflict", "This is an open cart: use purchases_place_cart_order with quantities to mark it ordered.");
+    const changed = await setOrderQuantities(ctx.env, mcpActor(ctx), orderId, quantities.map((q) => ({ id: q.itemId, qty: q.qty })), { needsReview: true });
+    return { quantitiesChanged: changed, order: orderSummary(ctx, await orderOr404(ctx, orderId)) };
   },
 });
 
@@ -429,6 +463,7 @@ export const purchasesMcpTools: McpTool[] = [
   spending,
   searchParts,
   placeCartOrder,
+  updateQuantities,
   createRequestTool,
   recordOrder,
   addTracking,

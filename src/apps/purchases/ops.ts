@@ -6,7 +6,8 @@
 import type { Env } from "../../env";
 import type { AppConfig } from "../../config/schema";
 import { ApiError, notFound } from "../../api/http";
-import type { NewItem, NewReimbursement, NewRequest, PastOrderInput, PlaceOrder, ShipmentStatus } from "./types";
+import type { NewItem, NewReimbursement, NewRequest, PastOrderInput, PlaceOrder, QtyChange, ShipmentStatus } from "./types";
+import { MAX_LINE_QTY } from "./schemas";
 import {
   actorLabel,
   batch,
@@ -279,7 +280,7 @@ export async function decideItem(env: Env, actor: Actor, itemId: string, decisio
     if (qty !== undefined && (!Number.isInteger(qty) || qty < 1 || qty > 10_000)) throw new ApiError(400, "bad_request", "Quantity must be 1–10,000.");
     const cart = await openCartFor(env, i.vendor_key, i.vendor_name);
     await env.DB.prepare(
-      "UPDATE purchase_items SET status = 'in_cart', order_id = ?2, qty = ?3, decided_by = ?4, decided_at = ?5, decision_note = ?6, updated_at = ?5 WHERE id = ?1 AND status = 'pending'",
+      "UPDATE purchase_items SET status = 'in_cart', order_id = ?2, requested_qty = CASE WHEN ?3 != qty THEN COALESCE(requested_qty, qty) ELSE requested_qty END, qty = ?3, decided_by = ?4, decided_at = ?5, decision_note = ?6, updated_at = ?5 WHERE id = ?1 AND status = 'pending'",
     )
       .bind(itemId, cart, qty ?? i.qty, actorLabel(actor), now, n)
       .run();
@@ -372,31 +373,124 @@ function orderMoney(input: PlaceOrder) {
   };
 }
 
+/** One item whose ordered quantity changed. */
+export interface QtyChanged {
+  id: string;
+  name: string;
+  from: number;
+  to: number;
+}
+
+const QTY_STATUSES = ["in_cart", "ordered", "received"] as const;
+
+/**
+ * Check new ordered quantities for items of one order and build the statements that set them,
+ * without running them. Items must belong to the order and be in its cart, ordered or received.
+ * The first change keeps what was asked for in requested_qty. A received count above the new
+ * quantity is lowered to it, and an ordered item is "received" once its count reaches it (or
+ * back to "ordered" when the quantity grows past it). Unchanged quantities are skipped.
+ * `items` is every such item of the order with its new quantity (for estimates).
+ */
+async function planQuantities(env: Env, orderId: string, changes: QtyChange[], now: number): Promise<{ stmts: D1PreparedStatement[]; changed: QtyChanged[]; items: ItemRow[] }> {
+  const { results } = await env.DB.prepare(`SELECT * FROM purchase_items WHERE order_id = ?1 AND status IN (${QTY_STATUSES.map((s) => `'${s}'`).join(", ")})`)
+    .bind(orderId)
+    .all<ItemRow>();
+  const byId = new Map(results.map((i) => [i.id, i]));
+  const seen = new Set<string>();
+  const stmts: D1PreparedStatement[] = [];
+  const changed: QtyChanged[] = [];
+  for (const ch of changes) {
+    const i = byId.get(ch.id);
+    if (!i) throw new ApiError(400, "bad_request", "An item isn't part of this order (or was cancelled).");
+    if (seen.has(ch.id)) throw new ApiError(400, "bad_request", `${i.name} is listed twice.`);
+    seen.add(ch.id);
+    if (!Number.isInteger(ch.qty) || ch.qty < 1 || ch.qty > MAX_LINE_QTY) throw new ApiError(400, "bad_request", `${i.name}: quantity must be 1–${MAX_LINE_QTY.toLocaleString("en-US")}.`);
+    if (ch.qty === i.qty) continue;
+    let received = i.received_qty;
+    let status: ItemRow["status"] = i.status;
+    if (i.status !== "in_cart") {
+      received = Math.min(received, ch.qty);
+      status = received > 0 && received >= ch.qty ? "received" : "ordered";
+    }
+    stmts.push(
+      env.DB.prepare(
+        "UPDATE purchase_items SET requested_qty = COALESCE(requested_qty, qty), qty = ?2, received_qty = ?3, status = ?4, updated_at = ?5 WHERE id = ?1 AND order_id = ?6 AND status = ?7",
+      ).bind(i.id, ch.qty, received, status, now, orderId, i.status),
+    );
+    changed.push({ id: i.id, name: i.name, from: i.qty, to: ch.qty });
+    byId.set(i.id, { ...i, qty: ch.qty, received_qty: received, status });
+  }
+  const requests = new Set(changed.map((c) => byId.get(c.id)!.request_id));
+  for (const r of requests) stmts.push(env.DB.prepare("UPDATE purchase_requests SET updated_at = ?2 WHERE id = ?1").bind(r, now));
+  return { stmts, changed, items: [...byId.values()] };
+}
+
+/**
+ * Set how many of each item were really ordered (the vendor's order didn't match the request).
+ * Works on carts, placed and received orders. `needsReview` (the Claude connector, reading an
+ * order confirmation) puts the order under Needs review so a person checks the change.
+ */
+export async function setOrderQuantities(env: Env, actor: Actor, orderId: string, changes: QtyChange[], opts: { needsReview?: boolean } = {}): Promise<QtyChanged[]> {
+  const o = await getOrderRow(env, orderId);
+  if (!o) throw notFound("Order not found.");
+  if (o.status === "cancelled") throw new ApiError(409, "conflict", "This order was cancelled.");
+  if (!changes.length) return [];
+  const now = Date.now();
+  const plan = await planQuantities(env, orderId, changes, now);
+  if (!plan.changed.length) return [];
+  await batch(env, [
+    ...plan.stmts,
+    env.DB.prepare(`UPDATE purchase_orders SET updated_at = ?2${opts.needsReview && o.status !== "cart" ? ", needs_review = 1" : ""} WHERE id = ?1`).bind(orderId, now),
+  ]);
+  await maybeCloseOrder(env, orderId);
+  await logPurchase(env, actorLabel(actor), "order", orderId, "quantities_changed", { items: plan.changed });
+  return plan.changed;
+}
+
 /**
  * Mark a cart as ordered on the vendor's site. `requireAccount`: the dashboard insists on a
  * financial account; the Claude connector may leave it out (an email rarely says).
+ * `input.items` sets the quantities really ordered first (see setOrderQuantities); with
+ * `needsReview`, a quantity change puts the order under Needs review.
  */
-export async function placeOrder(env: Env, cfg: AppConfig, actor: Actor, orderId: string, input: PlaceOrder, opts: { requireAccount?: boolean } = {}): Promise<void> {
+export async function placeOrder(
+  env: Env,
+  cfg: AppConfig,
+  actor: Actor,
+  orderId: string,
+  input: PlaceOrder,
+  opts: { requireAccount?: boolean; needsReview?: boolean } = {},
+): Promise<QtyChanged[]> {
   const o = await getOrderRow(env, orderId);
   if (!o) throw notFound("Cart not found.");
   if (o.status !== "cart") throw new ApiError(409, "conflict", "This cart was already ordered.");
   const account = resolveAccount(cfg, input.account, { required: opts.requireAccount });
-  const items = await env.DB.prepare("SELECT unit_price_cents, qty FROM purchase_items WHERE order_id = ?1 AND status = 'in_cart'").bind(orderId).all<{ unit_price_cents: number; qty: number }>();
-  if (!items.results.length) throw new ApiError(409, "conflict", "This cart is empty.");
+  const now = Date.now();
+  const plan = await planQuantities(env, orderId, input.items ?? [], now);
+  const items = plan.items.filter((i) => i.status === "in_cart");
+  if (!items.length) throw new ApiError(409, "conflict", "This cart is empty.");
   const m = orderMoney(input);
-  const est = items.results.reduce((n, i) => n + i.unit_price_cents * i.qty, 0);
+  const est = items.reduce((n, i) => n + i.unit_price_cents * i.qty, 0);
   const subtotal = m.subtotal ?? est;
   const total = m.total ?? subtotal + (m.shipping ?? 0) + (m.tax ?? 0);
-  const now = Date.now();
   const placedAt = input.placedAt && Number.isFinite(input.placedAt) ? input.placedAt : now;
+  const review = opts.needsReview && plan.changed.length > 0 ? 1 : 0;
   await batch(env, [
+    ...plan.stmts,
     env.DB.prepare(
       `UPDATE purchase_orders SET status = 'ordered', vendor_order_no = ?2, placed_by = ?3, placed_at = ?4, subtotal_cents = ?5, shipping_cents = ?6,
-         tax_cents = ?7, total_cents = ?8, notes = COALESCE(?9, notes), updated_at = ?10, account = ?11 WHERE id = ?1 AND status = 'cart'`,
-    ).bind(orderId, clip(input.vendorOrderNo, 80), actorLabel(actor), placedAt, subtotal, m.shipping, m.tax, total, clip(input.notes, 2000), now, account),
+         tax_cents = ?7, total_cents = ?8, notes = COALESCE(?9, notes), updated_at = ?10, account = ?11, needs_review = MAX(needs_review, ?12) WHERE id = ?1 AND status = 'cart'`,
+    ).bind(orderId, clip(input.vendorOrderNo, 80), actorLabel(actor), placedAt, subtotal, m.shipping, m.tax, total, clip(input.notes, 2000), now, account, review),
     env.DB.prepare("UPDATE purchase_items SET status = 'ordered', updated_at = ?2 WHERE order_id = ?1 AND status = 'in_cart'").bind(orderId, now),
   ]);
-  await logPurchase(env, actorLabel(actor), "order", orderId, "placed", { vendor: o.vendor_key, order_no: clip(input.vendorOrderNo, 80), total, account });
+  await logPurchase(env, actorLabel(actor), "order", orderId, "placed", {
+    vendor: o.vendor_key,
+    order_no: clip(input.vendorOrderNo, 80),
+    total,
+    account,
+    qty_changes: plan.changed.length ? plan.changed : undefined,
+  });
+  return plan.changed;
 }
 
 /** Edit an order's order #, date, actual amounts, notes or financial account (the account not on a cart). */
@@ -574,13 +668,17 @@ export async function recordImportedOrder(
   return { duplicate: false, orderId };
 }
 
-/** placeOrder for an order confirmation found outside Windup: refuses an order number another order already has. */
-export async function placeImportedOrder(env: Env, cfg: AppConfig, actor: Actor, orderId: string, input: PlaceOrder): Promise<void> {
+/**
+ * placeOrder for an order confirmation found outside Windup: refuses an order number another order
+ * already has. Quantities that differ from the cart (`input.items`) are set to what the
+ * confirmation says, and the order then waits under Needs review.
+ */
+export async function placeImportedOrder(env: Env, cfg: AppConfig, actor: Actor, orderId: string, input: PlaceOrder): Promise<QtyChanged[]> {
   const o = await getOrderRow(env, orderId);
   if (!o) throw notFound("Cart not found.");
   const dup = await findDuplicateOrder(env, { vendorKey: o.vendor_key, vendorOrderNo: input.vendorOrderNo, excludeId: orderId });
   if (dup) throw new ApiError(409, "duplicate", `${o.vendor_name} order ${clip(input.vendorOrderNo, 80)} is already recorded (order ${dup.id}).`);
-  await placeOrder(env, cfg, actor, orderId, input);
+  return placeOrder(env, cfg, actor, orderId, input, { needsReview: true });
 }
 
 /**

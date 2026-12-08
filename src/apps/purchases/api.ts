@@ -53,6 +53,7 @@ import {
   deleteShipment,
   editOrder,
   editOrderDetails,
+  setOrderQuantities,
   setRequestTags,
   markOrderReviewed,
   markReimbursementPaid,
@@ -72,7 +73,7 @@ import { vendorByKey } from "./vendors/sites";
 import { spendingFor } from "./spending";
 import { attachOrderFile, readUpload, receiptsEnabled, uploadReceipt } from "./files";
 import { refreshShipments, trackingAuto } from "./tracking";
-import { DateStr, DecideZ, OptText, PastZ, PlaceZ, ReimbZ, RequestZ, TagsZ } from "./schemas";
+import { DateStr, DecideZ, OptText, PastZ, PlaceZ, QtyChangesZ, ReimbZ, RequestZ, TagsZ } from "./schemas";
 
 type PEnv = { Bindings: Env; Variables: AppEnv["Variables"] & { actor: Actor; cfg: AppConfig } };
 type C = Context<PEnv>;
@@ -413,9 +414,16 @@ purchasesApi.post("/orders/:id/place", async (c) => {
 });
 
 purchasesApi.patch("/orders/:id", async (c) => {
-  const input = await jsonBody(c as any, PlaceZ);
+  const input = await jsonBody(c as any, PlaceZ.omit({ items: true }));
   await editOrder(c.env, c.get("cfg"), c.get("actor"), c.req.param("id"), input);
   if (input.account !== undefined) await adminAudit(c, "order.account", { order: c.req.param("id"), account: input.account });
+  return c.json(await ordDto(c, c.req.param("id")));
+});
+
+purchasesApi.patch("/orders/:id/quantities", async (c) => {
+  const { items } = await jsonBody(c as any, z.object({ items: QtyChangesZ }));
+  const changed = await setOrderQuantities(c.env, c.get("actor"), c.req.param("id"), items);
+  if (changed.length) await adminAudit(c, "order.quantities", { order: c.req.param("id"), items: changed });
   return c.json(await ordDto(c, c.req.param("id")));
 });
 
