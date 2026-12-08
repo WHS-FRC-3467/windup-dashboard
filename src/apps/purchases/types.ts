@@ -32,7 +32,7 @@
  *   admin   POST   /items/:id/cancel     {note?}                      -> RequestDto (a placed order's line: its estimate comes off the order's subtotal/total)
  *   admin   POST   /items/:id/recheck                                 -> RequestDto (fresh price/stock)
  *   admin   POST   /orders/:id/recheck                                -> OrderDto   (every item in a cart)
- *   admin   POST   /orders/:id/place     PlaceOrder                   -> OrderDto
+ *   admin   POST   /orders/:id/place     PlaceOrder (+ itemIds)       -> OrderDto   (409 if the cart no longer holds exactly itemIds)
  *   admin   PATCH  /orders/:id           Partial<PlaceOrder>          -> OrderDto   (edit actuals/notes; amounts refused on a cart; total = subtotal + shipping + tax unless given)
  *   admin   POST   /orders/:id/unplace                                -> OrderDto   ("Undo Mark ordered": back to the vendor's open cart, which is returned)
  *   admin   PATCH  /orders/:id/quantities {items: QtyChange[]}       -> OrderDto   (what was really ordered)
@@ -335,6 +335,11 @@ export interface PlaceOrder {
   notes?: string | null;
   /** Financial account paying for the order: a name from PurchasesMeta.accounts. The dashboard requires it. */
   account?: string | null;
+  /**
+   * POST /orders/:id/place only: ids of the in-cart items the person was shown. When sent, the
+   * cart is marked ordered only if those are exactly the items in it now; otherwise 409.
+   */
+  itemIds?: string[];
   /** Quantities actually ordered, for cart items where the real order differs (POST /place only). */
   items?: QtyChange[];
 }

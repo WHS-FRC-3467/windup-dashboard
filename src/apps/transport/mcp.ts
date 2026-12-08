@@ -15,7 +15,7 @@ import { defineTool, type McpTool, type McpToolContext } from "../../mcp/types";
 import type { BoardingLeg, Leg, PersonRef, TransportBoard, TransportEventSummary, VehicleDto } from "./types";
 import { MODE_LABELS } from "./types";
 import { getTEvent, getVehicle, pickupByName, type TEventRow } from "./db";
-import { buildBoard, loadEventData, summaryOf } from "./board";
+import { buildBoard, buildBoards, loadEventsData, summaryOf } from "./board";
 import { myTransport, parseBoardingLeg, rollCall, staffEventRows } from "./api";
 
 /** Rows per list, so answers stay small. */
@@ -180,8 +180,7 @@ const listEvents = defineTool({
       (ev) => (input.includeRecent || ev.end_at >= now) && (input.includeCancelled || ev.status !== "cancelled") && (input.includeDisabled || ev.enabled),
     );
     const events = [];
-    for (const ev of rows.slice(0, input.limit)) {
-      const d = await loadEventData(ctx.env, ctx.cfg, ev);
+    for (const d of await loadEventsData(ctx.env, ctx.cfg, rows.slice(0, input.limit))) {
       const live = d.vehicles.filter((v) => v.status !== "cancelled");
       events.push({
         ...eventOut(ctx.cfg, summaryOf(ctx.cfg, d, now)),
@@ -342,8 +341,7 @@ const needsAttention = defineTool({
           (ev) => ev.end_at >= now && ev.start_at <= now + input.withinDays * 86_400_000 && ev.status === "scheduled" && ev.enabled,
         );
     const events = [];
-    for (const ev of rows.slice(0, 25)) {
-      const b = await board(ctx, ev);
+    for (const b of await buildBoards(ctx.env, ctx.cfg, rows.slice(0, 25), { email: ctx.caller.email, canEdit: false })) {
       const gaps = gapsOf(ctx.cfg, b);
       const open =
         gaps.noAnswer.to.total +

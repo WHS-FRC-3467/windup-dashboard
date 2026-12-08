@@ -139,7 +139,10 @@ request: draft → submitted → (partly approved | approved | denied) → order
   - Items flagged out of stock or with a changed price are highlighted at the top.
 - **Place order**: the admin enters vendor order #, order date, final subtotal, shipping, tax and
   total (actuals, since they differ from the estimates), and optionally uploads the invoice. The cart
-  becomes `ordered`; a new empty cart opens for that vendor on the next approval.
+  becomes `ordered`; a new empty cart opens for that vendor on the next approval. The dashboard sends
+  the ids of the items the admin was shown (`itemIds`): if the cart holds anything else by then
+  (another admin approved or removed a part), nothing is ordered and the admin is asked to reload.
+  An item approved at the same moment never lands on the placed order; it goes into the new cart.
 - **Quantities ordered**: when the real order doesn't match the request (sold in packs, not enough in
   stock), the admin changes each item's quantity in the Mark ordered popup, or later with **Change
   quantities…** on the Tracking tab (`PATCH /orders/:id/quantities`). The item keeps what was asked for

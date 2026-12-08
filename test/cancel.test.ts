@@ -6,6 +6,7 @@ vi.mock("../src/slack/roster", async (orig) => ({ ...(await orig<typeof import("
 import { apiRoutes } from "../src/api/routes";
 import { recordRsvp } from "../src/db/rsvp";
 import { syncCalendars } from "../src/jobs/sync";
+import { drainDmOutbox } from "../src/slack/outbox";
 import { makeEnv, insertEvent } from "./helpers/d1";
 import { seedConfig, testConfig, TEST_CONFIG_YAML } from "./helpers/config";
 import type { AppEnv } from "../src/env";
@@ -117,6 +118,9 @@ describe("cancel an event from the dashboard", () => {
     expect(JSON.stringify(u.attachments)).not.toContain('"type":"actions"'); // buttons removed
     expect(u.attachments[0].color).toBe("#C62828");
 
+    // The DMs are queued by the request and sent by the every-minute outbox run.
+    expect(slack.dms).toHaveLength(0);
+    await drainDmOutbox(env);
     expect(slack.dms.map((d) => d.user).sort()).toEqual(["U1", "U2"]);
     expect(slack.dms[0].text).toContain("has been cancelled");
     expect(slack.dms[0].text).toContain("Reason: Snow day");
@@ -159,6 +163,7 @@ describe("cancel an event from the dashboard", () => {
     const r = (await (await post(`/api/events/${id}/cancel`)).json()) as any;
     expect(r).toMatchObject({ notified: 1, attending: 1 });
     expect(r.slackError).toContain("message_not_found");
+    await drainDmOutbox(env);
     expect(slack.dms).toHaveLength(1);
   });
 
@@ -361,6 +366,7 @@ calendar_edits:
     expect(r.calendar.state).toBe("failed");
     expect(r.calendar.error).toContain("403");
     expect((await eventRow(id)).status).toBe("cancelled");
+    await drainDmOutbox(env);
     expect(slack.dms).toHaveLength(1);
     const back = (await (await post(`/api/events/${id}/reinstate`)).json()) as any;
     expect(back.calendar.state).toBe("failed");

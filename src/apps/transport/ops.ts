@@ -272,7 +272,7 @@ export async function approveSignup(env: Env, ev: TEventRow, userId: string, leg
 // Vehicles
 // ---------------------------------------------------------------------------
 
-export type NewVehicle = Omit<VehicleRow, "id" | "tevent_id" | "created_at" | "updated_at" | "approved_by" | "approved_at" | "miles" | "miles_by"> & {
+export type NewVehicle = Omit<VehicleRow, "id" | "tevent_id" | "created_at" | "updated_at" | "approved_by" | "approved_at" | "miles" | "miles_by" | "cancelled_by" | "staff_edited"> & {
   approved_by?: string | null;
   approved_at?: number | null;
 };
@@ -355,7 +355,25 @@ async function dropUncoveredLegs(env: Env, v: VehicleRow, nextLeg: VehicleRow["l
   return dropped;
 }
 
-/** Staff edit a vehicle. Returns riders dropped because the vehicle no longer covers their leg, and waiters who got a seat. */
+/** The columns of a daily shuttle that come from rule.daily_shuttle, so the shuttle sync would overwrite them. */
+export const SHUTTLE_RULE_FIELDS = ["label", "capacity", "depart_at", "return_at", "depart_location"] as const;
+export type ShuttleRuleField = (typeof SHUTTLE_RULE_FIELDS)[number];
+
+/** The columns of a daily shuttle that staff edited by hand (transport_vehicles.staff_edited). */
+export function staffEditedFields(v: Pick<VehicleRow, "staff_edited">): ShuttleRuleField[] {
+  if (!v.staff_edited) return [];
+  try {
+    const list: unknown = JSON.parse(v.staff_edited);
+    return Array.isArray(list) ? SHUTTLE_RULE_FIELDS.filter((f) => list.includes(f)) : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Staff edit a vehicle. Returns riders dropped because the vehicle no longer covers their leg, and waiters who got a seat.
+ * On a daily shuttle, the rule-driven columns the edit changed are remembered in staff_edited, so the next sync keeps them.
+ */
 export async function updateVehicle(env: Env, v: VehicleRow, patch: Partial<VehicleInput>, actor: Actor, now = Date.now()): Promise<{ dropped: string[]; promoted: Promoted[] }> {
   if (patch.kind !== undefined && (patch.kind === "shuttle") !== (v.kind === "shuttle")) throw new ApiError(400, "bad_request", "A daily shuttle can't become a bus or car (or the other way round).");
   const next: VehicleRow = {
@@ -372,11 +390,31 @@ export async function updateVehicle(env: Env, v: VehicleRow, patch: Partial<Vehi
     driver_name: patch.driverName !== undefined ? clean(patch.driverName, 100) : v.driver_name,
     driver_phone: patch.driverPhone !== undefined ? clean(patch.driverPhone, 40) : v.driver_phone,
   };
+  if (v.kind === "shuttle" && actor.staff && actor.id !== "system") {
+    const edited = new Set<ShuttleRuleField>(staffEditedFields(v));
+    for (const f of SHUTTLE_RULE_FIELDS) if (next[f] !== v[f]) edited.add(f);
+    next.staff_edited = edited.size ? JSON.stringify(SHUTTLE_RULE_FIELDS.filter((f) => edited.has(f))) : null;
+  }
   await env.DB.prepare(
     `UPDATE transport_vehicles SET kind = ?2, label = ?3, leg = ?4, capacity = ?5, depart_at = ?6, return_at = ?7, depart_location = ?8,
-       notes = ?9, driver_kind = ?10, driver_name = ?11, driver_phone = ?12, updated_at = ?13 WHERE id = ?1`,
+       notes = ?9, driver_kind = ?10, driver_name = ?11, driver_phone = ?12, updated_at = ?13, staff_edited = ?14 WHERE id = ?1`,
   )
-    .bind(v.id, next.kind, next.label, next.leg, next.capacity, next.depart_at, next.return_at, next.depart_location, next.notes, next.driver_kind, next.driver_name, next.driver_phone, now)
+    .bind(
+      v.id,
+      next.kind,
+      next.label,
+      next.leg,
+      next.capacity,
+      next.depart_at,
+      next.return_at,
+      next.depart_location,
+      next.notes,
+      next.driver_kind,
+      next.driver_name,
+      next.driver_phone,
+      now,
+      next.staff_edited ?? null,
+    )
     .run();
   const dropped = await dropUncoveredLegs(env, v, next.leg);
   await logTransport(env, v.tevent_id, null, "vehicle_updated", actor.id, { vehicleId: v.id, patch });
@@ -384,7 +422,10 @@ export async function updateVehicle(env: Env, v: VehicleRow, patch: Partial<Vehi
   return { dropped, promoted };
 }
 
-/** Cancel a vehicle: its riders (seated, waiting, or on a shuttle) lose it. Returns the affected students. */
+/**
+ * Cancel a vehicle: its riders (seated, waiting, or on a shuttle) lose it. Returns the affected students.
+ * cancelled_by records who did it: the shuttle sync never recreates a day's shuttle that staff cancelled.
+ */
 export async function cancelVehicle(env: Env, v: VehicleRow, actor: Actor, now = Date.now()): Promise<string[]> {
   const riders = (
     await env.DB.prepare("SELECT user_id FROM transport_signups WHERE vehicle_id = ?1 UNION SELECT user_id FROM transport_shuttle_riders WHERE vehicle_id = ?1")
@@ -394,7 +435,10 @@ export async function cancelVehicle(env: Env, v: VehicleRow, actor: Actor, now =
   await env.DB.batch([
     env.DB.prepare("DELETE FROM transport_signups WHERE vehicle_id = ?1").bind(v.id),
     env.DB.prepare("DELETE FROM transport_shuttle_riders WHERE vehicle_id = ?1").bind(v.id),
-    env.DB.prepare("UPDATE transport_vehicles SET status = 'cancelled', updated_at = ?2 WHERE id = ?1").bind(v.id, now),
+    // An already-cancelled vehicle keeps its first cancelled_by.
+    env.DB.prepare(
+      "UPDATE transport_vehicles SET cancelled_by = CASE WHEN status = 'cancelled' THEN cancelled_by ELSE ?3 END, status = 'cancelled', updated_at = ?2 WHERE id = ?1",
+    ).bind(v.id, now, actor.id),
   ]);
   await logTransport(env, v.tevent_id, null, "vehicle_cancelled", actor.id, { vehicleId: v.id, riders });
   return riders;

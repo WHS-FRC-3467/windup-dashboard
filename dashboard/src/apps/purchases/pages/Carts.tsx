@@ -287,6 +287,9 @@ function PlaceOrderForm({ o, accounts, onCancel, onPlaced }: { o: OrderDto; acco
   const [notes, setNotes] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  // The in-cart items shown when this popup opened. The server marks the cart ordered only if it
+  // still holds exactly these (another admin may approve or remove a part meanwhile).
+  const [itemIds] = useState(() => o.items.filter((i) => i.status === "in_cart").map((i) => i.id));
 
   const q = qtyChanges(o.items, qtys);
   const estimate = o.items.reduce((n, i) => n + i.unitPriceCents * (q.qtyOf.get(i.id) ?? i.qty), 0);
@@ -318,6 +321,7 @@ function PlaceOrderForm({ o, accounts, onCancel, onPlaced }: { o: OrderDto; acco
       totalCents: tot,
       notes: notes.trim() || null,
       account: account || null,
+      itemIds,
       items: q.changes.length ? q.changes : undefined,
     };
     setBusy(true);

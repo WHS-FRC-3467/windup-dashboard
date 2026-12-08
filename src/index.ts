@@ -11,7 +11,7 @@
  *   /mcp, /authorize, /oauth/*, /.well-known/oauth-*  Claude connector (MCP + OAuth) -> src/mcp/
  *   /api/mcp/*    Claude connector connections (Settings)          -> src/mcp/api.ts
  *   everything else: dashboard SPA (static assets)
- * Cron (every 5 min): src/jobs/index.ts
+ * Cron (every 5 min): src/jobs/index.ts. Cron (every minute): send queued DMs, src/slack/outbox.ts
  */
 import { Hono, type Context, type Next } from "hono";
 import { mcpRoutes } from "./mcp/oauth";
@@ -24,6 +24,7 @@ import { hubRoutes } from "./api/hub";
 import { studentRoutes } from "./api/student";
 import { checkinRoutes, qrApiRoutes } from "./checkin/routes";
 import { runScheduledJobs } from "./jobs/index";
+import { DM_OUTBOX_CRON, drainDmOutbox } from "./slack/outbox";
 import { APPS } from "./apps/index";
 import { getConfig } from "./config/load";
 import { appEnabled } from "./config/schema";
@@ -93,7 +94,8 @@ app.all("*", (c) => c.env.ASSETS.fetch(c.req.raw));
 export default {
   fetch: app.fetch,
   async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext) {
-    ctx.waitUntil(runScheduledJobs(env, new Date(controller.scheduledTime)));
+    if (controller.cron === DM_OUTBOX_CRON) ctx.waitUntil(drainDmOutbox(env, controller.scheduledTime));
+    else ctx.waitUntil(runScheduledJobs(env, new Date(controller.scheduledTime)));
   },
 } satisfies ExportedHandler<Env>;
 

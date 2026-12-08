@@ -3,13 +3,17 @@
  *   getConfig -> calendar sync -> (roster bootstrap if usergroup_members is empty)
  *   -> each app's jobs in registry order (src/apps/index.ts; for Windup Attendance: publish,
  *      response-lock re-render, RSVP reminders, slip reminders)
- *   -> roster refresh (hourly) -> purge sessions (daily).
+ *   -> roster refresh (hourly) -> purge sessions (daily) -> send stuck DMs (normally none).
+ * One run may make only 50 subrequests on Cloudflare's free plan (Slack, Google and D1 calls all
+ * count), so steps that can fan out are capped or handed to the DM outbox, and the hourly roster
+ * refresh waits a tick when this one published posts.
  * Each step is isolated in try/catch; this function never throws.
  */
 import type { Env } from "../env";
 import { APPS_OFF_BY_DEFAULT, appEnabled, type AppConfig } from "../config/schema";
 import { getConfig } from "../config/load";
 import { refreshRoster } from "../slack/jobs";
+import { drainIfStuck } from "../slack/outbox";
 import { purgeExpiredSessions } from "../auth/session";
 import type { HubApp, JobSummary } from "../apps/types";
 import { APPS } from "../apps/index";
@@ -63,6 +67,9 @@ export async function runScheduledJobs(env: Env, now: Date, apps: readonly HubAp
     }
 
     await step("roster", summary, async () => {
+      // Publishing is the expensive part of a tick and usually falls on the hour, like this
+      // refresh. Leave the refresh for the next tick so the two don't share one subrequest budget.
+      if ((summary.publish?.published ?? 0) > 0) return;
       if (await jobRan(env, "roster", hourKey)) return;
       await refreshRoster(env, now);
       await recordJob(env, "roster", hourKey, nowMs);
@@ -75,6 +82,8 @@ export async function runScheduledJobs(env: Env, now: Date, apps: readonly HubAp
       await recordJob(env, "purge_sessions", dayKey, nowMs);
       summary.sessionsPurged = true;
     });
+
+    await step("dm-outbox", summary, async () => void (await drainIfStuck(env, nowMs)));
   } catch (e) {
     summary.errors.push("unexpected");
     console.error("runScheduledJobs: unexpected error", e);

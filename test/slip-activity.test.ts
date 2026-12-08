@@ -4,6 +4,7 @@ import { seedConfig } from "./helpers/config";
 import { queryActivity } from "../src/api/activity";
 import { logSlip } from "../src/slips/log";
 import { promptForSlip, runSlipReminders } from "../src/slips/index";
+import { drainDmOutbox } from "../src/slack/outbox";
 import { slipRequiredFor } from "../src/slack/roster";
 import { getEventDetail, listEventSummaries } from "../src/api/data";
 import { getConfig } from "../src/config/load";
@@ -92,6 +93,7 @@ describe("permission slips only for the student roster", () => {
       await env.DB.prepare("INSERT INTO responses (event_id, user_id, status, first_responded_at, responded_at) VALUES (?1, ?2, 'attending', 0, 0)").bind(id, u).run();
     }
     await runSlipReminders(env, new Date());
+    await drainDmOutbox(env);
     expect(dms).toEqual(["U1"]);
   });
 

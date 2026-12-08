@@ -103,6 +103,19 @@ export async function destroySession(c: Context<AppEnv>, kind: SessionKind): Pro
   sendSessionCookie(c, COOKIE[kind], generateCookie(COOKIE[kind], "", { path: "/", maxAge: 0 }));
 }
 
+/**
+ * Sign out students Slack no longer has: deactivated accounts (and bots). Student sessions last
+ * 180 days and renew on use, and nothing else re-checks them, so without this someone removed
+ * from the workspace would stay signed in. Called after the hourly roster refresh, which is what
+ * keeps slack_users.deleted current. One statement.
+ */
+export async function dropSessionsOfRemovedSlackUsers(env: Env): Promise<number> {
+  const r = await env.DB.prepare(
+    "DELETE FROM sessions WHERE kind = 'slack' AND subject IN (SELECT user_id FROM slack_users WHERE deleted = 1 OR is_bot = 1)",
+  ).run();
+  return r.meta.changes ?? 0;
+}
+
 export async function purgeExpiredSessions(env: Env): Promise<void> {
   const now = Date.now();
   await env.DB.batch([
@@ -169,8 +182,19 @@ export async function consumeOAuthState(env: Env, state: string, kind: string): 
   return { redirect: row.redirect, nonce: row.nonce };
 }
 
-/** Only allow same-site relative redirects ("/x"), never "//host" or absolute URLs. */
+/**
+ * Only allow same-site relative redirects ("/x"), never "//host" or absolute URLs.
+ * Browsers drop tabs and newlines from a URL before reading it, so "/<tab>/host" would become
+ * "//host": anything with a control character or a backslash is refused, and the path must still
+ * point at this site once a browser has parsed it.
+ */
 export function safeRedirect(path: string | null | undefined, fallback = "/"): string {
   if (!path || !path.startsWith("/") || path.startsWith("//") || path.includes("\\")) return fallback;
+  if (/[\u0000-\u001f\u007f]/.test(path)) return fallback;
+  try {
+    if (new URL(path, "https://site.invalid").origin !== "https://site.invalid") return fallback;
+  } catch {
+    return fallback;
+  }
   return path;
 }

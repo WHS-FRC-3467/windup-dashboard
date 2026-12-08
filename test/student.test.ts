@@ -106,6 +106,18 @@ describe("student API", () => {
     expect(body.stats.hours).toBeCloseTo(2);
   });
 
+  it("a manual check-in does not show the student which mentor entered it", async () => {
+    const now = Date.now();
+    const past = await insertEvent(env, { title: "Old meeting", published_at: now - 9 * DAY, start_at: now - 7 * DAY, end_at: now - 7 * DAY + 7_200_000 });
+    await env.DB.prepare("INSERT INTO checkins (event_id, user_id, checked_in_at, method, by_email) VALUES (?1, 'U1', ?2, 'manual', 'mentor@example.org')")
+      .bind(past, now - 7 * DAY)
+      .run();
+    const res = await call("/api/student/overview", await session("slack", "U1"));
+    const text = await res.text();
+    expect(JSON.parse(text).past[0].checkin).toMatchObject({ method: "manual", byEmail: null, notProductive: null });
+    expect(text).not.toContain("mentor@example.org");
+  });
+
   it("RSVP from the dashboard follows the same rules as Slack", async () => {
     const now = Date.now();
     const comp = await insertEvent(env, { type_id: "competition", published_at: now, start_at: now + 10 * DAY, end_at: now + 11 * DAY });

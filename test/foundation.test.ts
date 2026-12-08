@@ -205,6 +205,19 @@ describe("helpers", () => {
     expect(safeRedirect("//evil.com")).toBe("/");
     expect(safeRedirect("https://evil.com")).toBe("/");
     expect(safeRedirect("/\\evil.com")).toBe("/");
+    expect(safeRedirect("/purchases/carts?vendor=wcp#top")).toBe("/purchases/carts?vendor=wcp#top");
+    expect(safeRedirect("/checkin/complete?ticket=abc.def")).toBe("/checkin/complete?ticket=abc.def");
+  });
+
+  it("safeRedirect refuses paths a browser would read as another site", () => {
+    // Browsers strip tabs and newlines from a URL before parsing it: "/<tab>/evil.com" is "//evil.com".
+    for (const p of ["/\t/evil.com/login", "/\n/evil.com", "/\r/evil.com", "/\t\t//evil.com", "/ok\u0000", "\t//evil.com"]) {
+      expect(safeRedirect(p), JSON.stringify(p)).toBe("/");
+      expect(safeRedirect(p, "/checkin/complete")).toBe("/checkin/complete");
+    }
+    expect(safeRedirect(null)).toBe("/");
+    expect(safeRedirect("")).toBe("/");
+    expect(safeRedirect("events")).toBe("/");
   });
 
   it("hmacHex matches Slack's documented example format", async () => {

@@ -94,6 +94,27 @@ function fakeWorld() {
   return { dms, cal };
 }
 
+
+/** Count the D1 statements run through env.DB (each first/all/raw/run, and each statement of a batch). `stop()` puts the real DB back. */
+function countStatements(env: any): { count: number; stop: () => void } {
+  const db = env.DB;
+  const c = { count: 0, stop: () => void (env.DB = db) };
+  const wrap = (stmt: any): any => ({
+    bind: (...a: unknown[]) => wrap(stmt.bind(...a)),
+    first: (...a: unknown[]) => (c.count++, stmt.first(...a)),
+    all: () => (c.count++, stmt.all()),
+    raw: () => (c.count++, stmt.raw()),
+    run: () => (c.count++, stmt.run()),
+    _exec: () => stmt._exec(),
+  });
+  env.DB = {
+    prepare: (sql: string) => wrap(db.prepare(sql)),
+    batch: (list: any[]) => ((c.count += list.length), db.batch(list)),
+    exec: (sql: string) => db.exec(sql),
+  };
+  return c;
+}
+
 const app = new Hono();
 app.route("/api/transport", transportApp.api! as any);
 app.route("/p", transportApp.pages!.routes as any);
@@ -419,6 +440,56 @@ describe("Windup Transport (full plan)", () => {
     expect((await row()).status).toBe("cancelled");
   });
 
+  it("event lists run a fixed number of D1 statements however many events there are", async () => {
+    const cfg = await getConfig(env);
+    const coord = await session("google", "coord@team3467.org");
+    const u1 = await session("slack", "U1");
+    // More competitions, each linked to an attendance event, with a bus, a rider and a chaperone.
+    const grow = async (from: number, to: number) => {
+      for (let i = from; i < to; i++) {
+        const [s, e] = [start + i * DAY, start + i * DAY + 8 * HOUR];
+        world.cal.push({ id: `c${i}`, summary: `Competition ${i}`, start: s, end: e });
+        await insertEvent(env, { type_id: "competition", title: `Competition ${i}`, calendar_id: "cal@test", gcal_event_id: `c${i}`, start_at: s, end_at: e });
+      }
+      await syncTransport(env, cfg, Date.now());
+      const buses = (await env.DB.prepare("SELECT v.id, v.tevent_id FROM transport_vehicles v WHERE v.kind = 'bus'").all()).results as any[];
+      for (const b of buses) {
+        await env.DB.prepare(
+          `INSERT OR IGNORE INTO transport_signups (tevent_id, user_id, leg, mode, vehicle_id, approved_at, created_at, updated_at) VALUES (?1, 'U1', 'to', 'team_bus', ?2, ?3, ?3, ?3)`,
+        )
+          .bind(b.tevent_id, b.id, Date.now())
+          .run();
+        await env.DB.prepare("INSERT OR IGNORE INTO transport_chaperones (vehicle_id, person, name, phone, signed_up_at) VALUES (?1, 'viewer@team3467.org', 'Vic', NULL, ?2)")
+          .bind(b.id, Date.now())
+          .run();
+      }
+    };
+    const measure = async () => {
+      const c = countStatements(env);
+      try {
+        const staff = (await (await call("GET", "/api/transport/events", coord)).json()) as any;
+        const staffCount = c.count;
+        const mine = (await (await call("GET", "/api/transport/my", u1)).json()) as any;
+        return { staffEvents: staff.events.length, staff: staffCount, myEvents: mine.events.length, my: c.count - staffCount, counts: staff.events.map((e: any) => e.counts.answered) };
+      } finally {
+        c.stop();
+      }
+    };
+    await grow(1, 2);
+    await measure(); // warm-up: the first request also refreshes the session row
+    const two = await measure();
+    expect(two).toMatchObject({ staffEvents: 2, myEvents: 2, counts: [1, 1] });
+    await grow(2, 10);
+    const ten = await measure();
+    expect(ten).toMatchObject({ staffEvents: 10, myEvents: 10 });
+    expect(ten.counts).toEqual(Array(10).fill(1));
+    // Same number of statements for 10 events as for 2, and well under the free plan's 50 per invocation.
+    expect(ten.staff).toBe(two.staff);
+    expect(ten.my).toBe(two.my);
+    expect(ten.staff).toBeLessThan(25);
+    expect(ten.my).toBeLessThan(25);
+  });
+
   it("POST /preview checks unsaved YAML: errors, or items for that config", async () => {
     const coord = await session("google", "coord@team3467.org");
     let r = (await (await call("POST", "/api/transport/preview", coord, { yaml: "timezone: [nope" })).json()) as any;
@@ -520,6 +591,61 @@ describe("Windup Transport (full plan)", () => {
       // Shuttle times follow the day; the kept day keeps its rider.
       expect((await env.DB.prepare("SELECT user_id FROM transport_shuttle_riders WHERE vehicle_id = ?1").bind(s[0].id).all()).results).toEqual([{ user_id: winner }]);
     });
+  });
+
+  it("daily shuttles: staff changes survive the sync (cancelled day stays cancelled, edited fields are kept, rule changes reach the rest)", async () => {
+    await seedConfig(env, transportYaml({ shuttle: true }));
+    let cfg = await getConfig(env);
+    world.cal[0].end = start + 2 * DAY + 8 * HOUR; // three local days
+    await syncTransport(env, cfg, Date.now());
+    const open = async () => (await env.DB.prepare("SELECT * FROM transport_vehicles WHERE kind = 'shuttle' AND status = 'open' ORDER BY service_date").all()).results as any[];
+    const total = async () => (await env.DB.prepare("SELECT COUNT(*) AS n FROM transport_vehicles WHERE kind = 'shuttle'").first()).n;
+    const s = await open();
+    expect(s.length).toBe(3);
+    const coord = await session("google", "coord@team3467.org");
+
+    // Staff cancel day 1 and edit day 0 the way the dashboard form does (it sends every field).
+    expect((await call("DELETE", `/api/transport/vehicles/${s[1].id}`, coord)).status).toBe(200);
+    const early = s[0].depart_at - HOUR;
+    const edit = await call("PATCH", `/api/transport/vehicles/${s[0].id}`, coord, {
+      kind: "shuttle",
+      label: "Early shuttle",
+      leg: "both",
+      capacity: 5,
+      departAt: early,
+      returnAt: s[0].return_at,
+      departLocation: s[0].depart_location,
+      notes: null,
+      driverKind: null,
+      driverName: null,
+      driverPhone: null,
+    });
+    expect(edit.status).toBe(200);
+
+    await syncTransport(env, cfg, Date.now());
+    await syncTransport(env, cfg, Date.now());
+    let now = await open();
+    expect(now.map((v) => v.id)).toEqual([s[0].id, s[2].id]); // day 1 was not created again
+    expect(await total()).toBe(3);
+    expect(now[0]).toMatchObject({ label: "Early shuttle", capacity: 5, depart_at: early, return_at: s[0].return_at, depart_location: "Team hotel" });
+    expect(await env.DB.prepare("SELECT status, cancelled_by FROM transport_vehicles WHERE id = ?1").bind(s[1].id).first()).toEqual({ status: "cancelled", cancelled_by: "coord@team3467.org" });
+
+    // The rule changes in Settings: the shuttle nobody edited follows it; the edited one keeps the
+    // fields staff changed and takes the rest from the rule.
+    await seedConfig(env, transportYaml({ shuttle: true }).replace("capacity: 1, from: Team hotel", "capacity: 4, from: Hotel lobby"));
+    cfg = await getConfig(env);
+    await syncTransport(env, cfg, Date.now());
+    now = await open();
+    expect(now.map((v) => v.id)).toEqual([s[0].id, s[2].id]);
+    expect(await total()).toBe(3);
+    expect(now[1]).toMatchObject({ capacity: 4, depart_location: "Hotel lobby", label: s[2].label });
+    expect(now[0]).toMatchObject({ label: "Early shuttle", capacity: 5, depart_at: early, depart_location: "Hotel lobby" });
+
+    // The staff actions are still audited and logged.
+    const audits = (await env.DB.prepare("SELECT action FROM audit_log WHERE actor = 'coord@team3467.org' ORDER BY id").all()).results.map((r: any) => r.action);
+    expect(audits).toEqual(["transport_vehicle_cancel", "transport_vehicle_update"]);
+    const logs = (await env.DB.prepare("SELECT action FROM transport_log WHERE actor = 'coord@team3467.org' ORDER BY id").all()).results.map((r: any) => r.action);
+    expect(logs).toEqual(["vehicle_cancelled", "vehicle_updated"]);
   });
 
   it("quiet mode: waitlist promotion, shuttles and car cancellation send nothing", async () => {

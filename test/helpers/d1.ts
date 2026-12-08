@@ -35,9 +35,14 @@ class Stmt {
     const r = this.stmt().run(...(this.params as any[]));
     return { success: true, meta: { changes: Number(r.changes), last_row_id: Number(r.lastInsertRowid) } };
   }
-  /** used by batch */
-  _exec() {
-    return this.stmt().run(...(this.params as any[]));
+  /** used by batch: like D1, a statement that returns rows (SELECT, ... RETURNING) gives them in `results`. */
+  _exec(): { changes: number; lastInsertRowid: number; results: Record<string, unknown>[] } {
+    if (/^\s*(SELECT|WITH)\b|\bRETURNING\b/i.test(this.sql)) {
+      const rows = (this.stmt().all(...(this.params as any[])) as Record<string, unknown>[]).map((r) => ({ ...r }));
+      return { changes: /^\s*(SELECT|WITH)\b/i.test(this.sql) ? 0 : rows.length, lastInsertRowid: 0, results: rows };
+    }
+    const r = this.stmt().run(...(this.params as any[]));
+    return { changes: Number(r.changes), lastInsertRowid: Number(r.lastInsertRowid), results: [] };
   }
 }
 
@@ -53,12 +58,12 @@ export class TestD1 {
   prepare(sql: string): Stmt {
     return new Stmt(this.db, sql);
   }
-  async batch(stmts: Stmt[]) {
+  async batch<T = Record<string, unknown>>(stmts: Stmt[]): Promise<{ success: true; results: T[]; meta: { changes: number; last_row_id: number } }[]> {
     this.db.exec("BEGIN");
     try {
       const out = stmts.map((s) => s._exec());
       this.db.exec("COMMIT");
-      return out.map((r) => ({ success: true, meta: { changes: Number(r.changes), last_row_id: Number(r.lastInsertRowid) } }));
+      return out.map((r) => ({ success: true as const, results: r.results as T[], meta: { changes: r.changes, last_row_id: r.lastInsertRowid } }));
     } catch (e) {
       this.db.exec("ROLLBACK");
       throw e;

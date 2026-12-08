@@ -77,6 +77,9 @@ export const PlaceZ = z.object({
   items: QtyChangesZ.optional(),
 });
 
+/** The dashboard's "Mark ordered": PlaceZ plus the in-cart items the admin was shown (see placeOrder). */
+export const PlaceCartZ = PlaceZ.extend({ itemIds: z.array(z.string().max(60)).max(2000).optional() });
+
 export const PastLineZ = z.object({
   sku: OptText(80).describe("Vendor part number / SKU, if shown."),
   name: z.string().min(1).max(200).describe("Part name as on the order."),

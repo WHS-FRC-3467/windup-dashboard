@@ -33,6 +33,26 @@ transport:
       deadline_before: 2d
 `;
 
+/** Count the D1 statements run through env.DB (each first/all/raw/run, and each statement of a batch). `stop()` puts the real DB back. */
+function countStatements(env: any): { count: number; stop: () => void } {
+  const db = env.DB;
+  const c = { count: 0, stop: () => void (env.DB = db) };
+  const wrap = (stmt: any): any => ({
+    bind: (...a: unknown[]) => wrap(stmt.bind(...a)),
+    first: (...a: unknown[]) => (c.count++, stmt.first(...a)),
+    all: () => (c.count++, stmt.all()),
+    raw: () => (c.count++, stmt.raw()),
+    run: () => (c.count++, stmt.run()),
+    _exec: () => stmt._exec(),
+  });
+  env.DB = {
+    prepare: (sql: string) => wrap(db.prepare(sql)),
+    batch: (list: any[]) => ((c.count += list.length), db.batch(list)),
+    exec: (sql: string) => db.exec(sql),
+  };
+  return c;
+}
+
 function tool(name: string) {
   const t = transportMcpTools.find((x) => x.name === name);
   if (!t) throw new Error(`no tool ${name}`);
@@ -273,6 +293,43 @@ describe("transport MCP tools", () => {
     expect((await run("transport_get_roll_call", { vehicleId: busId, leg: "from" })).riders.items.map((r: any) => r.slackUserId)).toEqual(["U1"]);
     await expect(run("transport_get_roll_call", { vehicleId: carId, leg: "from" })).rejects.toThrow();
     await expect(run("transport_get_roll_call", { vehicleId: 9999 })).rejects.toThrow(/transport_get_event/);
+  });
+
+  it("list tools run a fixed number of D1 statements however many events there are", async () => {
+    const measure = async () => {
+      const c = countStatements(env);
+      try {
+        const list = await run("transport_list_events");
+        const listCount = c.count;
+        const gaps = await run("transport_needs_attention");
+        return { events: list.events.length, list: listCount, gapEvents: gaps.eventsChecked, gaps: c.count - listCount };
+      } finally {
+        c.stop();
+      }
+    };
+    const one = await measure();
+    expect(one).toMatchObject({ events: 1, gapEvents: 1 });
+    const now = Date.now();
+    for (let i = 2; i <= 10; i++) {
+      await env.DB.prepare(
+        `INSERT INTO transport_events (id, calendar_id, gcal_event_id, rule_id, title, location, start_at, end_at, created_at, updated_at)
+         VALUES (?1, 'cal@test', ?1, 'comp', ?2, 'Big Arena', ?3, ?4, ?5, ?5)`,
+      )
+        .bind(`te_${i}`, `Competition ${i}`, start + i * HOUR, start + (i + 8) * HOUR, now)
+        .run();
+      const r = await env.DB.prepare("INSERT INTO transport_vehicles (tevent_id, kind, label, leg, capacity, template_id, created_at, updated_at) VALUES (?1, 'bus', 'Team bus', 'both', 2, 'bus', ?2, ?2)")
+        .bind(`te_${i}`, now)
+        .run();
+      await env.DB.prepare("INSERT INTO transport_signups (tevent_id, user_id, leg, mode, vehicle_id, approved_at, created_at, updated_at) VALUES (?1, 'U2', 'to', 'team_bus', ?2, ?3, ?3, ?3)")
+        .bind(`te_${i}`, Number(r.meta.last_row_id), now)
+        .run();
+    }
+    const ten = await measure();
+    expect(ten).toMatchObject({ events: 10, gapEvents: 10 });
+    expect(ten.list).toBe(one.list);
+    expect(ten.gaps).toBe(one.gaps);
+    expect(ten.list).toBeLessThan(25);
+    expect(ten.gaps).toBeLessThan(25);
   });
 
   it("change nothing and never call Slack", async () => {

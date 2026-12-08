@@ -90,7 +90,7 @@ export function EventDetailPage() {
           return {
             message:
               r.notified > 0
-                ? `Responses reopened. Sent a DM to ${r.notified} ${r.notified === 1 ? "person" : "people"} who hadn't answered.`
+                ? `Responses reopened. A DM is on its way to ${r.notified} ${r.notified === 1 ? "person" : "people"} who hadn't answered (within a minute or two).`
                 : ev.published
                   ? "Responses reopened. Everyone has already answered, so no DMs were sent."
                   : "Responses reopened. No DMs were sent because the event isn't posted in Slack yet.",
@@ -116,7 +116,7 @@ export function EventDetailPage() {
             : r.attending === 0
               ? "Nobody had said they'd attend, so no DMs were sent."
               : r.notified === r.attending
-                ? `Sent a DM to ${r.notified} ${r.notified === 1 ? "person" : "people"} who said they'd attend.`
+                ? `A DM is on its way to ${r.notified} ${r.notified === 1 ? "person" : "people"} who said they'd attend (within a minute or two).`
                 : `Sent ${r.notified} of ${r.attending} DMs to people who said they'd attend; the rest failed.`;
         const cal = calendarNote(r.calendar, "Marked cancelled on Google Calendar.");
         if (r.slackError) return { warning: `Event cancelled, but the Slack post couldn't be updated: ${r.slackError}. ${who}${cal}` };

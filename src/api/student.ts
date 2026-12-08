@@ -32,10 +32,13 @@ studentRoutes.use("*", async (c, next) => {
 const UPCOMING_DAYS = 90;
 const PAST_LIMIT = 10;
 
-/** A student's own check-in, without the staff-only "Not Productive" mark (their hours total still leaves it out). */
+/**
+ * A student's own check-in, without the staff-only "Not Productive" mark (their hours total still
+ * leaves it out) and without the email of the mentor who entered a manual check-in.
+ */
 function studentCheckin(r: CheckinRow | undefined) {
   const info = checkinInfo(r);
-  return info && { ...info, notProductive: null };
+  return info && { ...info, byEmail: null, notProductive: null };
 }
 
 async function toStudentEvents(env: Env, cfg: AppConfig, userId: string, events: EventRow[], now: number): Promise<StudentEvent[]> {

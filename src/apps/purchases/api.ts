@@ -78,7 +78,7 @@ import { vendorByKey } from "./vendors/sites";
 import { spendingFor } from "./spending";
 import { attachOrderFile, readUpload, receiptsEnabled, uploadReceipt } from "./files";
 import { refreshShipments, trackingAuto } from "./tracking";
-import { DateStr, DecideAllZ, DecideZ, OptText, PastZ, PlaceZ, QtyChangesZ, ReimbZ, RequestZ, TagsZ } from "./schemas";
+import { DateStr, DecideAllZ, DecideZ, OptText, PastZ, PlaceCartZ, PlaceZ, QtyChangesZ, ReimbZ, RequestZ, TagsZ } from "./schemas";
 
 type PEnv = { Bindings: Env; Variables: AppEnv["Variables"] & { actor: Actor; cfg: AppConfig } };
 type C = Context<PEnv>;
@@ -429,7 +429,7 @@ purchasesApi.post("/orders/:id/recheck", async (c) => {
 });
 
 purchasesApi.post("/orders/:id/place", async (c) => {
-  const input = await jsonBody(c as any, PlaceZ);
+  const input = await jsonBody(c as any, PlaceCartZ);
   await placeOrder(c.env, c.get("cfg"), c.get("actor"), c.req.param("id"), input, { requireAccount: true });
   await adminAudit(c, "order.place", { order: c.req.param("id") });
   return c.json(await ordDto(c, c.req.param("id")));

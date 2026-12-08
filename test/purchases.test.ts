@@ -23,8 +23,9 @@ import { qtyChanges, vendorForSku } from "../dashboard/src/apps/purchases/logic"
 import { takeToken, vendorFetch, VendorBusy, VendorError, cached, looksLikeChallenge } from "../src/apps/purchases/vendors/fetcher";
 import { productFor, searchVendor } from "../src/apps/purchases/vendors/index";
 import { allocate } from "../src/apps/purchases/spending";
-import { requestStatus, seasonFor, guessCarrier } from "../src/apps/purchases/db";
+import { requestStatus, seasonFor, guessCarrier, type Actor } from "../src/apps/purchases/db";
 import { parseTrackInfo, refreshShipments } from "../src/apps/purchases/tracking";
+import { decideItem } from "../src/apps/purchases/ops";
 import { runScheduledJobs } from "../src/jobs/index";
 import { fillMissingPhotos } from "../src/apps/purchases/jobs";
 import { sameProduct } from "../src/apps/purchases/vendors/index";
@@ -801,6 +802,176 @@ describe("purchases API", () => {
     expect(again.items[0].requesterName).toBe("Programming"); // untouched when not sent
     const sp = (await call("GET", "/spending", viewer)).data;
     expect(sp.byTag.find((t: any) => t.label === "Untagged").spentCents).toBe(164100 + 3000);
+  });
+
+  // -------------------------------------------------------------------------
+  // Mark ordered vs. a cart that changes underneath it
+  // -------------------------------------------------------------------------
+
+  const CHANGED = "This cart changed since you opened it. Reload and check it again.";
+  const adminActor: Actor = { kind: "google", id: ADMIN, name: "Ada Admin", role: "admin" };
+  const strayInCart = async () =>
+    (await env.DB.prepare("SELECT COUNT(*) AS n FROM purchase_items i JOIN purchase_orders o ON o.id = i.order_id WHERE i.status = 'in_cart' AND o.status != 'cart'").first()).n;
+
+  it("Mark ordered refuses a cart that changed since the admin opened it", async () => {
+    const r1 = (await call("POST", "/requests", student, { items: [kraken] })).data;
+    await call("POST", `/requests/${r1.id}/decide`, admin, { decision: "approve" });
+    const cart = (await call("GET", "/orders?view=carts", admin)).data[0];
+    const shown = cart.items.map((i: any) => i.id);
+    expect(shown).toEqual([r1.items[0].id]);
+
+    // Another approval lands in the cart after the admin opened it.
+    const r2 = (await call("POST", "/requests", other, { items: [{ ...kraken, qty: 5 }] })).data;
+    await call("POST", `/requests/${r2.id}/decide`, admin, { decision: "approve" });
+    const stale = await call("POST", `/orders/${cart.id}/place`, admin, { account: "WHS", vendorOrderNo: "W1", itemIds: shown });
+    expect(stale.status).toBe(409);
+    expect(stale.data.message).toBe(CHANGED);
+    const now = (await call("GET", `/orders/${cart.id}`, admin)).data;
+    expect(now.status).toBe("cart");
+    expect(now.vendorOrderNo).toBeNull();
+    expect(now.items.map((i: any) => i.status)).toEqual(["in_cart", "in_cart"]);
+
+    // An item taken out of the cart is a change too.
+    await call("POST", `/items/${r2.items[0].id}/unapprove`, admin);
+    const both = [r1.items[0].id, r2.items[0].id];
+    expect((await call("POST", `/orders/${cart.id}/place`, admin, { account: "WHS", itemIds: both })).status).toBe(409);
+    expect((await call("POST", `/orders/${cart.id}/place`, admin, { account: "WHS", itemIds: [] })).status).toBe(409);
+
+    // The list the admin is looking at now goes through (in any order), and exactly those items are ordered.
+    await call("POST", `/requests/${r2.id}/decide`, admin, { decision: "approve" });
+    const ok = await call("POST", `/orders/${cart.id}/place`, admin, { account: "WHS", vendorOrderNo: "W1", itemIds: [...both].reverse() });
+    expect(ok.status).toBe(200);
+    expect(ok.data.status).toBe("ordered");
+    expect(ok.data.totalCents).toBe(21799 * 7);
+    expect(ok.data.items.map((i: any) => i.status)).toEqual(["ordered", "ordered"]);
+    expect((await call("POST", `/orders/${cart.id}/place`, admin, { account: "WHS", itemIds: both })).status).toBe(409); // already ordered
+  });
+
+  it("an approval that lands while a cart is being marked ordered is never ordered unseen", async () => {
+    const r1 = (await call("POST", "/requests", student, { items: [kraken] })).data;
+    await call("POST", `/requests/${r1.id}/decide`, admin, { decision: "approve" });
+    const cart = (await call("GET", "/orders?view=carts", admin)).data[0];
+    const r2 = (await call("POST", "/requests", other, { items: [{ ...kraken, qty: 5 }] })).data;
+
+    // The approval is written after placeOrder has read the cart and before it writes.
+    const realBatch = env.DB.batch.bind(env.DB);
+    let raced = true;
+    env.DB.batch = async (stmts: any[]) => {
+      if (!raced) {
+        raced = true;
+        await decideItem(env, adminActor, r2.items[0].id, "approve");
+      }
+      return realBatch(stmts);
+    };
+    // With the list the admin saw, and without one (the Claude connector, older callers).
+    for (const body of [{ account: "WHS", itemIds: [r1.items[0].id] }, { account: "WHS" }]) {
+      raced = false;
+      const res = await call("POST", `/orders/${cart.id}/place`, admin, body);
+      expect(raced).toBe(true);
+      expect(res.status).toBe(409);
+      expect(res.data.message).toBe(CHANGED);
+      const after = (await call("GET", `/orders/${cart.id}`, admin)).data;
+      expect(after.status).toBe("cart");
+      expect(after.items.map((i: any) => i.status)).toEqual(["in_cart", "in_cart"]);
+      await call("POST", `/items/${r2.items[0].id}/unapprove`, admin);
+    }
+    env.DB.batch = realBatch;
+    expect(await strayInCart()).toBe(0);
+  });
+
+  it("an item approved just as its cart is marked ordered goes into a new cart", async () => {
+    const r1 = (await call("POST", "/requests", student, { items: [kraken] })).data;
+    await call("POST", `/requests/${r1.id}/decide`, admin, { decision: "approve" });
+    const cart = (await call("GET", "/orders?view=carts", admin)).data[0];
+    const r2 = (await call("POST", "/requests", other, { items: [{ ...kraken, qty: 5 }] })).data;
+
+    // The cart is placed after decideItem found it open and before the item is attached to it.
+    const realPrepare = env.DB.prepare.bind(env.DB);
+    let placed = false;
+    env.DB.prepare = (sql: string) => {
+      if (!placed && /^\s*UPDATE purchase_items SET status = 'in_cart'/.test(sql)) {
+        placed = true;
+        void env.DB.exec(`UPDATE purchase_items SET status = 'ordered' WHERE order_id = '${cart.id}' AND status = 'in_cart'`);
+        void env.DB.exec(`UPDATE purchase_orders SET status = 'ordered', placed_at = ${Date.now()} WHERE id = '${cart.id}'`);
+      }
+      return realPrepare(sql);
+    };
+    const res = await call("POST", `/items/${r2.items[0].id}/decide`, admin, { decision: "approve" });
+    env.DB.prepare = realPrepare;
+    expect(placed).toBe(true);
+    expect(res.status).toBe(200);
+    expect(await strayInCart()).toBe(0);
+    const item = res.data.items[0];
+    expect(item.status).toBe("in_cart");
+    expect(item.orderId).not.toBe(cart.id);
+    expect(item.orderStatus).toBe("cart");
+    const carts = (await call("GET", "/orders?view=carts", admin)).data;
+    expect(carts.map((c: any) => c.items.map((i: any) => i.id))).toEqual([[r2.items[0].id]]);
+  });
+
+  it("a refused Mark ordered changes no quantities", async () => {
+    const r1 = (await call("POST", "/requests", student, { items: [kraken] })).data;
+    await call("POST", `/requests/${r1.id}/decide`, admin, { decision: "approve" });
+    const cart = (await call("GET", "/orders?view=carts", admin)).data[0];
+    const r2 = (await call("POST", "/requests", other, { items: [{ ...kraken, qty: 5 }] })).data;
+    const id = r1.items[0].id;
+
+    // An approval lands after placeOrder read the cart: the order is refused, and so is the new quantity.
+    const realBatch = env.DB.batch.bind(env.DB);
+    let raced = false;
+    env.DB.batch = async (stmts: any[]) => {
+      if (!raced) {
+        raced = true;
+        await decideItem(env, adminActor, r2.items[0].id, "approve");
+      }
+      return realBatch(stmts);
+    };
+    const res = await call("POST", `/orders/${cart.id}/place`, admin, { account: "WHS", itemIds: [id], items: [{ id, qty: 4 }] });
+    env.DB.batch = realBatch;
+    expect(res.status).toBe(409);
+    expect(res.data.message).toBe(CHANGED);
+    const row = await env.DB.prepare("SELECT qty, requested_qty, status FROM purchase_items WHERE id = ?1").bind(id).first();
+    expect(row).toEqual({ qty: 2, requested_qty: null, status: "in_cart" });
+
+    // With the list as it is now, the quantity change goes through with the order.
+    const ok = await call("POST", `/orders/${cart.id}/place`, admin, { account: "WHS", itemIds: [id, r2.items[0].id], items: [{ id, qty: 4 }] });
+    expect(ok.status).toBe(200);
+    expect(ok.data.status).toBe("ordered");
+    expect(await env.DB.prepare("SELECT qty, requested_qty, status FROM purchase_items WHERE id = ?1").bind(id).first()).toEqual({ qty: 4, requested_qty: 2, status: "ordered" });
+    expect(ok.data.totalCents).toBe(21799 * 9);
+  });
+
+  it("Approve all never puts an item on a cart that was just marked ordered", async () => {
+    const r1 = (await call("POST", "/requests", student, { items: [kraken] })).data;
+    await call("POST", `/requests/${r1.id}/decide`, admin, { decision: "approve" });
+    const cart = (await call("GET", "/orders?view=carts", admin)).data[0];
+    const r2 = (await call("POST", "/requests", other, { items: [{ ...kraken, qty: 5 }] })).data;
+
+    // The cart is placed after Approve all found it open and before its batch runs.
+    const realBatch = env.DB.batch.bind(env.DB);
+    let placed = false;
+    env.DB.batch = async (stmts: any[]) => {
+      if (!placed && stmts.length > 1) {
+        placed = true;
+        await env.DB.exec(`UPDATE purchase_items SET status = 'ordered' WHERE order_id = '${cart.id}' AND status = 'in_cart'`);
+        await env.DB.exec(`UPDATE purchase_orders SET status = 'ordered', placed_at = ${Date.now()} WHERE id = '${cart.id}'`);
+      }
+      return realBatch(stmts);
+    };
+    const res = await call("POST", `/requests/${r2.id}/decide`, admin, { decision: "approve" });
+    env.DB.batch = realBatch;
+    expect(placed).toBe(true);
+    expect(res.status).toBe(409);
+    expect(await strayInCart()).toBe(0);
+    expect((await env.DB.prepare("SELECT status FROM purchase_items WHERE id = ?1").bind(r2.items[0].id).first()).status).toBe("pending");
+    expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM purchase_log WHERE entity_id = ?1 AND action = 'approved'").bind(r2.items[0].id).first()).n).toBe(0);
+
+    // Trying again opens a new cart.
+    const again = await call("POST", `/requests/${r2.id}/decide`, admin, { decision: "approve" });
+    expect(again.status).toBe(200);
+    expect(again.data.items[0].status).toBe("in_cart");
+    expect(again.data.items[0].orderId).not.toBe(cart.id);
+    expect(await strayInCart()).toBe(0);
   });
 
   it("is off by default and its jobs run quietly when on", async () => {

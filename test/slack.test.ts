@@ -14,6 +14,7 @@ import { slackRoutes } from "../src/slack/routes";
 import { publishEvent, refreshEventMessage, announceCancellation } from "../src/slack/publish";
 import { getExpectedResponders } from "../src/slack/roster";
 import { runRsvpReminders, refreshRoster } from "../src/slack/jobs";
+import { drainDmOutbox } from "../src/slack/outbox";
 import { hmacHex } from "../src/lib/crypto";
 import { makeEnv, insertEvent } from "./helpers/d1";
 import { seedConfig, testConfig } from "./helpers/config";
@@ -186,9 +187,12 @@ describe("publish", () => {
     const id = await insertEvent(env, { channel_id: "C0MEETING", message_ts: "5.5", published_at: Date.now() });
     const now = Date.now();
     await env.DB.prepare("INSERT INTO responses VALUES (?1,'U1','attending',?2,?2), (?1,'U2','not_attending',?2,?2)").bind(id, now).run();
-    await announceCancellation(env, id);
+    expect(await announceCancellation(env, id)).toMatchObject({ dmed: 1, attending: 1 });
     const upd = of(calls, "chat.update")[0].body;
     expect(upd.blocks[0].text.text).toBe("❌ CANCELLED: Team meeting");
+    // Queued, then sent by the outbox.
+    expect(of(calls, "conversations.open")).toHaveLength(0);
+    await drainDmOutbox(env);
     expect(of(calls, "conversations.open").map((c) => c.body.users)).toEqual(["U1"]);
     expect(of(calls, "chat.postMessage")[0].body.text).toMatch(/Team meeting.*has been cancelled/);
   });
@@ -290,6 +294,9 @@ describe("runRsvpReminders", () => {
     await env.DB.prepare("INSERT INTO responses VALUES (?1,'U1','attending',?2,?2)").bind(id, now).run();
 
     await runRsvpReminders(env, new Date(now));
+    // The reminder run only queues the DMs; the outbox run sends them.
+    expect(of(calls, "conversations.open")).toHaveLength(0);
+    await drainDmOutbox(env);
     expect(of(calls, "conversations.open").map((c) => c.body.users)).toEqual(["U2", "U3"]);
     const dm = of(calls, "chat.postMessage")[0].body;
     expect(dm.channel).toBe("D_U2");
@@ -297,6 +304,7 @@ describe("runRsvpReminders", () => {
     expect(await env.DB.prepare("SELECT reminder_key FROM reminders_sent WHERE event_id = ?1 AND kind = 'rsvp'").bind(id).first("reminder_key")).toBe("24h");
 
     await runRsvpReminders(env, new Date(now + 60_000));
+    await drainDmOutbox(env);
     expect(of(calls, "chat.postMessage")).toHaveLength(2);
   });
 

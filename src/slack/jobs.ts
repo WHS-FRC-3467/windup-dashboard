@@ -5,12 +5,17 @@ import { getConfig } from "../config/load";
 import type { EventRow } from "../db/types";
 import { isLocked, listResponses } from "../db/rsvp";
 import { SlackClient } from "./api";
-import { buildDmBlocks, reminderIntro } from "./blocks";
+import { buildDmBlocks, esc, reminderIntro } from "./blocks";
+import { queueDms } from "./outbox";
 import { slipDeadlineFor } from "./publish";
 import { getExpectedResponders } from "./roster";
 import { upsertSlackUsers } from "./users";
+import { dropSessionsOfRemovedSlackUsers } from "../auth/session";
 
-/** DM non-responders for each configured RSVP reminder that is due (once each, via reminders_sent kind='rsvp'). */
+/**
+ * Queue a DM to non-responders for each configured RSVP reminder that is due (once each, via
+ * reminders_sent kind='rsvp'). The DMs go out through the outbox over the next minute or two.
+ */
 export async function runRsvpReminders(env: Env, now: Date): Promise<void> {
   const cfg = await getConfig(env);
   const nowMs = now.getTime();
@@ -24,7 +29,6 @@ export async function runRsvpReminders(env: Env, now: Date): Promise<void> {
   ).results;
   if (events.length === 0) return;
 
-  let client: SlackClient | null = null;
   for (const ev of events) {
     const type = eventTypeById(cfg, ev.type_id);
     if (!type || type.reminders.length === 0 || isLocked(cfg, ev, nowMs)) continue;
@@ -36,22 +40,19 @@ export async function runRsvpReminders(env: Env, now: Date): Promise<void> {
     });
     if (due.length === 0) continue;
 
-    // Claim each due reminder (INSERT OR IGNORE); only DM if at least one was newly claimed.
-    // If several were due at once (e.g. after downtime) people still get just one DM.
-    let claimed = false;
-    for (const r of due) {
-      const res = await env.DB.prepare("INSERT OR IGNORE INTO reminders_sent (event_id, kind, reminder_key, sent_at) VALUES (?1, 'rsvp', ?2, ?3)")
-        .bind(ev.id, r.before, nowMs)
-        .run();
-      if (res.meta.changes > 0) claimed = true;
-    }
-    if (!claimed) continue;
+    // Claim every due reminder in one batch (INSERT OR IGNORE); only DM if at least one was newly
+    // claimed. If several were due at once (e.g. after downtime) people still get just one DM.
+    const claims = await env.DB.batch(
+      due.map((r) =>
+        env.DB.prepare("INSERT OR IGNORE INTO reminders_sent (event_id, kind, reminder_key, sent_at) VALUES (?1, 'rsvp', ?2, ?3)").bind(ev.id, r.before, nowMs),
+      ),
+    );
+    if (!claims.some((res) => (res.meta?.changes ?? 0) > 0)) continue;
 
     const responded = new Set((await listResponses(env, ev.id)).map((r) => r.user_id));
     const targets = (await getExpectedResponders(env, cfg, ev.type_id)).filter((u) => !responded.has(u));
     if (targets.length === 0) continue;
 
-    client ??= SlackClient.fromEnv(env);
     const msg = buildDmBlocks({
       event: ev,
       timezone: cfg.timezone,
@@ -59,13 +60,11 @@ export async function runRsvpReminders(env: Env, now: Date): Promise<void> {
       buttons: true,
       slipDeadline: slipDeadlineFor(cfg, ev),
     });
-    for (const userId of targets) {
-      try {
-        await client.postDm(userId, msg.text, msg.blocks, { kind: "rsvp_reminder", eventId: ev.id });
-      } catch (e) {
-        console.error(`RSVP reminder DM to ${userId} for ${ev.id} failed`, e);
-      }
-    }
+    await queueDms(
+      env,
+      targets.map((userId) => ({ userId, text: msg.text, blocks: msg.blocks, meta: { kind: "rsvp_reminder" as const, eventId: ev.id } })),
+      nowMs,
+    );
   }
 }
 
@@ -76,6 +75,8 @@ export async function refreshRoster(env: Env, now: Date): Promise<void> {
   const client = SlackClient.fromEnv(env);
 
   await upsertSlackUsers(env, await client.usersList(), nowMs);
+  // People deactivated in Slack lose their dashboard and check-in sign-in within the hour.
+  await dropSessionsOfRemovedSlackUsers(env);
 
   const { usergroups } = await client.usergroupsList();
   if (usergroups.length) {
@@ -111,8 +112,8 @@ export async function refreshRoster(env: Env, now: Date): Promise<void> {
 }
 
 /**
- * DM expected responders who haven't answered that responses are open again (admin reopen).
- * Returns the number of DMs sent.
+ * Queue a DM to expected responders who haven't answered, saying responses are open again (admin
+ * reopen). Returns how many people will be DMed; the outbox sends them over the next minute or two.
  */
 export async function notifyResponsesReopened(env: Env, eventId: string): Promise<number> {
   const cfg = await getConfig(env);
@@ -121,22 +122,15 @@ export async function notifyResponsesReopened(env: Env, eventId: string): Promis
   const responded = new Set((await listResponses(env, ev.id)).map((r) => r.user_id));
   const targets = (await getExpectedResponders(env, cfg, ev.type_id)).filter((u) => !responded.has(u));
   if (targets.length === 0) return 0;
-  const client = SlackClient.fromEnv(env);
   const msg = buildDmBlocks({
     event: ev,
     timezone: cfg.timezone,
-    intro: `🔓 Responses for *${ev.title.replace(/[&<>]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[ch]!)}* are open again. Can you make it?`,
+    intro: `🔓 Responses for *${esc(ev.title)}* are open again. Can you make it?`,
     buttons: true,
     slipDeadline: slipDeadlineFor(cfg, ev),
   });
-  let sent = 0;
-  for (const userId of targets) {
-    try {
-      await client.postDm(userId, msg.text, msg.blocks, { kind: "responses_reopened", eventId: ev.id });
-      sent++;
-    } catch (e) {
-      console.error(`Reopen DM to ${userId} for ${ev.id} failed`, e);
-    }
-  }
-  return sent;
+  return queueDms(
+    env,
+    targets.map((userId) => ({ userId, text: msg.text, blocks: msg.blocks, meta: { kind: "responses_reopened" as const, eventId: ev.id } })),
+  );
 }

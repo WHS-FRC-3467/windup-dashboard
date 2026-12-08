@@ -2,8 +2,11 @@
  * Calendar -> transport_events. Lists every configured calendar over [now - 1d, now + transport.lookahead],
  * keeps events matching a transport rule (first rule wins), creates template buses for new ones,
  * moves template bus times when an event moves, and cancels events that vanish or are cancelled.
+ * A cancelled event that comes back keeps its sign-ups: template bus times are recomputed if its
+ * times changed meanwhile, and everyone signed up is told it is back on.
  * Events tracked by hand (rule_id NULL, POST /events) are kept even though no rule matches them.
- * Daily shuttles (rule.daily_shuttle) are kept in step with the event's days on every sync.
+ * Daily shuttles (rule.daily_shuttle) are kept in step with the event's days on every sync, except
+ * what staff changed by hand: a shuttle they cancelled stays cancelled, fields they edited stay.
  */
 import { DateTime } from "luxon";
 import type { Env } from "../../env";
@@ -15,7 +18,7 @@ import { isBlackoutEntry } from "../../jobs/blackout";
 import { esc } from "../../slack/blocks";
 import { formatShort, formatWhen } from "../../lib/time";
 import { DAY, logTransport, ruleOf, type TEventRow, type VehicleRow } from "./db";
-import { cancelVehicle, insertVehicle } from "./ops";
+import { cancelVehicle, insertVehicle, staffEditedFields } from "./ops";
 import { dmMany, eventLine } from "./notify";
 
 export interface TransportSyncSummary {
@@ -130,20 +133,25 @@ export async function createTemplateBuses(env: Env, cfg: AppConfig, ev: TEventRo
   }
 }
 
-/** Event times moved: move template buses and tell everyone signed up. */
-async function handleMove(env: Env, cfg: AppConfig, before: TEventRow, after: TEventRow, now: number): Promise<void> {
+type BusTimes = Map<number, { depart_at: number; return_at: number }>;
+
+/** Recompute the departure / return times of an event's template buses from its (new) times. */
+async function moveTemplateBuses(env: Env, cfg: AppConfig, after: TEventRow, now: number): Promise<{ buses: VehicleRow[]; newTimes: BusTimes }> {
   const buses = (
     await env.DB.prepare("SELECT * FROM transport_vehicles WHERE tevent_id = ?1 AND template_id IS NOT NULL AND status != 'cancelled'").bind(after.id).all<VehicleRow>()
   ).results;
-  const newTimes = new Map<number, { depart_at: number; return_at: number }>();
+  const newTimes: BusTimes = new Map();
   for (const b of buses) {
     const t = templateTimes(cfg, b.template_id!, after);
     if (!t) continue;
     newTimes.set(b.id, t);
     await env.DB.prepare("UPDATE transport_vehicles SET depart_at = ?2, return_at = ?3, updated_at = ?4 WHERE id = ?1").bind(b.id, t.depart_at, t.return_at, now).run();
   }
-  await logTransport(env, after.id, null, "event_moved", "system", { from: [before.start_at, before.end_at], to: [after.start_at, after.end_at] });
-  if (!after.enabled) return;
+  return { buses, newTimes };
+}
+
+/** Per rider (signed up, or on an open shuttle): the "now leaves at" lines for their template buses (none = no bus of theirs moved). */
+async function movedRideLines(env: Env, cfg: AppConfig, after: TEventRow, buses: VehicleRow[], newTimes: BusTimes): Promise<Map<string, string[]>> {
   const signups = (await env.DB.prepare("SELECT user_id, leg, vehicle_id FROM transport_signups WHERE tevent_id = ?1").bind(after.id).all<{
     user_id: string;
     leg: "to" | "from";
@@ -171,9 +179,47 @@ async function handleMove(env: Env, cfg: AppConfig, before: TEventRow, after: TE
     }
     byUser.set(s.user_id, lines);
   }
+  return byUser;
+}
+
+/** Event times moved: move template buses and tell everyone signed up. */
+async function handleMove(env: Env, cfg: AppConfig, before: TEventRow, after: TEventRow, now: number): Promise<void> {
+  const { buses, newTimes } = await moveTemplateBuses(env, cfg, after, now);
+  await logTransport(env, after.id, null, "event_moved", "system", { from: [before.start_at, before.end_at], to: [after.start_at, after.end_at] });
+  if (!after.enabled) return;
+  const byUser = await movedRideLines(env, cfg, after, buses, newTimes);
   for (const [user, lines] of byUser) {
     const extra = lines.length ? `\n${lines.join("\n")}` : "\nCheck that your ride still works with the new time.";
     await dmMany(env, [user], `⏰ ${eventLine(cfg, after)} has moved (was ${formatWhen(cfg.timezone, before.start_at, before.end_at, !!before.all_day)}).${extra}`);
+  }
+}
+
+/**
+ * A cancelled event is back on. Its sign-ups and vehicles were kept, and riders were told their
+ * sign-up was cancelled, so: if the event's times changed while it was cancelled, template buses
+ * move exactly as in handleMove; then everyone signed up is told it is back on and their sign-up
+ * still stands (with the new bus times when it moved). DMs go through dm(), so none while messages are off.
+ */
+async function handleReinstate(env: Env, cfg: AppConfig, before: TEventRow, after: TEventRow, moved: boolean, now: number): Promise<void> {
+  let lines = new Map<string, string[]>();
+  if (moved) {
+    const { buses, newTimes } = await moveTemplateBuses(env, cfg, after, now);
+    await logTransport(env, after.id, null, "event_moved", "system", { from: [before.start_at, before.end_at], to: [after.start_at, after.end_at] });
+    if (after.enabled) lines = await movedRideLines(env, cfg, after, buses, newTimes);
+  }
+  await logTransport(env, after.id, null, "event_reinstated", "system", { moved });
+  if (!after.enabled) return;
+  // The same people cancelTEvent told.
+  const users = new Set([...(await riderIds(env, after.id)), ...lines.keys()]);
+  const back = `✅ ${eventLine(cfg, after)} is back on, and your transport sign-up still stands.`;
+  for (const user of users) {
+    if (!moved) {
+      await dmMany(env, [user], back);
+      continue;
+    }
+    const mine = lines.get(user) ?? [];
+    const extra = mine.length ? `\n${mine.join("\n")}` : "\nCheck that your ride still works with the new time.";
+    await dmMany(env, [user], `${back} It has moved (was ${formatWhen(cfg.timezone, before.start_at, before.end_at, !!before.all_day)}).${extra}`);
   }
 }
 
@@ -259,7 +305,10 @@ export async function syncTransport(env: Env, cfg: AppConfig, now: number): Prom
         .run();
       summary.updated++;
       await syncShuttles(env, cfg, { ...after, status: "scheduled" }, now);
-      if (moved && existing.status !== "cancelled") {
+      if (existing.status === "cancelled") {
+        await handleReinstate(env, cfg, existing, { ...after, status: "scheduled" }, moved, now);
+        if (moved) summary.moved++;
+      } else if (moved) {
         await handleMove(env, cfg, existing, { ...after, status: "scheduled" }, now);
         summary.moved++;
       }
@@ -347,13 +396,16 @@ export function shuttleLabel(cfg: AppConfig, label: string, date: string): strin
 /**
  * Keep an event's daily shuttles in step with its days and rule.daily_shuttle: add missing days,
  * shift times / label / capacity, and cancel days no longer covered (their riders are told).
+ * What staff did by hand is kept: a day's shuttle a staff member cancelled is not created again,
+ * and the fields a staff member edited (staff_edited) are not overwritten from the rule.
  */
 export async function syncShuttles(env: Env, cfg: AppConfig, ev: TEventRow, now: number): Promise<{ added: number; cancelled: number }> {
   const ds = ruleOf(cfg, ev)?.daily_shuttle;
   const want = ds?.enabled && ev.status === "scheduled" ? shuttleDays(cfg, ev) : [];
-  const existing = (
-    await env.DB.prepare("SELECT * FROM transport_vehicles WHERE tevent_id = ?1 AND kind = 'shuttle' AND status != 'cancelled' ORDER BY id").bind(ev.id).all<VehicleRow>()
-  ).results;
+  const all = (await env.DB.prepare("SELECT * FROM transport_vehicles WHERE tevent_id = ?1 AND kind = 'shuttle' ORDER BY id").bind(ev.id).all<VehicleRow>()).results;
+  const existing = all.filter((v) => v.status !== "cancelled");
+  // Days whose shuttle a staff member cancelled (cancelled_by is an email; the sync cancels as "system").
+  const staffCancelled = new Set(all.filter((v) => v.status === "cancelled" && v.cancelled_by && v.cancelled_by !== "system").map((v) => v.service_date ?? ""));
   let added = 0;
   let cancelled = 0;
   const have = new Set<string>();
@@ -366,12 +418,13 @@ export async function syncShuttles(env: Env, cfg: AppConfig, ev: TEventRow, now:
       continue;
     }
     have.add(date);
+    const keep = staffEditedFields(v);
     const next = {
-      label: shuttleLabel(cfg, ds.label, date),
-      capacity: ds.capacity,
-      depart_at: atLocal(cfg, date, ds.depart_at),
-      return_at: atLocal(cfg, date, ds.return_at),
-      depart_location: ds.from,
+      label: keep.includes("label") ? v.label : shuttleLabel(cfg, ds.label, date),
+      capacity: keep.includes("capacity") ? v.capacity : ds.capacity,
+      depart_at: keep.includes("depart_at") ? v.depart_at : atLocal(cfg, date, ds.depart_at),
+      return_at: keep.includes("return_at") ? v.return_at : atLocal(cfg, date, ds.return_at),
+      depart_location: keep.includes("depart_location") ? v.depart_location : ds.from,
     };
     if (
       next.label !== v.label ||
@@ -387,7 +440,7 @@ export async function syncShuttles(env: Env, cfg: AppConfig, ev: TEventRow, now:
   }
   if (ds) {
     for (const date of want) {
-      if (have.has(date)) continue;
+      if (have.has(date) || staffCancelled.has(date)) continue;
       await insertVehicle(
         env,
         ev,
