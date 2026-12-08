@@ -1605,8 +1605,24 @@ input[type="datetime-local"]:focus {
 input[type="datetime-local"] {
   color-scheme: dark;
 }
+/* Dimmed (cancelled or transport off): a darker, dashed card instead of opacity, so every text
+   colour keeps its contrast (lowest: muted on --bg 8.9:1; neutral badge 6.0:1). */
 .tr-dim {
-  opacity: 0.7;
+  background: var(--bg);
+  border-style: dashed;
+  box-shadow: none;
+}
+.tr-dim .tr-event-title,
+.tr-dim .tr-count-value {
+  color: var(--muted);
+}
+/* A page's flash message stays in view under the sticky top bar (top is set from its height). */
+.tr-flash {
+  position: sticky;
+  z-index: 4;
+}
+.tr-flash .alert {
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.6);
 }
 .tr-flag-text {
   color: var(--bad);
@@ -1790,6 +1806,47 @@ input[type="datetime-local"] {
   padding: 2px 8px;
   font-size: 0.85rem;
   max-width: 180px;
+}
+.tr-move-row {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+@media (max-width: 640px) {
+  /* Touch targets: at least 44 px tall on phones. */
+  .tr-move,
+  .tr-move-go {
+    min-height: 44px;
+  }
+  .tr-move {
+    font-size: 1rem;
+  }
+}
+.tr-leg-actions {
+  margin-top: 8px;
+}
+.tr-confirm {
+  flex-basis: 100%;
+}
+.tr-confirm p {
+  margin: 4px 0 6px;
+}
+.tr-activity summary {
+  cursor: pointer;
+}
+.tr-activity-h {
+  display: inline;
+  margin: 0;
+}
+.tr-activity-list {
+  margin-top: 8px;
+}
+.tr-activity-row {
+  padding: 6px 0;
+}
+.tr-activity-more {
+  margin-top: 10px;
 }
 .tr-vehicle-actions {
   margin-top: 10px;
@@ -1999,8 +2056,13 @@ input[type="datetime-local"] {
   border-top-color: var(--info);
 }
 .tr-add-rider {
+  display: flex;
   margin-top: 8px;
   width: 100%;
+}
+.tr-add-rider .tr-move {
+  flex: 1 1 160px;
+  max-width: none;
 }
 .tr-pickup-group + .tr-pickup-group {
   margin-top: 10px;

@@ -67,7 +67,8 @@ export function templateTimes(
   return { depart_at: ev.start_at - parseDuration(t.depart.before_start), return_at: ev.end_at + parseDuration(t.return.after_end) };
 }
 
-async function riderIds(env: Env, teventId: string): Promise<string[]> {
+/** Everyone with a ride or a car for the event: signups (seated or waiting), live offered cars, shuttle riders. */
+export async function riderIds(env: Env, teventId: string): Promise<string[]> {
   const r = await env.DB.prepare(
     `SELECT user_id FROM transport_signups WHERE tevent_id = ?1
      UNION SELECT offered_by AS user_id FROM transport_vehicles WHERE tevent_id = ?1 AND offered_by IS NOT NULL AND status != 'cancelled'

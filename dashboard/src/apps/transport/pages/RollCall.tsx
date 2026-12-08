@@ -4,8 +4,8 @@ import type { BoardingInput, BoardingLeg, RollCall } from "../../../../../src/ap
 import { api, errorMessage } from "../../../api";
 import { Avatar, ErrorBox, Loading, useFlash, useMe } from "../../../components";
 import { fmtTime, relative } from "../../../format";
-import { applyBoarding, fmtServiceDate, kindLabel, rollCallLeg, rollCallOrder, rollCallSummary } from "../logic";
-import { LEG_LABELS, Place, fmtDeparture } from "../shared";
+import { FreshGate, applyBoarding, fmtServiceDate, kindLabel, legPlace, restoreRider, rollCallLeg, rollCallOrder, rollCallSummary } from "../logic";
+import { LEG_LABELS, Place, StickyFlash, fmtDeparture } from "../shared";
 
 const REFRESH_MS = 20_000;
 const LEG_NAMES: Record<BoardingLeg, string> = { ...LEG_LABELS, day: "Today's shuttle" };
@@ -28,14 +28,18 @@ export function TransportRollCallPage() {
   const [pending, setPending] = useState<Set<string>>(new Set());
   const [loadedAt, setLoadedAt] = useState<number | null>(null);
   const [, tick] = useState(0);
-  const inFlight = useRef(0);
+  // Drops poll answers older than the latest toggle (a poll that started before a toggle was
+  // saved but came back after it would otherwise undo the toggle on screen).
+  const gate = useRef(new FreshGate());
+  const urlNow = useRef(url);
+  urlNow.current = url;
 
   const load = useCallback(
     async (signal?: AbortSignal) => {
+      const ticket = gate.current.poll();
       try {
         const r = await api<RollCall>(url, { signal });
-        // Don't overwrite a toggle that's still being saved.
-        if (inFlight.current === 0) {
+        if (url === urlNow.current && gate.current.acceptPoll(ticket)) {
           setRc(r);
           setLoadedAt(Date.now());
         }
@@ -77,20 +81,22 @@ export function TransportRollCallPage() {
   const toggle = async (userId: string, name: string, onBoard: boolean) => {
     if (!rc) return;
     const before = rc;
-    setRc(applyBoarding(rc, userId, onBoard, me.email ?? me.name));
+    const forUrl = url;
+    setRc((cur) => applyBoarding(cur ?? rc, userId, onBoard, me.email ?? me.name));
     setPending((s) => new Set(s).add(userId));
-    inFlight.current++;
+    const ticket = gate.current.change();
     try {
       const body: BoardingInput = { userId, leg, onBoard };
       const r = await api<RollCall>(`/api/transport/vehicles/${encodeURIComponent(vid)}/boarding`, { method: "POST", body });
-      inFlight.current--;
-      if (inFlight.current === 0) {
+      gate.current.settle();
+      if (forUrl === urlNow.current && gate.current.acceptChange(ticket)) {
         setRc(r);
         setLoadedAt(Date.now());
       }
     } catch (e) {
-      inFlight.current--;
-      setRc(before);
+      gate.current.settle();
+      // Undo only this rider, so another toggle made meanwhile stays.
+      if (forUrl === urlNow.current) setRc((cur) => (cur ? restoreRider(cur, before, userId) : cur));
       flash.show("bad", `Couldn't mark ${name}: ${errorMessage(e)}`);
     } finally {
       setPending((s) => {
@@ -122,8 +128,8 @@ export function TransportRollCallPage() {
   const onBoard = riders.filter((r) => r.onBoard);
   const legs: BoardingLeg[] = v.kind === "shuttle" ? ["day"] : v.leg === "both" ? ["to", "from"] : [v.leg];
   const time = leg === "from" ? v.returnAt : v.departAt;
-  const place = leg === "from" && v.kind === "bus" ? rc.event.location : v.departLocation;
-  const mapUrl = leg === "from" && v.kind === "bus" ? rc.event.venueMapUrl : v.departMapUrl;
+  // On the way home every bus and car leaves from the venue.
+  const { name: place, mapUrl } = legPlace(v, leg, rc.event);
   const allAboard = rc.riders.length > 0 && rc.missing === 0;
 
   return (
@@ -156,7 +162,7 @@ export function TransportRollCallPage() {
       <div className={`tr-rc-count${allAboard ? " tr-rc-all" : rc.missing > 0 ? " tr-rc-missing" : ""}`} role="status" aria-live="polite">
         {rollCallSummary(rc)}
       </div>
-      {flash.node}
+      <StickyFlash>{flash.node}</StickyFlash>
       {error && <ErrorBox message={`Couldn't refresh: ${error}`} onRetry={() => void load()} />}
 
       {rc.riders.length === 0 ? (

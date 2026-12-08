@@ -15,16 +15,19 @@ import { ApiError, jsonBody, jsonErrorHandler, notFound, sameOriginOnly } from "
 import { csvResponse, type Cell } from "../../api/csv";
 import { isoDate, formatShort } from "../../lib/time";
 import { esc } from "../../slack/blocks";
-import type { BoardingLeg, Leg, MentorProfile, MyTransport, PreviewResult, RollCall, RulePreviewItem, TransportBoard } from "./types";
+import type { BoardingLeg, Leg, MentorProfile, MyTransport, PreviewResult, RollCall, RulePreviewItem, TransportBoard, TransportLogEntry } from "./types";
 import { MODE_LABELS } from "./types";
 import { getTEvent, getVehicle, isClosed, legCovers, LEGS, logTransport, type TEventRow, type VehicleRow } from "./db";
-import { buildBoard, loadEventData, loadEventsData, myEvent, person, pickupLocationsOf, rollCallRiders, seatedOn, summaryOf, vehicleDto } from "./board";
+import { buildBoard, loadEventData, loadEventsData, myEvent, person, pickupLocationsOf, rollCallRiders, summaryOf, vehicleDto } from "./board";
+import { loadUsers } from "../../api/data";
+import { MANIFEST_CSV_HEADER, manifestCsvRows, manifestHtml, manifestOf } from "./manifest";
 import {
   addChaperone,
   addVehicle,
   approveSignup,
   approveVehicle,
   cancelVehicle,
+  clearSignup,
   editOffer,
   notifyPromoted,
   offerCar,
@@ -38,7 +41,7 @@ import {
   type Actor,
 } from "./ops";
 import { createParentLink, parentUrl, revokeParentLinks } from "./parent";
-import { createTemplateBuses, insertTEvent, listTransportCandidates, matchRule, syncShuttles } from "./sync";
+import { createTemplateBuses, insertTEvent, listTransportCandidates, matchRule, riderIds, syncShuttles } from "./sync";
 import { dm, dmManagers, dmMany, eventLine, legName, vehicleLine } from "./notify";
 import { ensureAttending } from "./attend";
 
@@ -88,7 +91,8 @@ const VehicleInputZ = z.object({
   kind: z.enum(["bus", "car"]),
   label: z.string().trim().min(1).max(100),
   leg: VehicleLegZ,
-  capacity: z.number().int().min(0).max(200),
+  // At least 1: nothing reads a 0-seat bus or car as anything but full (the form and bus templates also start at 1).
+  capacity: z.number().int().min(1).max(200),
   departAt: Ms.nullable().optional(),
   returnAt: Ms.nullable().optional(),
   departLocation: OptText(200),
@@ -156,6 +160,79 @@ async function vehicleOr404(env: Env, vid: string): Promise<{ v: VehicleRow; ev:
   const v = Number.isInteger(n) ? await getVehicle(env, n) : null;
   if (!v) throw notFound("Vehicle not found.");
   return { v, ev: await eventOr404(env, v.tevent_id) };
+}
+
+const SLACK_ID_RE = /^[UW][A-Z0-9]+$/;
+
+/**
+ * Log entries of one event, newest first (at most 100, older than `before` when given). Actors are shown by
+ * name, never by email: staff from their mentor profile, Slack account or last sign-in, students from Slack.
+ * A fixed number of statements.
+ */
+export async function transportLog(env: Env, teventId: string, before: number | null): Promise<TransportLogEntry[]> {
+  const rows = (
+    await env.DB.prepare(
+      `SELECT id, user_id, action, detail, actor, at FROM transport_log WHERE tevent_id = ?1 AND (?2 IS NULL OR id < ?2) ORDER BY id DESC LIMIT 100`,
+    )
+      .bind(teventId, before)
+      .all<{ id: number; user_id: string | null; action: string; detail: string | null; actor: string; at: number }>()
+  ).results;
+  if (!rows.length) return [];
+  const slackIds = new Set<string>();
+  const emails = new Set<string>();
+  const details = rows.map((r): unknown => {
+    if (r.detail === null) return null;
+    try {
+      return JSON.parse(r.detail);
+    } catch {
+      return r.detail;
+    }
+  });
+  /** A chaperone entry's detail names the mentor by email: it is sent as their name instead. */
+  const detailEmail = (d: unknown): string | null => {
+    const e = d && typeof d === "object" && !Array.isArray(d) ? (d as Record<string, unknown>).email : null;
+    return typeof e === "string" && e.includes("@") ? e.toLowerCase() : null;
+  };
+  rows.forEach((r, i) => {
+    if (r.user_id) slackIds.add(r.user_id);
+    if (SLACK_ID_RE.test(r.actor)) slackIds.add(r.actor);
+    else if (r.actor.includes("@")) emails.add(r.actor.toLowerCase());
+    const e = detailEmail(details[i]);
+    if (e) emails.add(e);
+  });
+  const [user, staffNames] = await Promise.all([
+    loadUsers(env, slackIds),
+    emails.size
+      ? env.DB.prepare(
+          `SELECT e.value AS email, COALESCE(
+             (SELECT NULLIF(TRIM(p.name), '') FROM mentor_profiles p WHERE lower(p.email) = e.value),
+             (SELECT COALESCE(NULLIF(u.real_name, ''), NULLIF(u.display_name, ''), NULLIF(u.name, '')) FROM slack_users u WHERE lower(u.email) = e.value AND u.deleted = 0 ORDER BY u.rowid LIMIT 1),
+             (SELECT NULLIF(TRIM(s.name), '') FROM sessions s WHERE s.kind = 'google' AND lower(s.subject) = e.value ORDER BY s.created_at DESC LIMIT 1)
+           ) AS name FROM json_each(?1) e`,
+        )
+          .bind(JSON.stringify([...emails]))
+          .all<{ email: string; name: string | null }>()
+          .then((r) => new Map(r.results.map((x) => [x.email, x.name])))
+      : Promise.resolve(new Map<string, string | null>()),
+  ]);
+  const staffName = (email: string): string => {
+    const n = staffNames.get(email.toLowerCase());
+    return n && !n.includes("@") ? n : "A mentor";
+  };
+  const actorName = (a: string): string => {
+    if (a === "system") return "Automatic";
+    if (SLACK_ID_RE.test(a)) return user(a).name;
+    return a.includes("@") ? staffName(a) : a;
+  };
+  return rows.map((r, i) => {
+    let detail = details[i];
+    const e = detailEmail(detail);
+    if (e) {
+      const { email: _email, ...rest } = detail as Record<string, unknown>;
+      detail = { ...rest, name: staffName(e) };
+    }
+    return { id: r.id, at: r.at, action: r.action, actor: actorName(r.actor), user: r.user_id ? { id: r.user_id, name: user(r.user_id).name } : null, detail };
+  });
 }
 
 async function boardFor(c: Context<AppEnv>, s: Staff, teventId: string): Promise<TransportBoard> {
@@ -232,6 +309,15 @@ transportApi.patch("/events/:id", async (c) => {
     .run();
   await audit(c.env, s.email, "transport_event_settings", { teventId: ev.id, ...body });
   await logTransport(c.env, ev.id, null, "event_settings", s.email, body);
+  // Turned off: the event disappears from students' My transport, so tell everyone who had a ride or a car
+  // (the people a cancellation tells). A cancelled event already told them. Nothing is sent when it is turned on.
+  if (ev.enabled && !next.enabled && ev.status !== "cancelled") {
+    const users = await riderIds(c.env, ev.id);
+    await later(
+      c,
+      dmMany(c.env, users, `🚫 Transport is no longer being organized for ${eventLine(s.cfg, ev)}, so your transport sign-up for it no longer counts. Ask a mentor if you still need a ride.`),
+    );
+  }
   return c.json(await boardFor(c, s, ev.id));
 });
 
@@ -297,40 +383,54 @@ transportApi.get("/events/:id/manifest.csv", async (c) => {
   const s = await staff(c);
   const ev = await eventOr404(c.env, c.req.param("id"));
   const d = await loadEventData(c.env, s.cfg, ev);
-  const rows: Cell[][] = [];
-  const tz = s.cfg.timezone;
-  for (const v of d.vehicles.filter((x) => x.status !== "cancelled" && x.kind !== "shuttle")) {
-    const ch = d.chaperones.filter((x) => x.vehicle_id === v.id);
-    const who =
-      v.kind === "bus"
-        ? ch.map((x) => x.name ?? d.profiles.get(x.person.toLowerCase())?.name ?? x.person).join("; ")
-        : (v.driver_name ?? (v.driver_user_id ? d.user(v.driver_user_id).name : ""));
-    const phone = v.kind === "bus" ? ch.map((x) => x.phone ?? d.profiles.get(x.person.toLowerCase())?.phone ?? "").filter(Boolean).join("; ") : (v.driver_phone ?? "");
-    for (const leg of LEGS) {
-      if (!legCovers(v.leg, leg)) continue;
-      const at = leg === "to" ? v.depart_at : v.return_at;
-      for (const sgn of seatedOn(d.signups, v.id, leg).filter((x) => x.user_id !== v.driver_user_id)) {
-        const p = person(d, sgn.user_id);
-        rows.push([`${v.label}${v.status === "pending_approval" ? " (pending approval)" : ""}`, leg, at ? formatShort(tz, at) : "", p.name, p.slip, who, phone]);
-      }
-    }
-  }
-  // Daily shuttles, by day (leg "day").
-  const shuttles = d.vehicles
-    .filter((x) => x.status !== "cancelled" && x.kind === "shuttle")
-    .sort((a, b) => (a.service_date ?? "").localeCompare(b.service_date ?? "") || a.id - b.id);
-  for (const v of shuttles) {
-    for (const r of d.shuttleRiders.filter((x) => x.vehicle_id === v.id)) {
-      const p = person(d, r.user_id);
-      rows.push([v.label, "day", v.depart_at ? formatShort(tz, v.depart_at) : "", p.name, p.slip, "", ""]);
-    }
-  }
-  for (const sgn of d.signups.filter((x) => x.vehicle_id === null)) {
-    const p = person(d, sgn.user_id);
-    rows.push([MODE_LABELS[sgn.mode], sgn.leg, "", p.name, p.slip, sgn.note ?? "", ""]);
-  }
   await audit(c.env, s.email, "transport_manifest_export", { teventId: ev.id });
-  return csvResponse(`transport-${isoDate(tz, ev.start_at)}-${ev.title}.csv`, ["vehicle", "leg", "departs", "rider", "slip", "driver/chaperone", "phone"], rows);
+  return csvResponse(`transport-${isoDate(s.cfg.timezone, ev.start_at)}-${ev.title}.csv`, MANIFEST_CSV_HEADER, manifestCsvRows(manifestOf(s.cfg, d)));
+});
+
+/** The same manifest as a printable page: white, black text, one section per vehicle (each on its own printed page). */
+transportApi.get("/events/:id/manifest.html", async (c) => {
+  const s = await staff(c);
+  const ev = await eventOr404(c.env, c.req.param("id"));
+  const d = await loadEventData(c.env, s.cfg, ev);
+  await audit(c.env, s.email, "transport_manifest_export", { teventId: ev.id, format: "html" });
+  return new Response(manifestHtml(s.cfg, d, manifestOf(s.cfg, d)), {
+    headers: {
+      "content-type": "text/html; charset=utf-8",
+      "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'self'",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "no-referrer",
+    },
+  });
+});
+
+/** What happened on an event's transport plan (transport_log), newest first, 100 at a time (any staff). */
+transportApi.get("/events/:id/log", async (c) => {
+  const ev = await eventOr404(c.env, c.req.param("id"));
+  const raw = c.req.query("before");
+  const before = raw === undefined || raw === "" ? null : Number(raw);
+  if (before !== null && (!Number.isInteger(before) || before < 1)) throw new ApiError(400, "bad_request", "before must be a log entry id.");
+  const body: { entries: TransportLogEntry[] } = { entries: await transportLog(c.env, ev.id, before) };
+  return c.json(body);
+});
+
+/** Staff clear a student's answer for one leg. Their seat goes to the next waiter. */
+transportApi.delete("/events/:id/signups/:userId/:leg", async (c) => {
+  const s = await staff(c);
+  mustEdit(s);
+  const ev = await eventOr404(c.env, c.req.param("id"));
+  const userId = SlackId.safeParse(c.req.param("userId"));
+  const leg = LegZ.safeParse(c.req.param("leg"));
+  if (!userId.success || !leg.success) throw new ApiError(400, "bad_request", 'Give a Slack user id and a leg ("to" or "from").');
+  const r = await clearSignup(c.env, s.cfg, ev, userId.data, leg.data, s.actor);
+  await audit(c.env, s.email, "transport_signup_clear", { teventId: ev.id, userId: userId.data, leg: leg.data, removed: r.rows.length > 0 });
+  await later(
+    c,
+    (async () => {
+      await notifyPromoted(c.env, s.cfg, ev, r.promoted);
+      if (r.rows.length) await dm(c.env, userId.data, `A mentor cleared your ride for ${legName(leg.data)} to ${eventLine(s.cfg, ev)}. Pick a new one on the dashboard if you still need one.`);
+    })(),
+  );
+  return c.json({ ok: true as const });
 });
 
 // ---------------------------------------------------------------------------
@@ -684,6 +784,17 @@ transportApi.put("/my/:eventId/:leg", async (c) => {
   const r = await setSignup(c.env, cfg, ev, me(c), leg.data as Leg, body, { id: me(c), staff: false });
   await afterStudentRide(c, cfg, ev, () => notifyPromoted(c.env, cfg, ev, r.promoted));
   return c.json(await myTransport(c.env, cfg, me(c)));
+});
+
+/** Clear my answer for one leg (until sign-ups close). A seat I held goes to the next waiter. */
+transportApi.delete("/my/:eventId/:leg", async (c) => {
+  const cfg = await getConfig(c.env);
+  const leg = LegZ.safeParse(c.req.param("leg"));
+  if (!leg.success) throw new ApiError(400, "bad_request", 'leg must be "to" or "from".');
+  const ev = await studentEvent(c.env, c.req.param("eventId"));
+  const r = await clearSignup(c.env, cfg, ev, me(c), leg.data, { id: me(c), staff: false });
+  await later(c, notifyPromoted(c.env, cfg, ev, r.promoted));
+  return c.json({ ok: true as const });
 });
 
 transportApi.put("/my/:eventId/shuttles/:vid", async (c) => {

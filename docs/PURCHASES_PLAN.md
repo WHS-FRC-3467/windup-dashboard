@@ -95,9 +95,10 @@ views a day across the team. Every outgoing request goes through one guarded fet
    for 15 min, doubling up to 6 h on repeats, honoring `Retry-After`. Other vendors are unaffected.
    While the breaker is open, search serves the cache and manual entry still works. Trips are
    logged (visible in `wrangler tail`) and shown to admins on the Carts tab.
-6. **Background work is slow and small.** The daily stock re-check looks up only the *distinct
-   products in open carts*, one at a time, ≤ 1 request / 3 s per host, capped at 50 per run
-   (spread over cron ticks), skipping anything fetched in the last hour.
+6. **Background work is slow and small.** The stock re-check looks only at items in open carts,
+   due ones first, and makes at most 2 vendor lookups per 5-minute cron run (`RECHECK_PER_TICK`;
+   each lookup is about 5 of the run's 50 subrequests), so a full pass is spread over many runs.
+   Anything fetched in the last hour comes from the cache.
 7. **Generic stores are best-effort.** One request when a link is pasted, never retried. A CAPTCHA
    or bot page (common on Amazon) means "fill it in by hand", not a retry.
 

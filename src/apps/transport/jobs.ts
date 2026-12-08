@@ -17,6 +17,7 @@ import {
   chaperoneLimits,
   type VehicleRow,
   deadlineOf,
+  eventContext,
   eventContexts,
   groupRows,
   isClosed,
@@ -254,23 +255,42 @@ async function runShuttleTomorrow(env: Env, cfg: AppConfig, tomorrow: string, no
   return dmQueue(env, dms);
 }
 
-/** ~3 days before: DM admins + coordinators about buses below chaperones.min, with a Chaperone button. */
+const CHAPERONE_JOB = "transport-chaperone-check";
+
+/**
+ * From 3 days before: DM admins + coordinators when a bus is below chaperones.min, with a Chaperone
+ * button. Checked on every tick; each bus alerts once per shortage (job key per bus), and a bus that
+ * gets enough chaperones is re-armed (its key is deleted), so losing one again alerts again.
+ * A fixed number of D1 round trips however many events and buses (#36).
+ */
 export async function runChaperoneCheck(env: Env, cfg: AppConfig, now: number): Promise<number> {
-  const key = (ev: TEventRow) => `transport_chaperones:${ev.id}`;
   const soon = await upcoming(env, now, `AND start_at <= ${Math.floor(now + 3 * 86_400_000)}`);
-  const ran = await jobsRan(env, "transport-chaperone-check", soon.map(key));
-  const due = soon.filter((ev) => !ran.has(key(ev)));
-  const data = await loadEventsData(env, cfg, due);
-  await recordJobs(env, "transport-chaperone-check", due.map(key), now);
+  if (!soon.length) return 0;
+  const buses = await selectIn<VehicleRow & { chaperone_count: number }>(
+    env,
+    soon.map((e) => e.id),
+    (ph) =>
+      `SELECT v.*, (SELECT COUNT(*) FROM transport_chaperones c WHERE c.vehicle_id = v.id) AS chaperone_count
+       FROM transport_vehicles v WHERE v.kind = 'bus' AND v.status = 'open' AND v.tevent_id IN (${ph}) ORDER BY v.id`,
+  );
+  const key = (v: VehicleRow) => `transport_chaperones:${v.tevent_id}:${v.id}`;
+  const ran = await jobsRan(env, CHAPERONE_JOB, buses.map(key));
+  const isShort = (v: VehicleRow & { chaperone_count: number }) => v.chaperone_count < chaperoneLimits(cfg, v).min;
+  const fresh = buses.filter((v) => isShort(v) && !ran.has(key(v)));
+  const rearm = buses.filter((v) => !isShort(v) && ran.has(key(v))).map(key);
+  if (rearm.length) {
+    await env.DB.prepare(`DELETE FROM job_runs WHERE job = ?1 AND run_key IN (SELECT value FROM json_each(?2))`).bind(CHAPERONE_JOB, JSON.stringify(rearm)).run();
+  }
+  if (!fresh.length) return 0;
+  await recordJobs(env, CHAPERONE_JOB, fresh.map(key), now);
+  const freshEvents = new Set(fresh.map((v) => v.tevent_id));
   // Looked up once, and only when a bus is short: admins through Google Groups can cost Google calls.
   let managers: string[] | null = null;
   const dms: TransportDm[] = [];
-  for (const d of data) {
-    const { ev } = d;
-    const short = d.vehicles.filter(
-      (v) => v.kind === "bus" && v.status === "open" && d.chaperones.filter((c) => c.vehicle_id === v.id).length < chaperoneLimits(cfg, v).min,
-    );
-    if (!short.length) continue;
+  for (const ev of soon) {
+    if (!freshEvents.has(ev.id)) continue;
+    // Every bus of the event that is short now (a new shortage on one bus lists the others too).
+    const short = buses.filter((v) => v.tevent_id === ev.id && isShort(v));
     const text = `🧭 ${eventLine(cfg, ev)} needs chaperones: ${short.map((v) => `*${esc(v.label)}*`).join(", ")}.`;
     const blocks = [
       { type: "section", text: { type: "mrkdwn", text } },
@@ -347,6 +367,10 @@ export async function onRsvpChange(env: Env, change: RsvpChange): Promise<void> 
         .bind(ev.id, change.userId)
         .first();
       if (has) continue;
+      // Already prompted: once an event is announced, roster students got the announcement (and the
+      // reminders) unless they had declined; only someone coming back from "not attending" (whose
+      // rides were removed then) or off the roster is prompted here.
+      if (ev.announced_at !== null && change.previous !== "not_attending" && (await eventContext(env, cfg, ev)).roster.has(change.userId)) continue;
       const msg = signupPrompt(env, cfg, ev);
       await dm(env, change.userId, msg.text, msg.blocks);
     }

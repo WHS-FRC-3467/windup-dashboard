@@ -278,18 +278,49 @@ const pickSubmit: SlackViewHandler = async ({ env, ctx, payload }) => {
   if (!chosen.length) return errors(firstBlock, "Pick a ride for at least one way.");
   const lines: string[] = [];
   const promoted: Promoted[] = [];
+  const saved: Leg[] = [];
   for (const { leg, id } of chosen) {
     try {
       const r = await setSignup(env, cfg, ev!, userId, leg, { mode: m.m!, vehicleId: Number(id) }, { id: userId, staff: false });
       promoted.push(...r.promoted);
+      saved.push(leg);
       lines.push(`• ${legName(leg)}: ${r.vehicle ? vehicleLine(cfg, r.vehicle, leg) : MODE_LABELS[m.m!]}`);
     } catch (e) {
-      return errors(`pick_${leg}`, e instanceof ApiError ? e.message : "Couldn't save that. Try again.");
+      return partialFailure(ctx, env, cfg, ev!, userId, promoted, saved, lines, `pick_${leg}`, leg, e);
     }
   }
   await background(ctx, afterRide(env, cfg, ev!, userId, promoted, `✅ You're signed up for ${eventLine(cfg, ev!)}:\n${lines.join("\n")}`));
   return null;
 };
+
+const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
+
+/**
+ * One leg of a two-leg submission failed. Nothing saved: just show the error. Otherwise the saved leg
+ * stays saved and gets its usual follow-up (attending mark, promoted waiters, confirmation DM), and the
+ * modal stays open on the failed leg, saying which one is already saved.
+ */
+async function partialFailure(
+  ctx: ExecutionContext | undefined,
+  env: Env,
+  cfg: AppConfig,
+  ev: TEventRow,
+  userId: string,
+  promoted: Promoted[],
+  saved: Leg[],
+  lines: string[],
+  block: string,
+  failed: Leg,
+  e: unknown,
+) {
+  const reason = e instanceof ApiError ? e.message : "Couldn't save that. Try again.";
+  if (!saved.length) return errors(block, reason);
+  await background(
+    ctx,
+    afterRide(env, cfg, ev, userId, promoted, `✅ Saved for ${eventLine(cfg, ev)}:\n${lines.join("\n")}\n⚠️ ${cap(legName(failed))} wasn't saved: ${reason}`),
+  );
+  return errors(block, `${cap(saved.map(legName).join(" and "))} is saved. ${cap(legName(failed))} wasn't: ${reason}`);
+}
 
 const simpleSubmit: SlackViewHandler = async ({ env, ctx, payload }) => {
   const v = values(payload);
@@ -299,11 +330,14 @@ const simpleSubmit: SlackViewHandler = async ({ env, ctx, payload }) => {
   if (err) return err;
   if (!legs.length) return errors("legs", "Pick at least one way.");
   const promoted: Promoted[] = [];
+  const saved: Leg[] = [];
   for (const leg of legs) {
     try {
       promoted.push(...(await setSignup(env, cfg, ev!, userId, leg, { mode: m.m!, note }, { id: userId, staff: false })).promoted);
+      saved.push(leg);
     } catch (e) {
-      return errors("legs", e instanceof ApiError ? e.message : "Couldn't save that. Try again.");
+      const lines = saved.map((l) => `• ${legName(l)}: ${MODE_LABELS[m.m!]}`);
+      return partialFailure(ctx, env, cfg, ev!, userId, promoted, saved, lines, "legs", leg, e);
     }
   }
   const approval = m.m === "drive_self" && approvalOf(cfg, ev!).drive_self ? " A mentor needs to approve this; you'll get a DM when they do." : "";

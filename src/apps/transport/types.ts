@@ -18,7 +18,10 @@
  *   POST   /api/transport/events/:id/approve-signup      body { userId, leg } -> TransportBoard
  *   POST   /api/transport/events/:id/parent-link         -> { url: string; board: TransportBoard }  (creates or rotates)
  *   DELETE /api/transport/events/:id/parent-link         -> TransportBoard (revokes)
+ *   DELETE /api/transport/events/:id/signups/:userId/:leg -> { ok: true }  (clear a student's answer for a leg; admin or coordinator)
+ *   GET    /api/transport/events/:id/log?before=<id>     -> { entries: TransportLogEntry[] }  (newest first, 100 at a time)
  *   GET    /api/transport/events/:id/manifest.csv        CSV: vehicle, leg, rider, slip, driver/chaperone, phone
+ *   GET    /api/transport/events/:id/manifest.html       the same manifest as a printable page (one section per vehicle and leg)
  *   GET    /api/transport/profile                        -> MentorProfile
  *   PUT    /api/transport/profile                        body { phone: string } -> MentorProfile
  *   GET    /api/transport/preview                        -> { items: RulePreviewItem[] } (admin or coordinator; which calendar events each rule catches)
@@ -33,6 +36,7 @@
  * Student endpoints (Sign in with Slack; own data only):
  *   GET    /api/transport/my                             -> MyTransport
  *   PUT    /api/transport/my/:eventId/:leg               body MySignupInput -> MyTransport
+ *   DELETE /api/transport/my/:eventId/:leg               -> { ok: true }  (clear my answer for a leg; until sign-ups close)
  *   POST   /api/transport/my/:eventId/offer              body OfferInput -> MyTransport
  *   DELETE /api/transport/my/:eventId/offer/:vid         -> MyTransport
  *   PATCH  /api/transport/my/:eventId/offer/:vid         body OfferPatch -> MyTransport (edit my car; driver changes need approval again)
@@ -42,6 +46,8 @@
  * Rules shared by every endpoint:
  *   - Choosing any ride (signup, waitlist, shuttle) marks the student "attending" in Windup Attendance
  *     when the event is linked there and they haven't answered yet (never overrides "not attending").
+ *     A student who answered "not attending" can't pick a ride (409 not_attending) until they change that answer.
+ *   - A student has at most one live offered car per event and leg (409 already_offered).
  *   - Waitlisted riders don't take a seat. When a seat frees, the earliest waitlisted rider for that
  *     vehicle and leg is moved in automatically (and DMed, if transport.send_messages is on).
  *   - Students never see other riders' slip status: it comes back as "hidden".
@@ -113,7 +119,7 @@ export interface VehicleDto {
   chaperoneMax: number;
   riders: { to: PersonRef[]; from: PersonRef[] };
   seatsLeft: { to: number; from: number };
-  /** Waiting for a seat, in order. */
+  /** Waiting for a seat, in order (staff views; students get counts on their own cars, see MyCarDto). */
   waitlist?: { to: PersonRef[]; from: PersonRef[] };
   /** Daily shuttles: the day (YYYY-MM-DD, team timezone) and who rides it. */
   serviceDate?: string | null;
@@ -279,14 +285,19 @@ export interface MyTransportEvent {
   modes: TransportMode[];
   closed: boolean;
   rides: Record<Leg, MyRide>;
-  /** Cars I offered for this event. */
-  myCars: VehicleDto[];
+  /** Cars I offered for this event, with their waiting-list counts. */
+  myCars: MyCarDto[];
   slip: SlipState;
   /** My RSVP in Windup Attendance, if the event is linked there. */
   rsvp: "attending" | "not_attending" | null;
   /** Daily shuttles for this event (empty unless the rule turns them on). */
   shuttles?: { date: string; vehicle: VehicleDto; signedUp: boolean; full: boolean }[];
+  /** Whether a car I offer waits for a mentor's approval at this event (the rule's `approval`), per driver kind. */
+  offerNeedsApproval?: Record<DriverKind, boolean>;
 }
+
+/** A car the student offered, as they see it: a vehicle plus how many wait for a seat in it (no names). */
+export type MyCarDto = Omit<VehicleDto, "waitlist"> & { waitlist: { to: number; from: number } };
 
 export interface MyTransport {
   events: MyTransportEvent[];
@@ -336,6 +347,20 @@ export interface BoardingInput {
   userId: string;
   leg: BoardingLeg;
   onBoard: boolean;
+}
+
+/** One line of an event's transport log (GET /api/transport/events/:id/log). */
+export interface TransportLogEntry {
+  id: number;
+  at: number;
+  /** e.g. signup, signup_removed, waitlist_promoted, vehicle_offered, vehicle_cancelled, chaperone_added, event_settings. */
+  action: string;
+  /** Who did it, as a display name ("Automatic" for the bot itself). Never an email. */
+  actor: string;
+  /** The student it is about, if any. */
+  user: { id: string; name: string } | null;
+  /** Action-specific details, as logged (JSON). */
+  detail: unknown;
 }
 
 export interface RollCall {
