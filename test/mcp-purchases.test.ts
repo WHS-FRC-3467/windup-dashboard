@@ -148,7 +148,7 @@ describe("purchases MCP tools", () => {
     await expect(run("purchases_add_tracking", { orderId: id, trackingNo: "9400100000000000000000" })).rejects.toThrow(/already on this order/);
   });
 
-  it("place_cart_order marks a cart ordered, and refuses an order number already recorded", async () => {
+  it("place_cart_order marks a cart ordered under Needs review, and refuses an order number already recorded", async () => {
     const reqId = await createRequest(env, cfg, human, { items: [{ vendorKey: "other", storeName: "Home Depot", source: "manual", name: "Shop vac", unitPriceCents: 4998, qty: 1 }] }, { verifyPrices: false });
     await decideRequest(env, human, reqId, "approve");
     const carts = await run("purchases_open_carts", {});
@@ -160,9 +160,19 @@ describe("purchases MCP tools", () => {
     await expect(run("purchases_place_cart_order", { orderId: cartId, vendorOrderNo: "hd-5", orderedOn: "2026-11-12" })).rejects.toThrow(/already recorded/);
 
     const o = await run("purchases_place_cart_order", { orderId: cartId, vendorOrderNo: "HD-6", orderedOn: "2026-11-12", taxCents: 300 });
-    expect(o).toMatchObject({ status: "ordered", vendorOrderNo: "HD-6", placedOn: "2026-11-12", totalCents: 5298, needsReview: false, account: null });
+    expect(o).toMatchObject({ status: "ordered", vendorOrderNo: "HD-6", placedOn: "2026-11-12", totalCents: 5298, needsReview: true, account: null });
     expect(o.placedBy).toBe("Ada via Claude");
     expect(await listOrders(env, "carts")).toEqual([]);
+    expect((await listOrders(env, "review")).map((x) => x.id)).toContain(cartId);
+  });
+
+  it("Mark ordered on the dashboard doesn't ask for a review", async () => {
+    const reqId = await createRequest(env, cfg, human, { items: [{ vendorKey: "other", storeName: "Home Depot", source: "manual", name: "Shop vac", unitPriceCents: 4998, qty: 1 }] }, { verifyPrices: false });
+    await decideRequest(env, human, reqId, "approve");
+    const cartId = (await listOrders(env, "carts"))[0].id;
+    await placeOrder(env, cfg, human, cartId, { vendorOrderNo: "HD-7", account: "FIRST", items: [] }, { requireAccount: true });
+    expect((await env.DB.prepare("SELECT needs_review FROM purchase_orders WHERE id = ?1").bind(cartId).first()).needs_review).toBe(0);
+    expect(await listOrders(env, "review")).toEqual([]);
   });
 
   it("place_cart_order sets the quantities the confirmation shows and puts the order under review", async () => {
@@ -199,12 +209,13 @@ describe("purchases MCP tools", () => {
     const log = await env.DB.prepare("SELECT detail FROM purchase_log WHERE entity_id = ?1 AND action = 'placed'").bind(cart.id).first();
     expect(JSON.parse(log.detail).qty_changes).toEqual([{ id: vac.id, name: "Shop vac", from: 3, to: 2 }]);
 
-    // Matching quantities change nothing and don't ask for a review.
+    // Matching quantities change nothing (the placed order still waits for a review).
     const req2 = await createRequest(env, cfg, human, { items: [{ vendorKey: "other", storeName: "Home Depot", source: "manual", name: "Tape", unitPriceCents: 300, qty: 4 }] }, { verifyPrices: false });
     await decideRequest(env, human, req2, "approve");
     const cart2 = (await run("purchases_open_carts", {})).carts[0];
     const o2 = await run("purchases_place_cart_order", { orderId: cart2.id, vendorOrderNo: "HD-10", orderedOn: "2026-11-12", quantities: [{ itemId: cart2.items[0].id, qty: 4 }] });
-    expect(o2).toMatchObject({ needsReview: false, quantitiesChanged: [] });
+    expect(o2).toMatchObject({ needsReview: true, quantitiesChanged: [] });
+    expect(o2.items[0]).toMatchObject({ qty: 4, requestedQty: null });
 
     // An item from another order is refused, and nothing is placed.
     const req3 = await createRequest(env, cfg, human, { items: [{ vendorKey: "other", storeName: "Home Depot", source: "manual", name: "Glue", unitPriceCents: 300, qty: 1 }] }, { verifyPrices: false });
@@ -381,5 +392,27 @@ describe("purchases MCP tools", () => {
     expect(log.results).toHaveLength(1);
     const audit = await env.DB.prepare("SELECT action FROM audit_log WHERE action = 'purchases.order.reviewed'").all();
     expect(audit.results).toHaveLength(1);
+  });
+
+  it("a cart placed through Claude shows under Needs review until an admin marks it Looks right", async () => {
+    const app = new Hono();
+    app.route("/api/purchases", purchasesApp.api as any);
+    const sid = "google-admin-review";
+    await env.DB.prepare("INSERT INTO sessions (id, kind, subject, name, created_at, expires_at) VALUES (?1, 'google', ?2, 'x', ?3, ?4)").bind(sid, ADMIN, Date.now(), Date.now() + 86_400_000).run();
+    const cookie = `att_dash=${sid}`;
+    const reqId = await createRequest(env, cfg, human, { items: [{ vendorKey: "other", storeName: "Home Depot", source: "manual", name: "Shop vac", unitPriceCents: 4998, qty: 1 }] }, { verifyPrices: false });
+    await decideRequest(env, human, reqId, "approve");
+    const cartId = (await run("purchases_open_carts", {})).carts[0].id;
+    await run("purchases_place_cart_order", { orderId: cartId, vendorOrderNo: "HD-30", orderedOn: "2026-11-12" });
+
+    const list = await app.request("/api/purchases/orders?view=review", { headers: { cookie } }, env);
+    expect(((await list.json()) as any[]).map((o) => o.id)).toEqual([cartId]);
+
+    const res = await app.request(`/api/purchases/orders/${cartId}/review`, { method: "POST", headers: { cookie } }, env);
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as any).needsReview).toBe(false);
+    expect((await env.DB.prepare("SELECT needs_review, status FROM purchase_orders WHERE id = ?1").bind(cartId).first())).toMatchObject({ needs_review: 0, status: "ordered" });
+    const again = await app.request("/api/purchases/orders?view=review", { headers: { cookie } }, env);
+    expect(await again.json()).toEqual([]);
   });
 });

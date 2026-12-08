@@ -450,8 +450,8 @@ export async function setOrderQuantities(env: Env, actor: Actor, orderId: string
 /**
  * Mark a cart as ordered on the vendor's site. `requireAccount`: the dashboard insists on a
  * financial account; the Claude connector may leave it out (an email rarely says).
- * `input.items` sets the quantities really ordered first (see setOrderQuantities); with
- * `needsReview`, a quantity change puts the order under Needs review.
+ * `input.items` sets the quantities really ordered first (see setOrderQuantities).
+ * `needsReview` (the Claude connector) puts the placed order under Needs review for an admin to check.
  */
 export async function placeOrder(
   env: Env,
@@ -474,7 +474,7 @@ export async function placeOrder(
   const subtotal = m.subtotal ?? est;
   const total = m.total ?? subtotal + (m.shipping ?? 0) + (m.tax ?? 0);
   const placedAt = input.placedAt && Number.isFinite(input.placedAt) ? input.placedAt : now;
-  const review = opts.needsReview && plan.changed.length > 0 ? 1 : 0;
+  const review = opts.needsReview ? 1 : 0;
   await batch(env, [
     ...plan.stmts,
     env.DB.prepare(
@@ -671,7 +671,7 @@ export async function recordImportedOrder(
 /**
  * placeOrder for an order confirmation found outside Windup: refuses an order number another order
  * already has. Quantities that differ from the cart (`input.items`) are set to what the
- * confirmation says, and the order then waits under Needs review.
+ * confirmation says. The placed order always waits under Needs review until an admin checks it.
  */
 export async function placeImportedOrder(env: Env, cfg: AppConfig, actor: Actor, orderId: string, input: PlaceOrder): Promise<QtyChanged[]> {
   const o = await getOrderRow(env, orderId);

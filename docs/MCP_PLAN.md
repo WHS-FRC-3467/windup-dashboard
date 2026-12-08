@@ -163,7 +163,7 @@ All need Purchases switched on. Read tools: any staff member. Write tools: admin
 | `purchases_list_requests` | `status?`, `from?` | Requests and their items | requests query |
 | `purchases_spending` | none | Season budget, spent, committed, by tag | `spendingFor` |
 | `purchases_search_parts` | `vendorKey`, `query` | Live part search. **Goes through `vendorFetch()`** with its rate limits and cache | `searchVendor` |
-| `purchases_place_cart_order` | `orderId`, `vendorOrderNo`, `orderedOn`, totals, `quantities?` | Email confirms an order placed **from one of our carts**. Lines whose quantity on the confirmation differs from the cart are set to it, and the order then waits under Needs review | `placeOrder` |
+| `purchases_place_cart_order` | `orderId`, `vendorOrderNo`, `orderedOn`, totals, `quantities?` | Email confirms an order placed **from one of our carts**. Lines whose quantity on the confirmation differs from the cart are set to it. The placed order always waits under Needs review (the dashboard's Mark ordered doesn't flag it) | `placeOrder` |
 | `purchases_update_order_quantities` | `orderId`, `quantities` | Email confirms an order already marked ordered (e.g. on the dashboard) with different quantities: set them to what was ordered; the order waits under Needs review | `setOrderQuantities` |
 | `purchases_create_request` | write | A part request (vendor parts found with `purchases_search_parts`, or any store by link), tagged; waits under Approvals. The same parts from the same person within a day are not requested twice | `createRequest` |
 | `purchases_record_order` | `PastOrderInput` (+ `sourceRef`) | Email is an order **not placed through Windup** | `createPastOrder` |

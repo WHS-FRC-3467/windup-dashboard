@@ -264,8 +264,8 @@ const placeCartOrder = defineTool({
   name: "purchases_place_cart_order",
   title: "Mark a cart ordered",
   description:
-    "An order confirmation matches one of Windup's open carts (see purchases_open_carts): mark that cart as ordered with the vendor's order number, date and actual totals. " +
-    "Compare each cart item's qty with the confirmation: for every line where the confirmation's quantity differs, pass it in quantities so Windup records what was really ordered (the order then waits under Needs review for a mentor to check). " +
+    "An order confirmation matches one of Windup's open carts (see purchases_open_carts): mark that cart as ordered with the vendor's order number, date and actual totals. The order then waits under Needs review for an admin to check. " +
+    "Compare each cart item's qty with the confirmation: for every line where the confirmation's quantity differs, pass it in quantities so Windup records what was really ordered. " +
     "Refused if another order already has this vendor order number (check purchases_find_orders first). Pass account only when the email or the person says which of the team's accounts paid.",
   input: PlaceZ.omit({ placedAt: true, items: true }).extend({
     orderId: OrderId,

@@ -10,8 +10,8 @@ import { API, ItemName, OrderStatusBadge } from "./shared";
 type Flash = (tone: "good" | "bad" | "warn", text: string) => void;
 
 /**
- * Orders recorded through the Claude connector (e.g. from vendor emails) that no admin has checked
- * yet. Shown only while there are any. "Looks right" clears the flag; "Delete" removes the import.
+ * Orders recorded or placed (carts marked ordered) through the Claude connector, e.g. from vendor
+ * emails, that no admin has checked yet. Shown only while there are any. "Looks right" clears the flag; "Delete" removes the import.
  */
 export function NeedsReview({ meta, flash, onChange }: { meta: PurchasesMeta; flash: Flash; onChange: () => void }) {
   const { data, setData } = useApi<OrderDto[]>(`${API}/orders?view=review`);
@@ -25,7 +25,7 @@ export function NeedsReview({ meta, flash, onChange }: { meta: PurchasesMeta; fl
     <section className="card" aria-labelledby="pu-review-h">
       <h2 id="pu-review-h">Needs review</h2>
       <p className="muted small">
-        Claude recorded {plural(orders.length, "order")} from email, or changed their quantities to match one. Check each against the vendor's confirmation once.
+        Claude recorded {plural(orders.length, "order")} from email, marked a cart ordered, or changed quantities to match a confirmation. Check each against the vendor's confirmation once.
       </p>
       <ul className="pu-shipments">
         {orders.map((o) => (
