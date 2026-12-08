@@ -505,6 +505,7 @@ export function panelHtml(env: Env, q: Record<string, string | undefined>, nonce
 ${ok ? '<p id="pick" role="status">Select the flat face to cut (usually the top of the plate).</p>' : ""}
 <a id="go" class="btn" href="${esc(target)}" target="_blank" rel="noopener">Open in Windup CAM</a>
 <p class="small">Opens the team dashboard in a new tab. You'll be asked to sign in there if you aren't already. Nothing is changed in Onshape.</p>
+${ok ? '<details class="small"><summary>Debug: last message from Onshape</summary><pre id="dbg" style="white-space:pre-wrap;word-break:break-all">(none yet)</pre></details>' : ""}
 <script type="application/json" id="boot">${boot}</script>
 <script nonce="${esc(nonce)}">
 (function () {
@@ -522,13 +523,23 @@ ${ok ? '<p id="pick" role="status">Select the flat face to cut (usually the top 
     go.textContent = faceId ? "Send this face to Windup CAM" : "Open in Windup CAM";
     go.href = faceId ? cfg.target + "&face=" + encodeURIComponent(faceId) : cfg.target;
   }
+  var dbg = document.getElementById("dbg");
+  function note(text) { if (dbg) dbg.textContent = text; }
   window.addEventListener("message", function (e) {
-    if (e.origin !== cfg.server || e.source !== window.parent) return;
+    var fromOnshape = !(e.origin !== cfg.server || e.source !== window.parent);
     var m = e.data;
+    var name = m && typeof m === "object" ? m.messageName : null;
+    if (name || !fromOnshape) {
+      var raw = ""; try { raw = JSON.stringify(m); } catch (x) { raw = String(m); }
+      note((fromOnshape ? "" : "IGNORED (origin " + e.origin + (e.source === window.parent ? "" : ", not the parent frame") + ") ") + (raw || "").slice(0, 600));
+    }
+    if (!fromOnshape) return;
     if (!m || m.messageName !== "SELECTION") return;
     // Onshape sends the whole current selection, as a list like the one requestSelectionHighlight takes.
     var list = Array.isArray(m.selections) ? m.selections : m.selectionId ? [m] : [];
-    var faces = list.filter(function (s) { return s && s.entityType === "FACE" && typeof s.selectionId === "string" && idOk.test(s.selectionId); });
+    var faces = list.filter(function (s) {
+      return s && typeof s.selectionId === "string" && idOk.test(s.selectionId) && String(s.entityType || s.selectionType || "").toUpperCase() === "FACE";
+    });
     if (faces.length === 1) {
       var flat = !faces[0].geometryType || faces[0].geometryType === "PLANE";
       show(flat ? faces[0].selectionId : null, flat ? "Face selected. Send it to Windup CAM, or select another." : "That face is not flat. Select the flat top of the plate.");
