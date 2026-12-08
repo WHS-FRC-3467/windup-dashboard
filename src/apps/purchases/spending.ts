@@ -71,7 +71,9 @@ export async function spendingFor(env: Env, cfg: AppConfig, now = Date.now()): P
     "SELECT x.request_id AS owner, t.name FROM purchase_request_tags x JOIN purchase_tags t ON t.id = x.tag_id",
   ).all<{ owner: string; name: string }>();
   const { results: reimbs } = await env.DB.prepare(
-    "SELECT * FROM purchase_reimbursements WHERE status IN ('submitted', 'approved') OR (status = 'paid' AND purchased_on >= ?1 AND purchased_on < ?2)",
+    // A paid reimbursement counts in the season it was paid in (#42): money bought before the season
+    // started and paid back during it left the account this season.
+    "SELECT * FROM purchase_reimbursements WHERE status IN ('submitted', 'approved') OR (status = 'paid' AND COALESCE(paid_on, purchased_on) >= ?1 AND COALESCE(paid_on, purchased_on) < ?2)",
   )
     .bind(DateTime.fromMillis(season.from, { zone: tz }).toISODate(), DateTime.fromMillis(season.to, { zone: tz }).toISODate())
     .all<ReimbursementRow>();
@@ -163,9 +165,10 @@ export async function spendingFor(env: Env, cfg: AppConfig, now = Date.now()): P
     if (bucket === "spentCents") {
       spent += r.amount_cents;
       spentFrom(r.account, r.amount_cents);
-      const month = r.purchased_on.slice(0, 7);
+      const paidOn = r.paid_on ?? r.purchased_on;
+      const month = paidOn.slice(0, 7);
       byMonth.set(month, (byMonth.get(month) ?? 0) + r.amount_cents);
-      lines.push({ kind: "reimbursement", date: Date.parse(`${r.purchased_on}T12:00:00Z`), vendor: r.store, orderNo: r.paid_ref, sku: null, name: r.description, qty: 1, cents: r.amount_cents, tags: rTagsOf.get(r.id) ?? [], account: r.account ?? null, status: r.status });
+      lines.push({ kind: "reimbursement", date: Date.parse(`${paidOn}T12:00:00Z`), vendor: r.store, orderNo: r.paid_ref, sku: null, name: r.description, qty: 1, cents: r.amount_cents, tags: rTagsOf.get(r.id) ?? [], account: r.account ?? null, status: r.status });
     } else if (bucket === "committedCents") committed += r.amount_cents;
     else pending += r.amount_cents;
     credit(rTagsOf.get(r.id) ?? [], `reimb:${r.store.toLowerCase()}`, `${r.store} (reimbursed)`, bucket, r.amount_cents);

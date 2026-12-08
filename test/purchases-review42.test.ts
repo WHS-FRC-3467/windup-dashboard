@@ -12,7 +12,9 @@ vi.mock("../src/google/auth", () => ({
 
 import { purchasesApp } from "../src/apps/purchases/index";
 import { updateRequest } from "../src/apps/purchases/ops";
-import type { Actor } from "../src/apps/purchases/db";
+import { seasonFor, type Actor } from "../src/apps/purchases/db";
+import { getConfig } from "../src/config/load";
+import { DateTime } from "luxon";
 import { parseConfigYaml } from "../src/config/schema";
 import { draftKey, emptyDraft, LEGACY_DRAFT_KEY, loadDraft, parseQty, pendingQtyEdits, receivedEdits, saveDraft } from "../dashboard/src/apps/purchases/logic";
 
@@ -91,6 +93,23 @@ describe("purchases review findings (#42)", () => {
   it("starter tags are still seeded when someone typed a tag before anyone listed them", async () => {
     await call("POST", "/tags", student, { name: "Shop" });
     expect((await call("GET", "/meta", student)).data.tags.map((t: any) => t.name)).toEqual(["Drivetrain", "Electrical", "Shop"]);
+  });
+
+  it("a paid reimbursement counts in the season it was paid in, not the one it was bought in", async () => {
+    const cfg = await getConfig(env);
+    const season = seasonFor(cfg);
+    const day = (ms: number) => DateTime.fromMillis(ms, { zone: cfg.timezone }).toISODate()!;
+    const boughtBefore = day(season.from - 3 * 86_400_000);
+    const paidOn = day(season.from);
+    const id = (await call("POST", "/reimbursements", student, { store: "Home Depot", purchasedOn: boughtBefore, amountCents: 4200, description: "Plywood" })).data.id;
+    await call("POST", `/reimbursements/${id}/decide`, admin, { decision: "approve" });
+    expect((await call("POST", `/reimbursements/${id}/paid`, admin, { paid_on: paidOn, account: "WHS" })).status).toBe(200);
+    const sp = (await call("GET", "/spending", admin)).data;
+    expect(sp.spentCents).toBe(4200);
+    expect(sp.byMonth).toEqual([{ month: paidOn.slice(0, 7), spentCents: 4200 }]);
+    // Paid before this season began: last season's money, even if it is still on the list.
+    await env.DB.prepare("UPDATE purchase_reimbursements SET paid_on = ?2 WHERE id = ?1").bind(id, boughtBefore).run();
+    expect((await call("GET", "/spending", admin)).data.spentCents).toBe(0);
   });
 
   it("a reimbursement is decided once, while submitted (also when two admins race)", async () => {

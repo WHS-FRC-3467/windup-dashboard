@@ -6,6 +6,7 @@ import type {
   BoardingLeg,
   ChaperoneDto,
   Leg,
+  MyCarDto,
   MyRide,
   MyTransportEvent,
   PersonRef,
@@ -16,6 +17,7 @@ import type {
   VehicleOption,
 } from "./types";
 import {
+  approvalOf,
   chaperoneLimits,
   deadlineOf,
   eventContexts,
@@ -424,14 +426,22 @@ export function myEvent(cfg: AppConfig, d: EventData, userId: string, now = Date
       signedUp: d.shuttleRiders.some((r) => r.vehicle_id === v.id && r.user_id === userId),
       full: shuttleSeatsLeft(d, v) === 0,
     }));
+  const appr = approvalOf(cfg, d.ev);
   return {
     event: summaryOf(cfg, d, now),
     modes: modesOf(cfg, d.ev),
     closed: isClosed(cfg, d.ev, now),
     rides,
-    myCars: d.vehicles.filter((v) => v.offered_by === userId && v.status !== "cancelled").map((v) => vehicleDto(cfg, d, v, userId)),
+    // My own cars carry how many wait for a seat in them (a count per leg, no names).
+    myCars: d.vehicles
+      .filter((v) => v.offered_by === userId && v.status !== "cancelled")
+      .map((v): MyCarDto => ({
+        ...vehicleDto(cfg, d, v, userId),
+        waitlist: { to: waitlistOn(d.signups, v.id, "to").length, from: waitlistOn(d.signups, v.id, "from").length },
+      })),
     slip: d.ctx.slipFor(userId),
     rsvp: d.ctx.linked ? (d.ctx.rsvp.get(userId) ?? null) : null,
     shuttles,
+    offerNeedsApproval: { parent: appr.carpool, student: appr.student_driver },
   };
 }

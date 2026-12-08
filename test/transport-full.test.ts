@@ -347,7 +347,10 @@ describe("Windup Transport (full plan)", () => {
       await env.DB.prepare("INSERT INTO responses (event_id, user_id, status, first_responded_at, responded_at) VALUES (?1, 'U2', 'not_attending', ?2, ?2)").bind(evId, now).run();
       const [c1, c2] = [await session("slack", "U1"), await session("slack", "U2")];
       expect((await call("PUT", `/api/transport/my/${id}/to`, c1, { mode: "team_bus" })).status).toBe(200);
-      expect((await call("PUT", `/api/transport/my/${id}/to`, c2, { mode: "parent_dropoff" })).status).toBe(200);
+      // "Not attending" is never overridden: that student is refused until they change their answer (#46).
+      const refused = await call("PUT", `/api/transport/my/${id}/to`, c2, { mode: "parent_dropoff" });
+      expect(refused.status).toBe(409);
+      expect(((await refused.json()) as any).error).toBe("not_attending");
       const status = async (u: string) => (await env.DB.prepare("SELECT status FROM responses WHERE event_id = ?1 AND user_id = ?2").bind(evId, u).first())?.status;
       expect(await status("U1")).toBe("attending");
       expect(await status("U2")).toBe("not_attending");

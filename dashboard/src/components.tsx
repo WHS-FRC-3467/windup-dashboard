@@ -82,17 +82,38 @@ export function Avatar({ src, name }: { src: string | null; name: string }) {
   );
 }
 
-/** A status message for actions ("Saved", errors). Success messages fade after a few seconds. */
+/**
+ * A status message for actions ("Saved", errors). Success messages fade after a few seconds.
+ * A new error is scrolled into view when it's off-screen (e.g. on a phone, scrolled down to the
+ * button that failed), smoothly unless the person prefers reduced motion.
+ */
 export function useFlash() {
-  const [flash, setFlash] = useState<{ tone: "good" | "bad" | "warn"; text: string } | null>(null);
+  const [flash, setFlash] = useState<{ tone: "good" | "bad" | "warn"; text: string; n: number } | null>(null);
   const timer = useRef<number>();
+  const count = useRef(0);
+  const box = useRef<HTMLDivElement>(null);
   const show = useCallback((tone: "good" | "bad" | "warn", text: string) => {
-    setFlash({ tone, text });
+    setFlash({ tone, text, n: ++count.current });
     window.clearTimeout(timer.current);
     if (tone === "good") timer.current = window.setTimeout(() => setFlash(null), 4000);
   }, []);
+  useEffect(() => {
+    const el = box.current;
+    if (!el || flash?.tone !== "bad") return;
+    const r = el.getBoundingClientRect();
+    const top = document.querySelector<HTMLElement>(".topbar")?.getBoundingClientRect().bottom ?? 0;
+    if (r.top >= top && r.bottom <= window.innerHeight) return;
+    const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    el.scrollIntoView({ block: "center", behavior: reduce ? "auto" : "smooth" });
+  }, [flash]);
   const node = flash ? (
-    <div className={`alert alert-${flash.tone === "good" ? "good" : flash.tone === "warn" ? "warn" : "error"}`} role={flash.tone === "bad" ? "alert" : "status"}>
+    // Keyed by message, so a repeated error is announced again.
+    <div
+      key={flash.n}
+      ref={box}
+      className={`alert alert-${flash.tone === "good" ? "good" : flash.tone === "warn" ? "warn" : "error"}`}
+      role={flash.tone === "bad" ? "alert" : "status"}
+    >
       <span>{flash.text}</span>
       <button type="button" className="btn-link" onClick={() => setFlash(null)} aria-label="Dismiss">
         ×

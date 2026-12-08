@@ -125,8 +125,9 @@ Multi-day events default to one trip each way, not per day (see §8 for daily).
   Primary key `(event_id, user_id, leg)`, so a student has one answer per leg.
 - `parent_links`: event_id, token hash (only the hash is stored), created_by, created_at,
   expires_at, revoked_at, view_count.
-- `transport_log`: every change (who, old → new, by whom: student / mentor / system), for the
-  Activity feed, same idea as `response_log` and `slip_log`.
+- `transport_log`: every change (who, old → new, by whom: student / mentor / system), same idea
+  as `response_log` and `slip_log`. Shown to staff on the event's Transport board
+  (`GET /api/transport/events/:id/log`, newest first, 100 at a time; people by name, never by email).
 - Add `transport` to `reminders_sent.kind`.
 
 Capacity is enforced on write in one D1 batch, so two students can't take the last seat.
@@ -144,24 +145,32 @@ Capacity is enforced on write in one D1 batch, so two students can't take the la
 ### On the hub ("My transport" page, mobile-first)
 - One card per upcoming event: my ride to and from, departure time and place (map link),
   driver/chaperone name and **phone (tap to call/text)**, the other riders, my permission slip
-  status, and a **Change** button until the deadline.
-- If I offered a car: my riders, seats left, and an **Edit / cancel car** button.
+  status, and **Change** / **Clear** buttons until the deadline. A student who answered "not
+  attending" can't pick a ride until they change that answer.
+- If I offered a car (one per event and leg): my riders, seats left, how many are on its waiting
+  list, and an **Edit / cancel car** button.
 
 ## 6. Mentor / coordinator experience
 
 - **Event → Transport tab:** a board with one column per vehicle (bus or car) showing riders and
   free seats, plus columns for _Drive self_, _Dropped off_, _Other_, and **No answer yet**.
-- Move a student between vehicles, add/remove buses, approve self-drivers and carpool drivers,
-  lock sign-ups, and post a summary to the event's Slack channel.
+- Move a student between vehicles, clear a student's answer for a leg, add/remove buses, approve
+  self-drivers and carpool drivers, and lock sign-ups. A vehicle's seats can't be cut below the
+  riders already seated. Turning transport off for an event DMs everyone who had a ride or a car.
+  _Not built:_ posting a summary to the event's Slack channel.
+- **Log:** the board shows the event's transport log (who changed what, newest first).
 - **Chaperones:** every bus shows **"Chaperone this bus"** to mentors. Clicking it signs the
   mentor up (asks for their phone the first time); **"Step down"** removes them. Buses with no
   chaperone are flagged on the board, on the hub home for mentors, and in a Slack DM/post to
-  mentors a few days before the event. Admins can also assign or remove a chaperone. The
-  chaperone gets the bus's manifest and the evening-before summary. Mentors can do this from the
-  dashboard (Google sign-in) or from a **Chaperone** button on the bus summary posted in Slack.
+  mentors within 3 days of the event (a DM to admins and coordinators with a **Chaperone** button,
+  once per shortage: a bus that gets a chaperone and loses one again alerts again). Admins can
+  also assign or remove a chaperone. The chaperone gets the bus's manifest and the evening-before
+  summary. Mentors can do this from the dashboard (Google sign-in) or from the button in that DM.
+  _Not built:_ a bus summary posted in the event's Slack channel with a **Chaperone** button.
 - **Parent link:** one per event. "Copy parent link" / "Rotate link" buttons, and the view count.
-- **Manifest export:** printable/CSV list per bus or car (name, phone if collected, slip status)
-  for chaperones. Highlights riders whose permission slip is still missing.
+- **Manifest export:** a CSV (`manifest.csv`) and a printable page (`manifest.html`: white page,
+  one section per vehicle and leg, each vehicle on its own printed page, with the chaperones or
+  driver and phone, riders with slip status, an on-board column and a sign-off line).
 - **Departure roll call (optional):** a chaperone marks each rider "on board" on their phone, or
   reuses the rotating QR per vehicle. Shows who is missing before the bus leaves.
 
@@ -201,7 +210,7 @@ itself every few minutes on event day. Shows:
 | B. "Your ride tomorrow" evening DM | S | ✅ Built (`transport-tomorrow`). |
 | C. Self-driver and carpool-driver approval by mentors | S | ✅ Built (per-rule `approval`). |
 | D. Departure roll call (on-board check per vehicle) | M | ✅ Built: roll call page per vehicle and leg (`/transport/events/:id/rollcall/:vid`). |
-| E. Bus/car manifests (print + CSV), with slip status | S | ✅ Built: CSV manifest with slip status. |
+| E. Bus/car manifests (print + CSV), with slip status | S | ✅ Built: CSV manifest and a printable page, with slip status. |
 | F. Carpool matching hints: group riders by town / pickup spot | M | ✅ Built with a pickup-spot list: students pick their usual spot; nearby carpools are listed first; the board groups unanswered students by spot. |
 | G. Waitlist when the bus or a car is full, auto-promote when a seat frees | S | ✅ Built: waitlist with automatic promotion when a seat frees. |
 | H. Per-day legs for multi-day events (e.g. hotel ↔ venue shuttles each day) | M | ✅ Built, off by default (`rules[].daily_shuttle`): one shuttle per day of a multi-day event. |

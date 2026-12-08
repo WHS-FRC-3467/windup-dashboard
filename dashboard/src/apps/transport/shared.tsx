@@ -1,4 +1,5 @@
 /** Small pieces shared by the Windup Transport pages. */
+import { useEffect, useState, type ReactNode } from "react";
 import type { Leg, SlipState, TransportMode, VehicleDto } from "../../../../src/apps/transport/types";
 import { MODE_LABELS } from "../../../../src/apps/transport/types";
 import { Badge, type Tone } from "../../components";
@@ -110,6 +111,29 @@ export function fromLocalInput(s: string): number | null {
   let guess = wanted - offsetAt(wanted);
   guess = wanted - offsetAt(guess); // second pass settles DST edges
   return guess;
+}
+
+/**
+ * Holds a page's flash message (useFlash().node) and keeps it stuck just under the top bar while
+ * the page scrolls, so a save error shows where the person is (phones: they're often far down).
+ */
+export function StickyFlash({ children }: { children: ReactNode }) {
+  const [top, setTop] = useState(0);
+  useEffect(() => {
+    const bar = document.querySelector<HTMLElement>(".topbar");
+    if (!bar) return;
+    const measure = () => setTop(getComputedStyle(bar).position === "sticky" || getComputedStyle(bar).position === "fixed" ? bar.offsetHeight : 0);
+    measure();
+    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    ro?.observe(bar);
+    return () => ro?.disconnect();
+  }, []);
+  if (!children) return null;
+  return (
+    <div className="tr-flash" style={{ top }}>
+      {children}
+    </div>
+  );
 }
 
 /** Copy text to the clipboard; resolves false when the browser refuses. */

@@ -13,11 +13,11 @@ import type {
 } from "../../../../../src/apps/transport/types";
 import { api, errorMessage } from "../../../api";
 import { Avatar, Badge, ErrorBox, Loading, PageHeader, useApi, useFlash } from "../../../components";
-import { fmtDateTime, fmtTime, fmtWhen } from "../../../format";
+import { fmtDateTime, fmtTime, fmtWhen, relative } from "../../../format";
 import { EventSettingsPanel, ParentLinkPanel } from "../BoardAdmin";
 import { TransportStatusBadges } from "./Events";
-import { LEG_LABELS, LEGS, MODE_LABELS, MapLink, PhoneLink, Place, SlipBadge, fmtDeparture, legTime, onLeg, plural } from "../shared";
-import { boardedCount, fmtServiceDate, groupByPickup, isShuttle, kindLabel, parseMiles, sortShuttles } from "../logic";
+import { LEG_LABELS, LEGS, MODE_LABELS, MapLink, PhoneLink, Place, SlipBadge, StickyFlash, fmtDeparture, legTime, onLeg, plural } from "../shared";
+import { boardedCount, fmtServiceDate, groupByPickup, isShuttle, kindLabel, legPlace, logActor, logSentence, parseMiles, sortShuttles, type TransportLogEntry } from "../logic";
 import { VehicleForm } from "../VehicleForm";
 
 export type Run = (key: string, fn: () => Promise<TransportBoard | { board: TransportBoard }>, ok: string) => Promise<boolean>;
@@ -66,8 +66,17 @@ export function TransportBoardPage() {
   const noAnswer = board.noAnswer[leg] ?? [];
   const noAnswerGroups = groupByPickup(noAnswer, board.pickupLocations);
 
-  const assign = (input: AssignInput, who: string) =>
+  const assign: Assign = (input, who) =>
     run(`assign:${input.userId}:${input.leg}`, () => api<TransportBoard>(`${base}/assign`, { method: "POST", body: input }), `Moved ${who}.`);
+  const clear: Clear = (p, l) =>
+    run(
+      `clear:${p.userId}:${l}`,
+      async () => {
+        await api<{ ok: true }>(`${base}/signups/${encodeURIComponent(p.userId)}/${l}`, { method: "DELETE" });
+        return api<TransportBoard>(base);
+      },
+      `Cleared ${p.name}'s answer for ${LEG_LABELS[l].toLowerCase()}.`,
+    );
 
   return (
     <>
@@ -77,6 +86,9 @@ export function TransportBoardPage() {
       <PageHeader title={ev.title}>
         <a className="btn btn-small" href={`${base}/manifest.csv`} download>
           Download manifest (CSV)
+        </a>
+        <a className="btn btn-small" href={`${base}/manifest.html`} target="_blank" rel="noopener">
+          Print manifest<span className="sr-only"> (opens in a new tab)</span>
         </a>
       </PageHeader>
       <dl className="facts">
@@ -107,7 +119,7 @@ export function TransportBoardPage() {
           </dd>
         </div>
       </dl>
-      {flash.node}
+      <StickyFlash>{flash.node}</StickyFlash>
       {error && <ErrorBox message={error} onRetry={reload} />}
       {ev.status === "cancelled" && <div className="alert alert-error">This event was cancelled on the calendar. Riders and drivers have been told.</div>}
       {!ev.enabled && ev.status !== "cancelled" && (
@@ -207,7 +219,7 @@ export function TransportBoardPage() {
       <div className="tr-board">
         {onThisLeg.length === 0 && <div className="empty tr-board-empty">No buses or cars {leg === "to" ? "going to the event" : "coming home"} yet.</div>}
         {onThisLeg.map((v) => (
-          <VehicleCard key={v.id} v={v} leg={leg} board={board} vehicles={onThisLeg} busy={busy} run={run} assign={assign} />
+          <VehicleCard key={v.id} v={v} leg={leg} board={board} vehicles={onThisLeg} busy={busy} run={run} assign={assign} clear={clear} />
         ))}
       </div>
       {shuttles.length > 0 && <ShuttleSection shuttles={shuttles} board={board} busy={busy} run={run} />}
@@ -228,7 +240,7 @@ export function TransportBoardPage() {
                       {!p.approved && <Badge tone="warn">Needs approval</Badge>}
                       {p.note && <span className="muted small block">“{p.note}”</span>}
                     </PersonCell>
-                    {can && <MoveMenu p={p} leg={leg} vehicles={onThisLeg} current={`m:${b.mode}`} onMove={assign} disabled={!!busy} />}
+                    {can && <MoveMenu p={p} leg={leg} vehicles={onThisLeg} current={`m:${b.mode}`} onMove={assign} onClear={clear} busy={busy} />}
                   </li>
                 ))}
               </ul>
@@ -251,7 +263,7 @@ export function TransportBoardPage() {
                   {g.people.map((p) => (
                     <li key={p.userId} className="tr-person-row">
                       <PersonCell p={p} />
-                      {can && <MoveMenu p={p} leg={leg} vehicles={onThisLeg} current="" onMove={assign} disabled={!!busy} />}
+                      {can && <MoveMenu p={p} leg={leg} vehicles={onThisLeg} current="" onMove={assign} busy={busy} />}
                     </li>
                   ))}
                 </ul>
@@ -262,7 +274,7 @@ export function TransportBoardPage() {
               {noAnswer.map((p) => (
                 <li key={p.userId} className="tr-person-row">
                   <PersonCell p={p} />
-                  {can && <MoveMenu p={p} leg={leg} vehicles={onThisLeg} current="" onMove={assign} disabled={!!busy} />}
+                  {can && <MoveMenu p={p} leg={leg} vehicles={onThisLeg} current="" onMove={assign} busy={busy} />}
                 </li>
               ))}
             </ul>
@@ -276,7 +288,79 @@ export function TransportBoardPage() {
           <ParentLinkPanel board={board} base={base} busy={busy} run={run} flash={flash.show} />
         </>
       )}
+      <ActivityLog base={base} board={board} />
     </>
+  );
+}
+
+/** The server sends at most this many log entries per page. */
+const LOG_PAGE = 100;
+
+/** Collapsed "Activity" list: the transport log, newest first, loaded when opened. */
+function ActivityLog({ base, board }: { base: string; board: TransportBoard }) {
+  const [entries, setEntries] = useState<TransportLogEntry[] | null>(null);
+  const [more, setMore] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const labels = useMemo(() => new Map(board.vehicles.map((v) => [v.id, v.serviceDate ? `${v.label} (${fmtServiceDate(v.serviceDate)})` : v.label])), [board.vehicles]);
+  const load = async (before?: number) => {
+    setLoading(true);
+    setError(null);
+    try {
+      const r = await api<{ entries: TransportLogEntry[] }>(`${base}/log${before ? `?before=${before}` : ""}`);
+      setEntries((cur) => (before && cur ? [...cur, ...r.entries] : r.entries));
+      setMore(r.entries.length >= LOG_PAGE);
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setLoading(false);
+    }
+  };
+  return (
+    <details
+      className="card tr-activity"
+      onToggle={(e) => {
+        if ((e.currentTarget as HTMLDetailsElement).open && entries === null && !loading) void load();
+      }}
+    >
+      <summary>
+        <h2 className="tr-activity-h">Activity</h2>
+      </summary>
+      <p className="muted small">Who changed what for this event's transport, newest first.</p>
+      {error && <ErrorBox message={`Couldn't load the activity: ${error}`} onRetry={() => void load(entries?.length ? entries[entries.length - 1].id : undefined)} />}
+      {entries === null ? (
+        loading && <Loading label="Loading activity…" />
+      ) : entries.length === 0 ? (
+        <p className="muted small">Nothing yet.</p>
+      ) : (
+        <ol className="tr-people tr-activity-list">
+          {entries.map((en) => (
+            <li key={en.id} className="tr-activity-row">
+              <span>{logSentence(en, (id) => labels.get(id) ?? null)}</span>
+              <span className="muted small block">
+                <time dateTime={new Date(en.at).toISOString()} title={fmtDateTime(en.at)}>
+                  {relative(en.at)}
+                </time>
+                {" · "}
+                {logActor(en)}
+              </span>
+            </li>
+          ))}
+        </ol>
+      )}
+      {entries !== null && (
+        <div className="btn-row tr-activity-more">
+          {more && (
+            <button type="button" className="btn btn-small" disabled={loading} onClick={() => void load(entries[entries.length - 1]?.id)}>
+              {loading ? "Loading…" : "Show older"}
+            </button>
+          )}
+          <button type="button" className="btn btn-small btn-ghost" disabled={loading} onClick={() => void load()}>
+            Refresh
+          </button>
+        </div>
+      )}
+    </details>
   );
 }
 
@@ -292,42 +376,83 @@ function PersonCell({ p, children }: { p: PersonRef; children?: ReactNode }) {
   );
 }
 
-/** "Move to…" menu for coordinators: another vehicle on this leg or a no-vehicle mode. */
-function MoveMenu(props: { p: PersonRef; leg: Leg; vehicles: VehicleDto[]; current: string; onMove: (a: AssignInput, who: string) => void; disabled: boolean }) {
+type Assign = (a: AssignInput, who: string) => Promise<boolean>;
+type Clear = (p: PersonRef, leg: Leg) => Promise<boolean>;
+
+const CLEAR = "x:clear";
+
+/**
+ * "Move to…" menu for coordinators: another vehicle on this leg, a no-vehicle mode, or (for someone
+ * who has answered) clearing their answer. Choosing only selects; the button next to it acts, so
+ * arrowing through the closed select with the keyboard never moves (and DMs) anyone.
+ */
+function MoveMenu(props: { p: PersonRef; leg: Leg; vehicles: VehicleDto[]; current: string; onMove: Assign; onClear?: Clear; busy: string | null }) {
   const { p, leg } = props;
-  const pick = (value: string) => {
+  const [choice, setChoice] = useState("");
+  const key = `assign:${p.userId}:${leg}`;
+  const working = props.busy === key || props.busy === `clear:${p.userId}:${leg}`;
+  const where = leg === "to" ? "getting there" : "getting home";
+  const commit = async () => {
+    const value = choice;
     if (!value || value === props.current) return;
-    if (value.startsWith("v:")) {
+    let ok = false;
+    if (value === CLEAR) {
+      if (!props.onClear) return;
+      if (!confirm(`Clear ${p.name}'s answer for ${where}? They'll need to choose again${props.current.startsWith("v:") ? ", and their seat goes to the next person waiting" : ""}.`)) return;
+      ok = await props.onClear(p, leg);
+    } else if (value.startsWith("v:")) {
       const v = props.vehicles.find((x) => x.id === Number(value.slice(2)));
       if (!v) return;
-      props.onMove({ userId: p.userId, leg, mode: v.kind === "bus" ? "team_bus" : "carpool", vehicleId: v.id }, p.name);
+      ok = await props.onMove({ userId: p.userId, leg, mode: v.kind === "bus" ? "team_bus" : "carpool", vehicleId: v.id }, p.name);
     } else {
       const mode = value.slice(2) as TransportMode;
       let note: string | null = null;
       if (mode === "other") {
-        const n = prompt(`How is ${p.name} getting ${leg === "to" ? "there" : "home"}?`, "");
+        const n = prompt(`How is ${p.name} ${where}?`, "");
         if (n === null) return;
         note = n.trim() || null;
       }
-      props.onMove({ userId: p.userId, leg, mode, vehicleId: null, note }, p.name);
+      ok = await props.onMove({ userId: p.userId, leg, mode, vehicleId: null, note }, p.name);
     }
+    if (ok) setChoice("");
   };
+  const clearing = choice === CLEAR;
   return (
-    <select className="tr-move" aria-label={`Move ${p.name}`} value="" disabled={props.disabled} onChange={(e) => pick(e.target.value)}>
-      <option value="">Move to…</option>
-      {props.vehicles
-        .filter((v) => v.status === "open")
-        .map((v) => (
-          <option key={v.id} value={`v:${v.id}`} disabled={props.current === `v:${v.id}` || v.seatsLeft[leg] <= 0}>
-            {v.label} ({v.seatsLeft[leg] <= 0 ? "full" : `${v.seatsLeft[leg]} left`})
+    <span className="tr-move-row">
+      <select
+        className="tr-move"
+        aria-label={`Move ${p.name} (${where})`}
+        value={choice}
+        disabled={!!props.busy}
+        onChange={(e) => setChoice(e.target.value)}
+      >
+        <option value="">Move to…</option>
+        {props.vehicles
+          .filter((v) => v.status === "open")
+          .map((v) => (
+            <option key={v.id} value={`v:${v.id}`} disabled={props.current === `v:${v.id}` || v.seatsLeft[leg] <= 0}>
+              {v.label} ({v.seatsLeft[leg] <= 0 ? "full" : `${v.seatsLeft[leg]} left`})
+            </option>
+          ))}
+        {BUCKET_MODES.map((m) => (
+          <option key={m} value={`m:${m}`} disabled={props.current === `m:${m}`}>
+            {MODE_LABELS[m]}
           </option>
         ))}
-      {BUCKET_MODES.map((m) => (
-        <option key={m} value={`m:${m}`} disabled={props.current === `m:${m}`}>
-          {MODE_LABELS[m]}
-        </option>
-      ))}
-    </select>
+        {props.onClear && props.current && <option value={CLEAR}>Remove from this ride (clear answer)</option>}
+      </select>
+      {choice && (
+        <button
+          type="button"
+          className={`btn btn-xs tr-move-go${clearing ? " btn-danger-outline" : " btn-primary"}`}
+          disabled={!!props.busy}
+          onClick={() => void commit()}
+          aria-label={clearing ? `Clear ${p.name}'s answer for ${where}` : `Move ${p.name}`}
+        >
+          {working ? (clearing ? "Clearing…" : "Moving…") : clearing ? "Clear answer" : "Move"}
+        </button>
+      )}
+    </span>
   );
 }
 
@@ -338,7 +463,8 @@ function VehicleCard(props: {
   vehicles: VehicleDto[];
   busy: string | null;
   run: Run;
-  assign: (a: AssignInput, who: string) => void;
+  assign: Assign;
+  clear: Clear;
 }) {
   const { v, leg, board, busy, run } = props;
   const can = board.canEdit;
@@ -352,9 +478,10 @@ function VehicleCard(props: {
   const mine = board.me.chaperoning.includes(v.id);
   const needsChaperone = v.kind === "bus" && v.chaperones.length < v.chaperoneMin;
   const roomForChaperone = v.kind === "bus" && v.chaperones.length < v.chaperoneMax;
-  const venue = leg === "from" && v.kind === "bus";
-  const place = venue ? board.event.location : v.departLocation;
-  const mapUrl = venue ? board.event.venueMapUrl ?? null : v.departMapUrl ?? board.pickupLocations.find((p) => p.name === place)?.mapUrl ?? null;
+  // On the way home every bus and car leaves from the venue.
+  const from = legPlace(v, leg, board.event);
+  const place = from.name;
+  const mapUrl = from.mapUrl ?? (from.venue ? null : board.pickupLocations.find((p) => p.name === place)?.mapUrl ?? null);
   const waitlist = v.waitlist?.[leg] ?? [];
   const boarded = boardedCount(v, leg);
   const rollCallUrl = `/transport/events/${encodeURIComponent(board.event.id)}/rollcall/${v.id}?leg=${leg}`;
@@ -532,7 +659,7 @@ function VehicleCard(props: {
               {riders.map((p) => (
                 <li key={p.userId} className="tr-person-row">
                   <PersonCell p={p}>{v.boarded?.[leg]?.includes(p.userId) && <Badge tone="good">On board</Badge>}</PersonCell>
-                  {can && <MoveMenu p={p} leg={leg} vehicles={props.vehicles} current={`v:${v.id}`} onMove={props.assign} disabled={!!busy} />}
+                  {can && <MoveMenu p={p} leg={leg} vehicles={props.vehicles} current={`v:${v.id}`} onMove={props.assign} onClear={props.clear} busy={busy} />}
                 </li>
               ))}
             </ul>
@@ -548,7 +675,7 @@ function VehicleCard(props: {
                     <PersonCell p={p}>
                       <span className="muted small block">#{i + 1} · gets the next free seat</span>
                     </PersonCell>
-                    {can && <MoveMenu p={p} leg={leg} vehicles={props.vehicles} current={`w:${v.id}`} onMove={props.assign} disabled={!!busy} />}
+                    {can && <MoveMenu p={p} leg={leg} vehicles={props.vehicles} current={`w:${v.id}`} onMove={props.assign} onClear={props.clear} busy={busy} />}
                   </li>
                 ))}
               </ol>
@@ -691,6 +818,8 @@ function ShuttleCard({ v, board, people, busy, run }: { v: VehicleDto; board: Tr
   const boarded = boardedCount(v, "day");
   const day = v.serviceDate ? fmtServiceDate(v.serviceDate) : null;
   const candidates = people.filter((p) => !riders.some((r) => r.userId === p.userId));
+  const [adding, setAdding] = useState("");
+  const addingPerson = candidates.find((x) => x.userId === adding) ?? null;
   const setRider = (p: PersonRef, on: boolean) =>
     run(`shuttle:${v.id}:${p.userId}`, () => api(`${vbase}/shuttle-riders`, { method: "POST", body: { userId: p.userId, on } }), on ? `Added ${p.name} to ${v.label}.` : `Took ${p.name} off ${v.label}.`);
   const cancel = () => {
@@ -778,23 +907,33 @@ function ShuttleCard({ v, board, people, busy, run }: { v: VehicleDto; board: Tr
             </ul>
           )}
           {can && v.status !== "cancelled" && candidates.length > 0 && (
-            <select
-              className="tr-move tr-add-rider"
-              aria-label={`Add a rider to ${v.label}${day ? ` on ${day}` : ""}`}
-              value=""
-              disabled={!!busy || left <= 0}
-              onChange={(e) => {
-                const p = candidates.find((x) => x.userId === e.target.value);
-                if (p) void setRider(p, true);
-              }}
-            >
-              <option value="">{left <= 0 ? "Full" : "Add a rider…"}</option>
-              {candidates.map((p) => (
-                <option key={p.userId} value={p.userId}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
+            <span className="tr-move-row tr-add-rider">
+              <select
+                className="tr-move"
+                aria-label={`Add a rider to ${v.label}${day ? ` on ${day}` : ""}`}
+                value={candidates.some((x) => x.userId === adding) ? adding : ""}
+                disabled={!!busy || left <= 0}
+                onChange={(e) => setAdding(e.target.value)}
+              >
+                <option value="">{left <= 0 ? "Full" : "Add a rider…"}</option>
+                {candidates.map((p) => (
+                  <option key={p.userId} value={p.userId}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className="btn btn-xs btn-primary tr-move-go"
+                disabled={!!busy || left <= 0 || !addingPerson}
+                onClick={async () => {
+                  if (addingPerson && (await setRider(addingPerson, true))) setAdding("");
+                }}
+                aria-label={addingPerson ? `Add ${addingPerson.name} to ${v.label}${day ? ` on ${day}` : ""}` : "Add the chosen rider"}
+              >
+                {addingPerson && busy === `shuttle:${v.id}:${addingPerson.userId}` ? "Adding…" : "Add"}
+              </button>
+            </span>
           )}
           <div className="btn-row tr-vehicle-actions">
             {riders.length > 0 && v.status !== "cancelled" && (

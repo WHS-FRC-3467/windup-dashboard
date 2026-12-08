@@ -9,6 +9,7 @@ import type {
   OfferInput,
   OfferPatch,
   TransportMode,
+  MyCarDto,
   VehicleDto,
   VehicleLeg,
   VehicleOption,
@@ -16,10 +17,11 @@ import type {
 import { api, errorMessage } from "../../../api";
 import { Badge, ErrorBox, Loading, PageHeader, useApi, useFlash, useMe } from "../../../components";
 import { fmtDateTime, fmtTime, fmtWhen } from "../../../format";
-import { LEG_LABELS, LEGS, MODE_LABELS, MapLink, PhoneLink, Place, SlipBadge, fmtDeparture, fromLocalInput, legTime, plural, toLocalInput } from "../shared";
-import { fmtServiceDate, parseMiles } from "../logic";
+import { LEG_LABELS, LEGS, MODE_LABELS, MapLink, PhoneLink, Place, SlipBadge, StickyFlash, fmtDeparture, fromLocalInput, legTime, plural, toLocalInput } from "../shared";
+import { fmtServiceDate, legPlace, offerNeedsApproval, parseMiles, seatFloor, seatProblem, waitlistCount } from "../logic";
 
-type Save = (key: string, fn: () => Promise<MyTransport>, ok: string) => Promise<boolean>;
+/** Runs a change; `ok` is the success message, or a function of the new data that words it. */
+type Save = (key: string, fn: () => Promise<MyTransport>, ok: string | ((d: MyTransport) => string)) => Promise<boolean>;
 
 /** Student page: my ride to and from each upcoming event (mobile-first). */
 export function MyTransportPage() {
@@ -30,8 +32,9 @@ export function MyTransportPage() {
   const save: Save = async (key, fn, ok) => {
     setBusy(key);
     try {
-      setData(await fn());
-      flash.show("good", ok);
+      const d = await fn();
+      setData(d);
+      flash.show("good", typeof ok === "string" ? ok : ok(d));
       return true;
     } catch (e) {
       flash.show("bad", errorMessage(e));
@@ -46,7 +49,7 @@ export function MyTransportPage() {
   return (
     <div className="tr-my">
       <PageHeader title="My rides" />
-      {flash.node}
+      <StickyFlash>{flash.node}</StickyFlash>
       {error && <ErrorBox message={error} onRetry={reload} />}
       {data && pickups.length > 0 && <PickupPref pickups={pickups} current={data.myPickup ?? null} busy={busy} save={save} />}
       {loading && !data ? (
@@ -132,6 +135,7 @@ function LegCard(props: { e: MyTransportEvent; leg: Leg; ride: MyRide | undefine
   const v = ride?.vehicle ?? null;
   const time = v ? legTime(v, leg) : null;
   const others = v ? (v.riders[leg] ?? []).filter((r) => r.userId !== me.slackUserId) : [];
+  const from = v ? legPlace(v, leg, e.event) : null;
   return (
     <div className={`tr-leg${signup ? "" : " tr-leg-empty"}`}>
       <h3 className="tr-leg-title">{LEG_LABELS[leg]}</h3>
@@ -161,11 +165,7 @@ function LegCard(props: { e: MyTransportEvent; leg: Leg; ride: MyRide | undefine
               <div>
                 <dt>From</dt>
                 <dd>
-                  {leg === "from" && v.kind === "bus" ? (
-                    <Place name={e.event.location} mapUrl={e.event.venueMapUrl} empty="Not set yet" />
-                  ) : (
-                    <Place name={v.departLocation} mapUrl={v.departMapUrl} empty="Not set yet" />
-                  )}
+                  <Place name={from?.name} mapUrl={from?.mapUrl} empty={from?.venue ? "The event" : "Not set yet"} />
                 </dd>
               </div>
               {v.kind === "car" ? (
@@ -198,11 +198,55 @@ function LegCard(props: { e: MyTransportEvent; leg: Leg; ride: MyRide | undefine
         </div>
       )}
       {!closed && !changing && (
-        <button type="button" className={`btn btn-small${signup ? "" : " btn-primary"}`} onClick={() => setChanging(true)}>
-          {signup ? "Change" : `Choose how I'm getting ${leg === "to" ? "there" : "home"}`}
-        </button>
+        <div className="btn-row tr-leg-actions">
+          <button type="button" className={`btn btn-small${signup ? "" : " btn-primary"}`} onClick={() => setChanging(true)}>
+            {signup ? "Change" : `Choose how I'm getting ${leg === "to" ? "there" : "home"}`}
+          </button>
+          {signup && <ClearAnswer {...props} />}
+        </div>
       )}
       {!closed && changing && <ChangeForm {...props} onDone={() => setChanging(false)} />}
+    </div>
+  );
+}
+
+/** "Clear my answer" for one leg, with a confirm step. Frees the seat (the next waiter gets it). */
+function ClearAnswer({ e, leg, ride, busy, save }: { e: MyTransportEvent; leg: Leg; ride: MyRide | undefined; busy: string | null; save: Save }) {
+  const [asking, setAsking] = useState(false);
+  const key = `clear:${e.event.id}:${leg}`;
+  const where = leg === "to" ? "getting there" : "getting home";
+  const seat = ride?.vehicle && ride.signup && !ride.signup.waitlisted ? ` You'll give up your seat on ${ride.vehicle.label}.` : ride?.signup?.waitlisted ? " You'll leave the waiting list." : "";
+  if (!asking) {
+    return (
+      <button type="button" className="btn btn-small" disabled={!!busy} onClick={() => setAsking(true)}>
+        Clear my answer
+      </button>
+    );
+  }
+  const clear = async () => {
+    const ok = await save(
+      key,
+      async () => {
+        await api<{ ok: true }>(`/api/transport/my/${encodeURIComponent(e.event.id)}/${leg}`, { method: "DELETE" });
+        return api<MyTransport>("/api/transport/my");
+      },
+      `Cleared your answer for ${where}.`,
+    );
+    if (ok) setAsking(false);
+  };
+  return (
+    <div className="tr-confirm" role="group" aria-label={`Clear your answer for ${where}`}>
+      <p className="small">
+        Clear your answer for {where}?{seat}
+      </p>
+      <div className="btn-row">
+        <button type="button" className="btn btn-small btn-danger-outline" disabled={busy === key} onClick={clear}>
+          {busy === key ? "Clearing…" : "Clear answer"}
+        </button>
+        <button type="button" className="btn btn-small" disabled={busy === key} onClick={() => setAsking(false)} autoFocus>
+          Keep it
+        </button>
+      </div>
     </div>
   );
 }
@@ -351,7 +395,7 @@ function VehicleChoice({ o, leg, name, checked, mine, onPick }: { o: VehicleOpti
 }
 
 /** Offer a car, or edit one I offered (`car`). */
-function OfferForm(props: { e: MyTransportEvent; leg: Leg; driverKind: DriverKind; car?: VehicleDto; busy: string | null; save: Save; onDone: () => void; onBack: () => void }) {
+function OfferForm(props: { e: MyTransportEvent; leg: Leg; driverKind: DriverKind; car?: MyCarDto; busy: string | null; save: Save; onDone: () => void; onBack: () => void }) {
   const { e, driverKind, car } = props;
   const uid = useId();
   const parent = driverKind === "parent";
@@ -365,15 +409,17 @@ function OfferForm(props: { e: MyTransportEvent; leg: Leg; driverKind: DriverKin
   const [notes, setNotes] = useState(car?.notes ?? "");
   const [problem, setProblem] = useState<string | null>(null);
   const key = car ? `editcar:${car.id}` : `offer:${e.event.id}`;
-  const minSeats = car ? Math.max(car.riders.to.length, car.riders.from.length) : 0;
+  // New offers: 1 to 12 seats (the server's rule). Edits: no fewer than the students already seated.
+  const floor = seatFloor(car, leg);
+  const needsApproval = offerNeedsApproval(e, driverKind);
 
   const submit = async (ev: FormEvent) => {
     ev.preventDefault();
     const cap = Number(capacity);
     if (parent && !driverName.trim()) return setProblem("Enter the name of the parent who's driving.");
     if (!phone.trim()) return setProblem(parent ? "Enter the driver's phone number." : "Enter your phone number.");
-    if (!Number.isInteger(cap) || cap < 0 || cap > 12) return setProblem("Seats must be a whole number from 0 to 12.");
-    if (cap < minSeats) return setProblem(`${plural(minSeats, "student")} already ride with you, so keep at least ${plural(minSeats, "seat")}.`);
+    const seatsWrong = seatProblem(capacity, floor);
+    if (seatsWrong) return setProblem(seatsWrong);
     setProblem(null);
     if (car) {
       const patch: OfferPatch = {
@@ -386,11 +432,13 @@ function OfferForm(props: { e: MyTransportEvent; leg: Leg; driverKind: DriverKin
         departLocation: place.trim() || null,
         notes: notes.trim() || null,
       };
-      const driverChanged = (patch.driverName ?? "") !== (car.driverName ?? "") || patch.driverPhone !== (car.driverPhone ?? "");
       const ok = await props.save(
         key,
         () => api<MyTransport>(`/api/transport/my/${encodeURIComponent(e.event.id)}/offer/${car.id}`, { method: "PATCH", body: patch }),
-        driverChanged && car.status === "open" ? "Saved. A mentor needs to approve the new driver before the car is open again." : "Saved your car.",
+        (d) =>
+          car.status === "open" && carStatus(d, e.event.id, car.id) === "pending_approval"
+            ? "Saved. A mentor needs to approve the new driver before others can join."
+            : "Saved your car.",
       );
       if (ok) props.onDone();
       return;
@@ -406,17 +454,33 @@ function OfferForm(props: { e: MyTransportEvent; leg: Leg; driverKind: DriverKin
       departLocation: place.trim() || null,
       notes: notes.trim() || null,
     };
-    const ok = await props.save(key, () => api<MyTransport>(`/api/transport/my/${encodeURIComponent(e.event.id)}/offer`, { method: "POST", body }), "Thanks! A mentor will approve your car before others can join.");
+    const before = new Set(e.myCars.map((c) => c.id));
+    const ok = await props.save(
+      key,
+      () => api<MyTransport>(`/api/transport/my/${encodeURIComponent(e.event.id)}/offer`, { method: "POST", body }),
+      (d) => {
+        const mine = d.events.find((x) => x.event.id === e.event.id)?.myCars ?? [];
+        const added = mine.find((c) => !before.has(c.id));
+        const pending = added ? added.status === "pending_approval" : needsApproval;
+        return pending ? "Thanks! A mentor will approve your car before others can join." : "Thanks! Your car is open, so other students can pick it now.";
+      },
+    );
     if (ok) props.onDone();
   };
   const f = (n: string) => `${uid}-${n}`;
+  const phoneShown = `The phone number is shown to riders and mentors${parent ? " and on the parent page" : ""}.`;
   return (
     <form onSubmit={submit}>
       <h4 className="tr-offer-h">{car ? `Edit ${car.label}` : parent ? "Offer your family's car" : "Offer to drive"}</h4>
       {car ? (
-        <p className="hint">Changing the driver's name or phone needs a mentor's approval again. Seats can't go below the number of students already riding{minSeats ? ` (${minSeats})` : ""}.</p>
+        <p className="hint">
+          {needsApproval ? "Changing the driver's name or phone needs a mentor's approval again. " : ""}
+          {floor.seated > 0 ? `Seats can't go below the number of students already riding (${floor.seated}).` : "Keep at least 1 seat."}
+        </p>
       ) : (
-        <p className="hint">A mentor approves the car before other students can pick it. The phone number is shown to riders and mentors{parent ? " and on the parent page" : ""}.</p>
+        <p className="hint">
+          {needsApproval ? "A mentor approves the car before other students can pick it." : "Other students can pick the car as soon as you offer it."} {phoneShown}
+        </p>
       )}
       <div className="field">
         <label htmlFor={f("leg")}>Which way</label>
@@ -438,7 +502,7 @@ function OfferForm(props: { e: MyTransportEvent; leg: Leg; driverKind: DriverKin
       </div>
       <div className="field">
         <label htmlFor={f("cap")}>Seats for other students</label>
-        <input id={f("cap")} type="number" inputMode="numeric" min={minSeats} max={12} step={1} value={capacity} onChange={(ev) => setCapacity(ev.target.value)} required />
+        <input id={f("cap")} type="number" inputMode="numeric" min={floor.min} max={12} step={1} value={capacity} onChange={(ev) => setCapacity(ev.target.value)} required />
         <p className="hint">Don't count the driver{parent ? " or yourself" : ""}.</p>
       </div>
       {leg !== "from" && (
@@ -478,7 +542,10 @@ function OfferForm(props: { e: MyTransportEvent; leg: Leg; driverKind: DriverKin
   );
 }
 
-function MyCar({ e, car, closed, busy, save }: { e: MyTransportEvent; car: VehicleDto; closed: boolean; busy: string | null; save: Save }) {
+/** A car's status in fresh data (null when it's gone). */
+const carStatus = (d: MyTransport, eventId: string, carId: number) => d.events.find((x) => x.event.id === eventId)?.myCars.find((c) => c.id === carId)?.status ?? null;
+
+function MyCar({ e, car, closed, busy, save }: { e: MyTransportEvent; car: MyCarDto; closed: boolean; busy: string | null; save: Save }) {
   const [editing, setEditing] = useState(false);
   const key = `cancelcar:${car.id}`;
   const legs = LEGS.filter((l) => car.leg === l || car.leg === "both");
@@ -503,11 +570,11 @@ function MyCar({ e, car, closed, busy, save }: { e: MyTransportEvent; car: Vehic
       {car.status === "pending_approval" && <p className="note small">Waiting for a mentor to approve</p>}
       {legs.map((l) => {
         const riders = car.riders[l] ?? [];
-        const waiting = car.waitlist?.[l] ?? [];
+        const waiting = waitlistCount(car, l);
         return (
           <p key={l} className="small">
             <span className="muted">{LEG_LABELS[l]}:</span> {riders.length ? riders.map((r) => r.name).join(", ") : "no riders yet"} · {plural(car.seatsLeft[l], "seat")} left
-            {waiting.length > 0 && <> · {waiting.length} on the waiting list</>}
+            {waiting > 0 && <> · {waiting} on the waiting list</>}
           </p>
         );
       })}
@@ -532,7 +599,7 @@ function MyCar({ e, car, closed, busy, save }: { e: MyTransportEvent; car: Vehic
 }
 
 /** After the event starts, the student who offered a car logs its round-trip miles. */
-function MyMiles({ e, car, busy, save }: { e: MyTransportEvent; car: VehicleDto; busy: string | null; save: Save }) {
+function MyMiles({ e, car, busy, save }: { e: MyTransportEvent; car: MyCarDto; busy: string | null; save: Save }) {
   const uid = useId();
   const [draft, setDraft] = useState(car.miles == null ? "" : String(car.miles));
   const [problem, setProblem] = useState<string | null>(null);
