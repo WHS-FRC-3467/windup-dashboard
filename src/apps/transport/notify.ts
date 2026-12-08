@@ -6,7 +6,8 @@ import { SlackClient, type Block } from "../../slack/api";
 import { esc } from "../../slack/blocks";
 import { formatShort, formatWhen } from "../../lib/time";
 import { MODE_LABELS, type Leg } from "./types";
-import { managerEmailsWithGroups, modesOf, slackIdForEmail, type TEventRow, type VehicleRow } from "./db";
+import { queueDms } from "../../slack/outbox";
+import { managerEmailsWithGroups, modesOf, slackIdsForEmails, type TEventRow, type VehicleRow } from "./db";
 
 export const ACTION_MODE_PREFIX = "transport:mode:";
 export const ACTION_OFFER_PARENT = "transport:offer:parent";
@@ -21,7 +22,11 @@ export async function messagingOn(env: Env): Promise<boolean> {
   return (await getConfig(env)).transport.send_messages;
 }
 
-/** The only place Transport sends a Slack message. Does nothing while transport.send_messages is off. */
+/**
+ * Transport's send path, with dmQueue below: nothing else in Transport sends a Slack message, and
+ * both do nothing while transport.send_messages is off. This one sends now, for a single DM in
+ * answer to something one person did.
+ */
 export async function dm(env: Env, userId: string, text: string, blocks?: Block[]): Promise<boolean> {
   if (!(await messagingOn(env))) {
     console.log(`transport: send_messages is off; not DMing ${userId}`);
@@ -36,21 +41,52 @@ export async function dm(env: Env, userId: string, text: string, blocks?: Block[
   }
 }
 
-/** DM many users, one at a time (Slack rate limits). */
+export interface TransportDm {
+  userId: string;
+  text: string;
+  blocks?: Block[];
+}
+
+/**
+ * Queue DMs in the DM outbox (src/slack/outbox.ts), which sends them within a minute or two. For
+ * anything that may message several people: one D1 batch here instead of three subrequests per DM
+ * (#36). Does nothing while transport.send_messages is off. Returns how many were queued.
+ */
+export async function dmQueue(env: Env, dms: TransportDm[]): Promise<number> {
+  if (!dms.length) return 0;
+  if (!(await messagingOn(env))) {
+    console.log(`transport: send_messages is off; not DMing ${dms.length} people`);
+    return 0;
+  }
+  try {
+    return await queueDms(
+      env,
+      dms.map((d) => ({
+        userId: d.userId,
+        text: d.text.replace(/\*/g, ""),
+        blocks: d.blocks ?? [{ type: "section", text: { type: "mrkdwn", text: d.text } }],
+        meta: { kind: "transport" },
+      })),
+    );
+  } catch (e) {
+    console.error(`transport: could not queue ${dms.length} DMs`, e);
+    return 0;
+  }
+}
+
+/** The same DM to many users, each once, through the outbox. */
 export async function dmMany(env: Env, userIds: Iterable<string>, text: string, blocks?: Block[]): Promise<number> {
-  let n = 0;
-  for (const u of new Set(userIds)) if (await dm(env, u, text, blocks)) n++;
-  return n;
+  return dmQueue(
+    env,
+    [...new Set(userIds)].map((userId) => ({ userId, text, blocks })),
+  );
 }
 
 /** DM admins (on the list or through a Google Group) + coordinators who have a Slack account with the same email. */
 export async function dmManagers(env: Env, cfg: AppConfig, text: string, blocks?: Block[]): Promise<number> {
-  const ids: string[] = [];
-  for (const e of await managerEmailsWithGroups(env, cfg)) {
-    const id = await slackIdForEmail(env, e);
-    if (id) ids.push(id);
-  }
-  return dmMany(env, ids, text, blocks);
+  if (!(await messagingOn(env))) return 0; // before the lookups: admins through Google Groups can cost Google calls
+  const ids = await slackIdsForEmails(env, await managerEmailsWithGroups(env, cfg));
+  return dmMany(env, ids.values(), text, blocks);
 }
 
 export const legName = (leg: Leg) => (leg === "to" ? "getting there" : "getting home");

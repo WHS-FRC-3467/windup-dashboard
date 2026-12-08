@@ -19,7 +19,7 @@ import { esc } from "../../slack/blocks";
 import { formatShort, formatWhen } from "../../lib/time";
 import { DAY, logTransport, ruleOf, type TEventRow, type VehicleRow } from "./db";
 import { cancelVehicle, insertVehicle, staffEditedFields } from "./ops";
-import { dmMany, eventLine } from "./notify";
+import { dmMany, dmQueue, eventLine } from "./notify";
 
 export interface TransportSyncSummary {
   created: number;
@@ -141,12 +141,14 @@ async function moveTemplateBuses(env: Env, cfg: AppConfig, after: TEventRow, now
     await env.DB.prepare("SELECT * FROM transport_vehicles WHERE tevent_id = ?1 AND template_id IS NOT NULL AND status != 'cancelled'").bind(after.id).all<VehicleRow>()
   ).results;
   const newTimes: BusTimes = new Map();
+  const writes: D1PreparedStatement[] = [];
   for (const b of buses) {
     const t = templateTimes(cfg, b.template_id!, after);
     if (!t) continue;
     newTimes.set(b.id, t);
-    await env.DB.prepare("UPDATE transport_vehicles SET depart_at = ?2, return_at = ?3, updated_at = ?4 WHERE id = ?1").bind(b.id, t.depart_at, t.return_at, now).run();
+    writes.push(env.DB.prepare("UPDATE transport_vehicles SET depart_at = ?2, return_at = ?3, updated_at = ?4 WHERE id = ?1").bind(b.id, t.depart_at, t.return_at, now));
   }
+  if (writes.length) await env.DB.batch(writes); // one subrequest however many buses (#36)
   return { buses, newTimes };
 }
 
@@ -188,10 +190,13 @@ async function handleMove(env: Env, cfg: AppConfig, before: TEventRow, after: TE
   await logTransport(env, after.id, null, "event_moved", "system", { from: [before.start_at, before.end_at], to: [after.start_at, after.end_at] });
   if (!after.enabled) return;
   const byUser = await movedRideLines(env, cfg, after, buses, newTimes);
-  for (const [user, lines] of byUser) {
-    const extra = lines.length ? `\n${lines.join("\n")}` : "\nCheck that your ride still works with the new time.";
-    await dmMany(env, [user], `⏰ ${eventLine(cfg, after)} has moved (was ${formatWhen(cfg.timezone, before.start_at, before.end_at, !!before.all_day)}).${extra}`);
-  }
+  await dmQueue(
+    env,
+    [...byUser].map(([userId, lines]) => {
+      const extra = lines.length ? `\n${lines.join("\n")}` : "\nCheck that your ride still works with the new time.";
+      return { userId, text: `⏰ ${eventLine(cfg, after)} has moved (was ${formatWhen(cfg.timezone, before.start_at, before.end_at, !!before.all_day)}).${extra}` };
+    }),
+  );
 }
 
 /**
@@ -212,15 +217,15 @@ async function handleReinstate(env: Env, cfg: AppConfig, before: TEventRow, afte
   // The same people cancelTEvent told.
   const users = new Set([...(await riderIds(env, after.id)), ...lines.keys()]);
   const back = `✅ ${eventLine(cfg, after)} is back on, and your transport sign-up still stands.`;
-  for (const user of users) {
-    if (!moved) {
-      await dmMany(env, [user], back);
-      continue;
-    }
-    const mine = lines.get(user) ?? [];
-    const extra = mine.length ? `\n${mine.join("\n")}` : "\nCheck that your ride still works with the new time.";
-    await dmMany(env, [user], `${back} It has moved (was ${formatWhen(cfg.timezone, before.start_at, before.end_at, !!before.all_day)}).${extra}`);
-  }
+  await dmQueue(
+    env,
+    [...users].map((userId) => {
+      if (!moved) return { userId, text: back };
+      const mine = lines.get(userId) ?? [];
+      const extra = mine.length ? `\n${mine.join("\n")}` : "\nCheck that your ride still works with the new time.";
+      return { userId, text: `${back} It has moved (was ${formatWhen(cfg.timezone, before.start_at, before.end_at, !!before.all_day)}).${extra}` };
+    }),
+  );
 }
 
 export async function syncTransport(env: Env, cfg: AppConfig, now: number): Promise<TransportSyncSummary> {

@@ -19,8 +19,10 @@ Staff sign in with Google as **admin** or **mentor** (email lists `access.admins
 members of the Google Workspace groups in `access.admin_groups` / `access.mentor_groups`); **students sign
 in with Slack** and see only their own data. Apps are switched on/off with `hub.apps.<id>.enabled` (Transport is off until switched on).
 **Transport never sends a Slack message while `transport.send_messages` is false** (the default):
-`dm()` in `src/apps/transport/notify.ts` is its only send path and checks it, and the message jobs
-are skipped. Keep any new Transport message going through `dm()`. "A ride implies attending"
+`dm()` and `dmQueue()` in `src/apps/transport/notify.ts` are its only send paths and both check it, and the
+message jobs are skipped. Keep any new Transport message going through them: `dm()` sends one DM now,
+in answer to something one person did; `dmQueue()` / `dmMany()` put DMs for several people in the DM
+outbox (`src/slack/outbox.ts`), so a job or request stays under the 50-subrequest limit. "A ride implies attending"
 (`src/apps/transport/attend.ts`) also does nothing while messages are off, because recording an RSVP
 updates the Slack post and may DM a slip prompt.
 **Purchases talks to vendor websites only through `vendorFetch()`** in
