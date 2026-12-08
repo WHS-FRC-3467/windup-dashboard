@@ -217,7 +217,7 @@ const spending = defineTool({
   name: "purchases_spending",
   title: "Season spending",
   description:
-    "This season's budget and spending in integer cents: spent (placed orders + paid reimbursements), committed (carts + approved reimbursements), pending approval, remaining, and breakdowns by tag, vendor, month and financial account (byAccount: money spent from each account; \"No account\" = not set yet).",
+    "This season's budget and spending in integer cents: spent (placed orders + paid reimbursements), committed (carts + approved reimbursements), pending approval, remaining, and breakdowns by tag, vendor, month and financial account (byAccount: money spent from each account; \"No account\" = not set yet). Spent includes awaitingReviewCents (awaitingReviewOrders orders still under Needs review, also per account), so say \"includes $X awaiting review\" when it is above 0.",
   input: z.object({}),
   access: "read",
   async run(ctx) {
