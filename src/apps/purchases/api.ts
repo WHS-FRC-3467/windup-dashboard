@@ -41,7 +41,6 @@ import {
 import {
   addFile,
   addShipment,
-  applyRecheck,
   cancelItem,
   createPastOrder,
   createReimbursement,
@@ -63,6 +62,8 @@ import {
   patchTag,
   placeOrder,
   receive,
+  RECHECK_NOW_MAX,
+  recheckItems,
   SHIPMENT_STATUSES,
   unapproveItem,
   undoPlaceOrder,
@@ -70,7 +71,7 @@ import {
   updateShipment,
   withdrawRequest,
 } from "./ops";
-import { lookupUrl, productFor, recheck, searchVendor, vendorList } from "./vendors/index";
+import { lookupUrl, productFor, searchVendor, vendorList } from "./vendors/index";
 import { vendorByKey } from "./vendors/sites";
 import { spendingFor } from "./spending";
 import { attachOrderFile, readUpload, receiptsEnabled, uploadReceipt } from "./files";
@@ -344,10 +345,13 @@ for (const p of ["/requests/:id/decide", "/requests/:id/tags", "/items/*", "/ord
   purchasesApi.on(["POST", "PATCH", "DELETE", "PUT"], p, adminOnly);
 }
 
-async function recheckItems(c: C, items: ItemRow[]): Promise<void> {
-  const cfg = c.get("cfg");
-  // One product lookup per distinct product (the cache dedupes the rest).
-  for (const i of items) await applyRecheck(c.env, i.id, await recheck(c.env, cfg, i));
+/**
+ * Re-check price and stock now, at most RECHECK_NOW_MAX vendor lookups (#36: subrequest budget).
+ * Items over the cap are marked due and the cron re-check (purchases-recheck) takes them first,
+ * a few minutes later.
+ */
+async function recheckNow(c: C, items: ItemRow[]): Promise<void> {
+  await recheckItems(c.env, c.get("cfg"), items, RECHECK_NOW_MAX);
 }
 
 const reqDto = async (c: C, id: string): Promise<RequestDto> => (await getRequestDto(c.env, id, c.get("actor")))!;
@@ -364,8 +368,9 @@ purchasesApi.post("/requests/:id/decide", async (c) => {
   const ids = await decideRequest(c.env, c.get("actor"), c.req.param("id"), decision, note);
   await adminAudit(c, `request.${decision}`, { request: c.req.param("id"), items: ids.length, ...(qtyChanges.length ? { quantities: qtyChanges } : {}) });
   if (decision === "approve") {
-    const items = (await Promise.all(ids.map((id) => getItemRow(c.env, id)))).filter((x): x is ItemRow => !!x);
-    await later(c, recheckItems(c, items));
+    // One read for all the approved items, in request order.
+    const { results } = await c.env.DB.prepare("SELECT * FROM purchase_items WHERE id IN (SELECT value FROM json_each(?1)) ORDER BY rowid").bind(JSON.stringify(ids)).all<ItemRow>();
+    await later(c, recheckNow(c, results));
   }
   return c.json(await reqDto(c, c.req.param("id")));
 });
@@ -374,7 +379,7 @@ purchasesApi.post("/items/:id/decide", async (c) => {
   const { decision, note, qty } = await jsonBody(c as any, DecideZ);
   const item = await decideItem(c.env, c.get("actor"), c.req.param("id"), decision, note, qty);
   await adminAudit(c, `item.${decision}`, { item: item.id, request: item.request_id });
-  if (decision === "approve") await later(c, recheckItems(c, [item]));
+  if (decision === "approve") await later(c, recheckNow(c, [item]));
   return c.json(await reqDto(c, item.request_id));
 });
 
@@ -394,7 +399,7 @@ purchasesApi.post("/items/:id/cancel", async (c) => {
 purchasesApi.post("/items/:id/recheck", async (c) => {
   const item = await getItemRow(c.env, c.req.param("id"));
   if (!item) throw notFound("Item not found.");
-  await recheckItems(c, [item]);
+  await recheckNow(c, [item]);
   return c.json(await reqDto(c, item.request_id));
 });
 
@@ -406,8 +411,11 @@ purchasesApi.post("/orders/past", async (c) => {
 });
 
 purchasesApi.post("/orders/:id/recheck", async (c) => {
-  const { results } = await c.env.DB.prepare("SELECT * FROM purchase_items WHERE order_id = ?1 AND status = 'in_cart'").bind(c.req.param("id")).all<ItemRow>();
-  await recheckItems(c, results);
+  // Least recently checked first, so pressing it again moves on to the rest of a big cart.
+  const { results } = await c.env.DB.prepare("SELECT * FROM purchase_items WHERE order_id = ?1 AND status = 'in_cart' ORDER BY COALESCE(checked_at, 0), rowid")
+    .bind(c.req.param("id"))
+    .all<ItemRow>();
+  await recheckNow(c, results);
   return c.json(await ordDto(c, c.req.param("id")));
 });
 

@@ -28,7 +28,7 @@ import {
   type OrderRow,
 } from "./db";
 import { resolveVendor, vendorByKey } from "./vendors/sites";
-import { productFor } from "./vendors/index";
+import { productFor, recheck } from "./vendors/index";
 
 const MAX_ITEMS = 50;
 const MAX_CENTS = 100_000_000; // $1,000,000
@@ -501,16 +501,51 @@ export async function cancelItem(env: Env, actor: Actor, itemId: string, note?: 
   return (await getItemRow(env, itemId))!;
 }
 
-/** Store a fresh price/stock reading on an item. */
-export async function applyRecheck(env: Env, itemId: string, r: { priceCents: number | null; inStock: boolean | null } | null): Promise<void> {
-  const now = Date.now();
-  if (!r) {
-    await env.DB.prepare("UPDATE purchase_items SET checked_at = ?2 WHERE id = ?1").bind(itemId, now).run();
-    return;
+type Reading = { priceCents: number | null; inStock: boolean | null } | null;
+
+/** The statement storing a fresh price/stock reading on an item (null: couldn't read; only the time moves). */
+function recheckStmt(env: Env, itemId: string, r: Reading, now: number): D1PreparedStatement {
+  if (!r) return env.DB.prepare("UPDATE purchase_items SET checked_at = ?2 WHERE id = ?1").bind(itemId, now);
+  return env.DB.prepare("UPDATE purchase_items SET in_stock_now = ?2, price_now_cents = ?3, checked_at = ?4 WHERE id = ?1").bind(itemId, r.inStock === null ? null : r.inStock ? 1 : 0, r.priceCents, now);
+}
+
+/**
+ * Vendor lookups one dashboard action may make while re-checking prices (#36). Each costs about
+ * 5 subrequests (cache read, rate-limit read and write, the fetch, cache write), and the free plan
+ * allows 50 per invocation, the route's own work included. The rest are marked due (no
+ * `checked_at`) and the cron re-check takes them first, a few minutes later (jobs.ts).
+ */
+export const RECHECK_NOW_MAX = 3;
+
+/**
+ * Re-check price and stock of `items`, in order, asking vendors about at most `maxLookups`
+ * different products; items of stores we can't read cost nothing and are always stamped. All
+ * readings are written in one D1 batch. Returns the ids left un-checked (over the cap) and how
+ * many vendor lookups were made.
+ */
+export async function recheckItems(env: Env, cfg: AppConfig | undefined, items: ItemRow[], maxLookups: number): Promise<{ skipped: string[]; lookups: number }> {
+  const readings = new Map<string, Reading>();
+  const stmts: D1PreparedStatement[] = [];
+  const skipped: string[] = [];
+  for (const i of items) {
+    let r: Reading = null;
+    if (vendorByKey(i.vendor_key)) {
+      const key = JSON.stringify([i.vendor_key, i.handle, i.variant_id, i.sku, i.url]);
+      if (readings.has(key)) r = readings.get(key)!;
+      else if (readings.size >= maxLookups) {
+        skipped.push(i.id);
+        continue;
+      } else {
+        r = await recheck(env, cfg, i);
+        readings.set(key, r);
+      }
+    }
+    stmts.push(recheckStmt(env, i.id, r, Date.now()));
   }
-  await env.DB.prepare("UPDATE purchase_items SET in_stock_now = ?2, price_now_cents = ?3, checked_at = ?4 WHERE id = ?1")
-    .bind(itemId, r.inStock === null ? null : r.inStock ? 1 : 0, r.priceCents, now)
-    .run();
+  // No reading time = due: the cron re-check takes these first.
+  if (skipped.length) stmts.push(env.DB.prepare("UPDATE purchase_items SET checked_at = NULL WHERE id IN (SELECT value FROM json_each(?1))").bind(JSON.stringify(skipped)));
+  await batch(env, stmts);
+  return { skipped, lookups: readings.size };
 }
 
 // ---------------------------------------------------------------------------

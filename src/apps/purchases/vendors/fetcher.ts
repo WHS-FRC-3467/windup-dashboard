@@ -63,8 +63,8 @@ export async function hostAvailable(env: Env, host: string, now = Date.now()): P
   return !row || row.breaker_until <= now;
 }
 
-/** Take one request from the host's budget, or throw VendorBusy. */
-export async function takeToken(env: Env, cfg: AppConfig | undefined, host: string, now = Date.now()): Promise<void> {
+/** Take one request from the host's budget, or throw VendorBusy. Returns the host's breaker level. */
+export async function takeToken(env: Env, cfg: AppConfig | undefined, host: string, now = Date.now()): Promise<number> {
   const { perMinute, perDay } = limits(cfg);
   const g = await guardRow(env, host, now, perMinute);
   if (g.breaker_until > now) throw new VendorBusy(host, "breaker", g.breaker_until);
@@ -76,6 +76,7 @@ export async function takeToken(env: Env, cfg: AppConfig | undefined, host: stri
   await env.DB.prepare("UPDATE purchase_fetch_guard SET tokens = ?2, refilled_at = ?3, day = ?4, day_count = ?5 WHERE host = ?1")
     .bind(host, tokens - 1, now, day, dayCount + 1)
     .run();
+  return g.breaker_level;
 }
 
 function retryAfterMs(res: Response | null, now: number): number {
@@ -130,7 +131,7 @@ export interface VendorFetchOptions {
 export async function vendorFetch(env: Env, cfg: AppConfig | undefined, url: string, opts: VendorFetchOptions): Promise<{ status: number; text: string; contentType: string }> {
   const host = new URL(url).hostname.toLowerCase();
   const now = opts.now ?? Date.now();
-  await takeToken(env, cfg, host, now);
+  const breakerLevel = await takeToken(env, cfg, host, now);
   let res: Response;
   try {
     res = await fetch(url, {
@@ -155,7 +156,8 @@ export async function vendorFetch(env: Env, cfg: AppConfig | undefined, url: str
     await tripBreaker(env, host, "bot check page", res, now);
     throw new VendorError(host, res.status, "bot check page");
   }
-  if (res.status < 400) await resetBreaker(env, host);
+  // Only when there is a level to reset: saves a D1 call per fetch (#36).
+  if (res.status < 400 && breakerLevel > 0) await resetBreaker(env, host);
   // Redirects: callers that care read Location via the header-less status (we don't follow them).
   if (res.status >= 300 && res.status < 400) return { status: res.status, text: res.headers.get("location") ?? "", contentType };
   return { status: res.status, text, contentType };
@@ -215,4 +217,17 @@ export async function cached<T>(
 /** Remove old cache rows (daily job). */
 export async function purgeVendorCache(env: Env, now = Date.now()): Promise<void> {
   await env.DB.prepare("DELETE FROM purchase_vendor_cache WHERE fetched_at < ?1").bind(now - 7 * 86_400_000).run();
+}
+
+/** How long an unused host's rate-limit row is kept. */
+export const GUARD_KEEP_MS = 30 * 86_400_000;
+
+/**
+ * Remove old purchase_fetch_guard rows (daily job, #42). A host asked in the last 30 days keeps
+ * its row (today's count for the daily cap, its tokens, its breaker level), and so does one we
+ * are still backing off from. An older row counts nothing for today, its tokens would be full
+ * again, and a missing row reads as "available" and is recreated on the next request.
+ */
+export async function purgeFetchGuard(env: Env, now = Date.now()): Promise<void> {
+  await env.DB.prepare("DELETE FROM purchase_fetch_guard WHERE refilled_at < ?1 AND breaker_until <= ?2").bind(now - GUARD_KEEP_MS, now).run();
 }
