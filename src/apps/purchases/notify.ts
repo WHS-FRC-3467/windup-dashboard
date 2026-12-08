@@ -62,12 +62,27 @@ const HEADLINE: Record<RequesterNews, string> = {
 /** Items listed in one DM; the rest are counted. */
 const MAX_LINES = 10;
 
-interface NewsRow {
-  id: string;
+/** What a requester DM says about one item. */
+export interface NewsItem {
   name: string;
   qty: number;
   requested_qty: number | null;
   decision_note: string | null;
+}
+
+/** The text of one requester DM (mrkdwn). Also used by Settings → "Send test DMs" (src/slack/testDm.ts). */
+export function requesterText(news: RequesterNews, items: NewsItem[], link: string): string {
+  const lines = items.slice(0, MAX_LINES).map((i) => {
+    const asked = news === "approved" && i.requested_qty != null && i.requested_qty !== i.qty ? ` (you asked for ${i.requested_qty})` : "";
+    const note = news === "denied" && i.decision_note ? `: ${esc(i.decision_note)}` : "";
+    return `• ${i.qty} × ${esc(i.name)}${asked}${note}`;
+  });
+  if (items.length > MAX_LINES) lines.push(`…and ${items.length - MAX_LINES} more`);
+  return `${HEADLINE[news]}\n${lines.join("\n")}\n<${link}|See your requests>`;
+}
+
+interface NewsRow extends NewsItem {
+  id: string;
   request_id: string;
   requester_kind: "slack" | "google";
   requester_id: string;
@@ -116,15 +131,9 @@ export async function notifyRequesters(env: Env, actor: Actor, itemIds: string[]
     const base = env.PUBLIC_BASE_URL.replace(/\/+$/, "");
     const dms: PurchaseDm[] = [];
     for (const [userId, items] of perUser) {
-      const lines = items.slice(0, MAX_LINES).map((i) => {
-        const asked = news === "approved" && i.requested_qty != null && i.requested_qty !== i.qty ? ` (you asked for ${i.requested_qty})` : "";
-        const note = news === "denied" && i.decision_note ? `: ${esc(i.decision_note)}` : "";
-        return `• ${i.qty} × ${esc(i.name)}${asked}${note}`;
-      });
-      if (items.length > MAX_LINES) lines.push(`…and ${items.length - MAX_LINES} more`);
       const requests = [...new Set(items.map((i) => i.request_id))];
       const link = requests.length === 1 ? `${base}/purchases/my?request=${requests[0]}` : `${base}/purchases/my`;
-      dms.push({ userId, text: `${HEADLINE[news]}\n${lines.join("\n")}\n<${link}|See your requests>` });
+      dms.push({ userId, text: requesterText(news, items, link) });
     }
     return await dmQueue(env, dms);
   } catch (e) {

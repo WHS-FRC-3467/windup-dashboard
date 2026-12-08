@@ -10,7 +10,8 @@ import { previewMatches } from "../jobs/preview";
 import { SlackClient } from "../slack/api";
 import { ApiError, jsonBody } from "./http";
 import { commitConfig } from "./github";
-import type { ConfigResponse, ConfigSaveResponse, SlackMeta } from "./types";
+import type { ConfigResponse, ConfigSaveResponse, SlackMeta, TestDmSettings } from "./types";
+import { getTestRecipient, sendTestDms, setTestRecipient, SLACK_USER_ID } from "../slack/testDm";
 
 export const configRoutes = new Hono<AppEnv>();
 // requireAdmin is applied per route: this router is mounted at the /api root.
@@ -38,6 +39,25 @@ configRoutes.post("/config/groups/test", requireAdmin, async (c) => {
   const { email } = await jsonBody(c, z.object({ email: z.string().trim().email().max(200) }));
   const result = await testGroupAccess(c.env, await getConfig(c.env), email);
   await audit(c.env, c.get("user")!.email, "groups_test", { email: result.email, role: result.role });
+  return c.json(result);
+});
+
+// Settings → "Slack test messages". The recipient is kept in D1 only (never in the config YAML).
+const testDmSettings = async (env: AppEnv["Bindings"]): Promise<TestDmSettings> => ({ recipient: await getTestRecipient(env) });
+
+configRoutes.get("/config/test-dm", requireAdmin, async (c) => c.json(await testDmSettings(c.env)));
+
+configRoutes.put("/config/test-dm", requireAdmin, async (c) => {
+  const { userId } = await jsonBody(c, z.object({ userId: z.string().trim().toUpperCase().regex(SLACK_USER_ID, "That isn't a Slack member id (it looks like U012AB3CD).").nullable() }));
+  await setTestRecipient(c.env, userId, c.get("user")!.email);
+  // The id itself stays out of the audit log's detail: it is private.
+  await audit(c.env, c.get("user")!.email, "test_dm_recipient", { set: userId !== null });
+  return c.json(await testDmSettings(c.env));
+});
+
+configRoutes.post("/config/test-dm", requireAdmin, async (c) => {
+  const result = await sendTestDms(c.env);
+  await audit(c.env, c.get("user")!.email, "test_dm_send", { ok: result.ok, queued: result.queued, ...(result.error ? { error: result.error } : {}) });
   return c.json(result);
 });
 
