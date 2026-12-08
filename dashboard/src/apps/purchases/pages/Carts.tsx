@@ -4,7 +4,8 @@ import { api, errorMessage } from "../../../api";
 import { ErrorBox, Loading, PageHeader, useApi, useFlash } from "../../../components";
 import { dayStart, relative } from "../../../format";
 import { centsToInput, money, parseDollars, plural, todayIso } from "../logic";
-import { AccountSelect, API, FlagBadges, ItemName, MoneyField, StockBadge, TagList, WithMeta, Modal } from "../shared";
+import { AccountSelect, API, AskedFor, FlagBadges, ItemName, MoneyField, StockBadge, TagList, WithMeta, Modal } from "../shared";
+import { QtyInputs, qtyChanges } from "../QtyInputs";
 
 type Flash = (tone: "good" | "bad" | "warn", text: string) => void;
 
@@ -96,7 +97,9 @@ function CartCard({ o, meta, onChange, onPlaced, flash, reload }: { o: OrderDto;
     setBusy(true);
     try {
       onChange(await api<OrderDto>(`${API}/orders/${id}/recheck`, { method: "POST", body: {} }));
-      flash("good", `Re-checked ${o.vendorName} prices and stock.`);
+      // The server asks the vendor about a few products per press (RECHECK_NOW_MAX in ops.ts) and
+      // leaves the rest of a big cart to the cron re-check, a few minutes later.
+      flash("good", o.items.length > 3 ? `Re-checked the first ${o.vendorName} items. The rest update on their own in a few minutes.` : `Re-checked ${o.vendorName} prices and stock.`);
     } catch (e) {
       flash("bad", errorMessage(e));
     } finally {
@@ -222,6 +225,7 @@ function CartCard({ o, meta, onChange, onPlaced, flash, reload }: { o: OrderDto;
                 </td>
                 <td data-label="Qty" className="num">
                   {i.qty}
+                  <AskedFor i={i} />
                 </td>
                 <td data-label="Each" className="num">
                   {money(i.unitPriceCents)}
@@ -268,13 +272,15 @@ function CartCard({ o, meta, onChange, onPlaced, flash, reload }: { o: OrderDto;
   );
 }
 
-/** The "Mark ordered" popup: which account pays, then the order number and real amounts. */
+/** The "Mark ordered" popup: which account pays, then the order number, quantities and real amounts. */
 function PlaceOrderForm({ o, accounts, onCancel, onPlaced }: { o: OrderDto; accounts: string[]; onCancel: () => void; onPlaced: () => void }) {
   const uid = useId();
   const [account, setAccount] = useState("");
   const [orderNo, setOrderNo] = useState("");
   const [date, setDate] = useState(todayIso());
-  const [subtotal, setSubtotal] = useState(centsToInput(o.estimatedCents));
+  const [qtys, setQtys] = useState<Record<string, string>>({});
+  // The subtotal follows the estimate (with changed quantities) until it is typed in.
+  const [typedSubtotal, setTypedSubtotal] = useState<string | null>(null);
   const [shipping, setShipping] = useState("");
   const [tax, setTax] = useState("");
   const [total, setTotal] = useState("");
@@ -285,6 +291,9 @@ function PlaceOrderForm({ o, accounts, onCancel, onPlaced }: { o: OrderDto; acco
   // still holds exactly these (another admin may approve or remove a part meanwhile).
   const [itemIds] = useState(() => o.items.filter((i) => i.status === "in_cart").map((i) => i.id));
 
+  const q = qtyChanges(o.items, qtys);
+  const estimate = o.items.reduce((n, i) => n + i.unitPriceCents * (q.qtyOf.get(i.id) ?? i.qty), 0);
+  const subtotal = typedSubtotal ?? centsToInput(estimate);
   const sub = parseDollars(subtotal);
   const ship = parseDollars(shipping);
   const tx = parseDollars(tax);
@@ -293,6 +302,7 @@ function PlaceOrderForm({ o, accounts, onCancel, onPlaced }: { o: OrderDto; acco
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (accounts.length && !account) return setProblem("Pick the account this order is paid from.");
+    if (q.problem) return setProblem(q.problem);
     for (const [label, raw, v] of [
       ["Subtotal", subtotal, sub],
       ["Shipping", shipping, ship],
@@ -312,6 +322,7 @@ function PlaceOrderForm({ o, accounts, onCancel, onPlaced }: { o: OrderDto; acco
       notes: notes.trim() || null,
       account: account || null,
       itemIds,
+      items: q.changes.length ? q.changes : undefined,
     };
     setBusy(true);
     setProblem(null);
@@ -337,7 +348,14 @@ function PlaceOrderForm({ o, accounts, onCancel, onPlaced }: { o: OrderDto; acco
               : "No accounts are set up yet. An admin can add them in Settings → Windup Purchases → Spending accounts."}
           </p>
         </div>
-        <p className="muted small">Use the real amounts from the store's receipt. Shipping and tax are spread over the items for the spending report.</p>
+        <p className="muted small">Use the real quantities and amounts from the store's receipt. Shipping and tax are spread over the items for the spending report.</p>
+        <QtyInputs
+          items={o.items}
+          values={qtys}
+          onChange={setQtys}
+          legend="Quantities ordered"
+          hint="Change a number if the order doesn't match the cart (sold in packs, not enough in stock…). To leave a part out, close this and Remove it from the cart."
+        />
         <div className="grid-2">
           <div className="field">
             <label htmlFor={`${uid}-no`}>Order number</label>
@@ -349,7 +367,7 @@ function PlaceOrderForm({ o, accounts, onCancel, onPlaced }: { o: OrderDto; acco
           </div>
         </div>
         <div className="pu-money-grid">
-          <MoneyField label="Subtotal ($)" value={subtotal} onChange={setSubtotal} hint={`Estimate ${money(o.estimatedCents)}`} />
+          <MoneyField label="Subtotal ($)" value={subtotal} onChange={setTypedSubtotal} hint={`Estimate ${money(estimate)}`} />
           <MoneyField label="Shipping ($)" value={shipping} onChange={setShipping} />
           <MoneyField label="Tax ($)" value={tax} onChange={setTax} />
           <MoneyField label="Total ($)" value={total} onChange={setTotal} placeholder={centsToInput(computed)} hint="Blank = subtotal + shipping + tax" />

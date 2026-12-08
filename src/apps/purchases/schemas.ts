@@ -42,12 +42,28 @@ export const RequestZ = z.object({
 
 export const DecideZ = z.object({ decision: z.enum(["approve", "deny"]), note: OptText(500), qty: z.number().int().min(1).max(10_000).optional() });
 
+/** "Approve all" on a request: optionally the quantities edited on the page, per pending item. */
+export const DecideAllZ = z.object({
+  decision: z.enum(["approve", "deny"]),
+  note: OptText(500),
+  items: z
+    .array(z.object({ id: z.string().min(1).max(40), qty: z.number().int().min(1).max(10_000) }))
+    .max(50)
+    .optional(),
+});
+
 export const AccountZ = z
   .string()
   .max(40)
   .nullable()
   .optional()
   .describe("Financial account paying for it: one of the account names from purchases_list_vendors (e.g. \"WHS\"). Leave it out unless the email or the person says which; never guess. A mentor sets it later.");
+
+/** Most quantity an order line may have (matches recorded orders and receiving). */
+export const MAX_LINE_QTY = 100_000;
+
+export const QtyChangeZ = z.object({ id: z.string().min(1).max(40), qty: z.number().int().min(1).max(MAX_LINE_QTY) });
+export const QtyChangesZ = z.array(QtyChangeZ).min(1).max(200);
 
 export const PlaceZ = z.object({
   vendorOrderNo: OptText(80).describe("The vendor's order number, as printed on the confirmation."),
@@ -58,6 +74,7 @@ export const PlaceZ = z.object({
   totalCents: OptCents.describe("Order total in integer cents. Leave out to add subtotal + shipping + tax."),
   notes: OptText(2000).describe("Short note for mentors (optional)."),
   account: AccountZ,
+  items: QtyChangesZ.optional(),
 });
 
 /** The dashboard's "Mark ordered": PlaceZ plus the in-cart items the admin was shown (see placeOrder). */

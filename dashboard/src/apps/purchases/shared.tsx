@@ -1,6 +1,6 @@
 /** Small pieces shared by the Windup Purchases pages. */
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 import type {
   ItemDto,
   ItemStatus,
@@ -422,6 +422,12 @@ export function ItemName({ i, showVendor = true }: { i: ItemDto; showVendor?: bo
   );
 }
 
+/** "asked for 3" under a quantity an admin changed since the request (approval or the real order). */
+export function AskedFor({ i }: { i: Pick<ItemDto, "requestedQty" | "qty"> }) {
+  if (i.requestedQty === null || i.requestedQty === i.qty) return null;
+  return <span className="muted small block pu-asked">asked for {i.requestedQty}</span>;
+}
+
 /** Read-only items table for My requests. */
 export function ItemsTable({ items }: { items: ItemDto[] }) {
   return (
@@ -450,6 +456,7 @@ export function ItemsTable({ items }: { items: ItemDto[] }) {
               </td>
               <td data-label="Qty" className="num">
                 {i.qty}
+                <AskedFor i={i} />
               </td>
               <td data-label="Each" className="num">
                 {money(i.unitPriceCents)}

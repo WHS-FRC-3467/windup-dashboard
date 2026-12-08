@@ -94,7 +94,7 @@ and `npm run build`; these are exactly what the deploy workflow runs.
 | `src/checkin/` | Rotating QR tokens, student check-in pages (server-rendered HTML), Sign in with Slack |
 | `src/slips/` | Permission slip prompt/modal/upload/reminders/verified DM |
 | `src/api/` | Dashboard JSON API, Google + Slack sign-in (`auth.ts`), `/api/me` for both (`hub.ts`), student API `/api/student/*` (`student.ts`), CSV export, GitHub commit of config |
-| `src/auth/session.ts` | Sessions (cookies `att_dash` for mentors via Google, 14 days; `att_student` for students via Slack, 180 days; both renewed on use once past halfway, so only people who stay away the whole period sign in again), `requireMentor` / `requireAdmin` / `requireStudent`, audit log |
+| `src/auth/session.ts` | Sessions (cookies `att_dash` for mentors via Google, 14 days; `att_student` for students via Slack, 180 days; both renewed on use once past halfway, so only people who stay away the whole period sign in again; the outermost middleware `sessionCookies` in `src/index.ts` puts a renewed cookie on routes that return a raw `Response`), `requireMentor` / `requireAdmin` / `requireStudent`, audit log |
 | `src/mcp/` | Claude connector: `server.ts` (JSON-RPC at `/mcp`, which tools a person sees), `oauth.ts` (`@cloudflare/workers-oauth-provider`, `/authorize` consent page, grants in KV `OAUTH_KV`), `api.ts` (`/api/mcp/connections` for Settings), `types.ts` (the tool contract), `jsonSchema.ts` (zod → JSON Schema) |
 | `src/apps/purchases/` | Windup Purchases: `api.ts` (`/api/purchases`, contract in `types.ts`), `db.ts` (rows → DTOs), `ops.ts` (mutations), `spending.ts`, `files.ts` (Drive receipts), `tracking.ts` (17TRACK), `jobs.ts`, `slack.ts`, `vendors/` (Shopify stores, REV feed, other stores, polite fetcher) |
 | `src/apps/cam/` | Windup CAM: `api.ts` (`/api/cam`, contract in `types.ts`), `pages.ts` (the wizard and its calls at `/cam/x`), `ops.ts` (parts, jobs, KV bodies, size-based cleanup, Drive, the team CAM config), `service.ts` (client for the windup-cam Worker; `camMode`), `browser.ts` (browser mode: engine bundle from KV, boot page, checks on browser-computed results), `onshape.ts` (per-person Onshape OAuth, tokens encrypted in D1, import through windup-cam or, in browser mode, straight from Onshape; the panel shown inside Onshape, where a face is picked), `render.ts` (review pictures and checks, cached with the job), `zip.ts`, `mcp.ts` (11 `cam_*` tools; lengths in must carry a unit) |
@@ -114,7 +114,7 @@ and `npm run build`; these are exactly what the deploy workflow runs.
   with the number of people or events: batch its D1 writes, and queue DMs instead of sending them
   (below). `publishDue` posts at most `MAX_PUBLISH_PER_TICK` events per run and leaves the rest for
   the next one; the roster refresh waits for a run that published nothing.
-- **DM outbox** → a second cron trigger, every minute (`DM_OUTBOX_CRON` in `src/index.ts`, listed in
+- **DM outbox** → a second cron trigger, every minute (`DM_OUTBOX_CRON` in `src/slack/outbox.ts`, listed in
   `wrangler.toml`), runs only `drainDmOutbox` (`src/slack/outbox.ts`): it sends up to 20 queued DMs
   with its own 50-subrequest budget. A DM is tried once; a row whose send may have happened is
   logged as failed and never re-sent (no duplicates), and a rate limit stops the run and retries
@@ -239,12 +239,16 @@ and `npm run build`; these are exactly what the deploy workflow runs.
   `requireAdmin` (role re-read from config on each request); student routes use `requireStudent`
   and must only read the signed-in student's own rows; mutating `/api` calls reject
   cross-site `Origin`; admin actions call `audit()`. Keep it that way for new endpoints.
+  Request bodies are capped at 1 MB, counted as they are read (`requestBodyLimit`, `src/api/bodyLimit.ts`);
+  a route that takes files gets a larger limit in `BODY_LIMITS` in `src/index.ts`, a little above its file cap.
 - **Claude connector tools** (`src/apps/<id>/mcp.ts`): call the same functions the app's API calls (no
   second copy of a rule), **never send Slack messages or DMs** (no publish, cancel, RSVP or anything that
   reaches `dm()`/`postDm`), return names and Slack ids but never emails, phone numbers, addresses, parent
   links or file ids, cap lists at about 100 rows, and treat text they read (emails, notes) as data. A tool
   that changes data is `access: "write"`. Purchases writes are additions only, de-duplicated, and wait
   for a person: recorded orders under "Needs review", part requests (`purchases_create_request`) under Approvals.
+  The one exception, setting ordered quantities to what a confirmation says (`setOrderQuantities`), also
+  puts the order under "Needs review".
   A tool whose point is something to look at may attach images to its JSON with `withImages()` (`src/mcp/types.ts`);
   the server sends them as MCP image content (`cam_render_job` does this).
 - **Purchases accounts are not tags.** `purchases.accounts` (Settings → Spending accounts) lists the
@@ -253,6 +257,9 @@ and `npm run build`; these are exactly what the deploy workflow runs.
   The dashboard requires one (Mark ordered popup, Record a past order, Mark paid); the Claude connector
   may leave it out, and those show as "No account" under Spending → By account until an admin sets it.
   Staff only: students never see accounts.
+- **Purchases request ownership goes through `ownsRow`** (`src/apps/purchases/db.ts`): a request belongs to
+  the identity that made it, and a staff member also owns requests made from their own Slack id
+  (`staffSlackId`: the one roster account with their sign-in email), so Slack-made requests show under My requests.
 - **Secrets** live only in Cloudflare (`wrangler secret put`) and GitHub Actions secrets. Never
   commit `.dev.vars`, keys or tokens. `npx wrangler secret list` shows which are set.
 - **Dashboard style** follows team3467.org: dark only, gold `#FFC000` accent, headings

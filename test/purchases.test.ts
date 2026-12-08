@@ -16,8 +16,10 @@ import { purchasesApp } from "../src/apps/purchases/index";
 import { parseProduct, parseSuggest, variantInStock } from "../src/apps/purchases/vendors/shopify";
 import { parseRevFeed, revProducts, searchRevProducts, splitRevName } from "../src/apps/purchases/vendors/rev";
 import { parseProductPage, isPublicUrl, storeNameForHost } from "../src/apps/purchases/vendors/generic";
-import { cartPermalink, vendorByKey, vendorOfUrl, storeKey, historyUrl, VENDORS, vendorInfo } from "../src/apps/purchases/vendors/sites";
-import { vendorForSku } from "../dashboard/src/apps/purchases/logic";
+import { cartPermalink, vendorByKey, vendorOfUrl, storeKey, historyUrl, VENDORS, vendorInfo, canonicalVendorKey, resolveVendor } from "../src/apps/purchases/vendors/sites";
+import { createRequest, decideRequest } from "../src/apps/purchases/ops";
+import { findDuplicateOrder, findOrders, listOrders } from "../src/apps/purchases/db";
+import { qtyChanges, vendorForSku } from "../dashboard/src/apps/purchases/logic";
 import { takeToken, vendorFetch, VendorBusy, VendorError, cached, looksLikeChallenge } from "../src/apps/purchases/vendors/fetcher";
 import { productFor, searchVendor } from "../src/apps/purchases/vendors/index";
 import { allocate } from "../src/apps/purchases/spending";
@@ -98,6 +100,25 @@ describe("vendor parsing", () => {
     expect(isPublicUrl(new URL("https://www.homedepot.com/p/1"))).toBe(true);
     expect(storeNameForHost("www.homedepot.com")).toBe("Home Depot");
     expect(storeKey("Lowe's")).toBe("store:lowes");
+  });
+
+  it("gives a store one key however its name is spelled (#40)", () => {
+    for (const n of ["Amazon", "amazon", "Amazon.com", "amazon.com", "www.amazon.com", " AMAZON.COM "]) expect(storeKey(n)).toBe("store:amazon");
+    expect(storeKey("Home Depot")).toBe("store:home-depot");
+    expect(storeKey("homedepot.com")).toBe("store:homedepot");
+    expect(storeKey("McMaster-Carr")).toBe("store:mcmaster-carr");
+    expect(storeKey("digikey.net")).toBe("store:digikey");
+    expect(storeKey("bambulab.io")).toBe("store:bambulab");
+    // Nothing but a suffix or "www" is left alone rather than emptied.
+    expect(storeKey("com")).toBe("store:com");
+    expect(storeKey("www")).toBe("store:www");
+    expect(storeKey("")).toBe("store:other");
+    expect(canonicalVendorKey("wcp")).toBe("wcp");
+    expect(canonicalVendorKey("store:amazon-com")).toBe("store:amazon");
+    expect(canonicalVendorKey("Amazon.com")).toBe("store:amazon");
+    expect(canonicalVendorKey("store:amazon")).toBe("store:amazon");
+    // Supported vendors keep their fixed keys.
+    for (const v of VENDORS) expect(resolveVendor(v.key, "anything")?.key).toBe(v.key);
   });
 
   it("knows vendor links, history links and cart permalinks", () => {
@@ -248,6 +269,21 @@ describe("helpers", () => {
     expect(allocate(1000, [0, 0])).toEqual([500, 500]);
     expect(allocate(1099, [300, 700]).reduce((a, b) => a + b)).toBe(1099);
   });
+  it("reads typed ordered quantities: only changes are sent, bad boxes are reported", () => {
+    const items = [
+      { id: "a", name: "Kraken", qty: 2 },
+      { id: "b", name: "Vac", qty: 1 },
+      { id: "c", name: "Tape", qty: 5 },
+    ];
+    const ok = qtyChanges(items, { a: "3", b: "1" });
+    expect(ok).toMatchObject({ changes: [{ id: "a", qty: 3 }], problem: null });
+    expect(ok.qtyOf.get("a")).toBe(3);
+    expect(ok.qtyOf.has("c")).toBe(false);
+    expect(qtyChanges(items, { a: "", b: "1.5" }).problem).toMatch(/Kraken/);
+    expect(qtyChanges(items, { c: "0" }).problem).toMatch(/Tape/);
+    expect(qtyChanges(items, { c: "-2" }).changes).toEqual([]);
+  });
+
   it("derives request status", () => {
     expect(requestStatus([{ status: "pending" }, { status: "in_cart" }])).toBe("partly_approved");
     expect(requestStatus([{ status: "denied" }, { status: "in_cart" }])).toBe("approved");
@@ -439,6 +475,56 @@ describe("purchases API", () => {
     expect((await call("GET", `/requests/${r1.id}`, student)).data.status).toBe("received");
   });
 
+  it("admins change ordered quantities on a cart, while marking it ordered, and on a placed order", async () => {
+    const r = (await call("POST", "/requests", student, { newTags: ["Drivetrain"], items: [{ ...kraken, qty: 3 }, vac] })).data;
+    await call("POST", `/items/${r.items[0].id}/decide`, admin, { decision: "approve", qty: 4 }); // approved with a different qty
+    await call("POST", `/items/${r.items[1].id}/decide`, admin, { decision: "approve" });
+    const carts = (await call("GET", "/orders?view=carts", viewer)).data;
+    const wcp = carts.find((c: any) => c.vendorKey === "wcp");
+    const hd = carts.find((c: any) => c.vendorKey !== "wcp");
+    const k = r.items[0].id;
+    const v = r.items[1].id;
+    expect(wcp.items[0]).toMatchObject({ qty: 4, requestedQty: 3 });
+
+    // Only admins, only items of this order, whole numbers ≥ 1.
+    expect((await call("PATCH", `/orders/${wcp.id}/quantities`, viewer, { items: [{ id: k, qty: 2 }] })).status).toBe(403);
+    expect((await call("PATCH", `/orders/${wcp.id}/quantities`, admin, { items: [{ id: v, qty: 2 }] })).status).toBe(400);
+    expect((await call("PATCH", `/orders/${wcp.id}/quantities`, admin, { items: [{ id: k, qty: 0 }] })).status).toBe(400);
+    expect((await call("PATCH", `/orders/${wcp.id}/quantities`, admin, { items: [{ id: k, qty: 2 }, { id: k, qty: 3 }] })).status).toBe(400);
+
+    // On a cart: the estimate follows, and the request keeps what was asked for.
+    const c2 = (await call("PATCH", `/orders/${wcp.id}/quantities`, admin, { items: [{ id: k, qty: 2 }] })).data;
+    expect(c2.estimatedCents).toBe(21799 * 2);
+    expect(c2.items[0]).toMatchObject({ qty: 2, requestedQty: 3, status: "in_cart" });
+    expect(c2.needsReview).toBe(false);
+    const mine = (await call("GET", `/requests/${r.id}`, student)).data;
+    expect(mine.items[0]).toMatchObject({ qty: 2, requestedQty: 3 });
+
+    // Marking ordered with quantities: the estimated subtotal uses them.
+    const placed = (await call("POST", `/orders/${hd.id}/place`, admin, { account: "WHS", vendorOrderNo: "HD1", items: [{ id: v, qty: 2 }] })).data;
+    expect(placed).toMatchObject({ status: "ordered", subtotalCents: 4998 * 2, totalCents: 4998 * 2, needsReview: false });
+    expect(placed.items[0]).toMatchObject({ qty: 2, requestedQty: 1, status: "ordered" });
+
+    // On a placed order: lowering to what arrived closes it; raising it again reopens it.
+    await call("POST", `/orders/${hd.id}/receive`, admin, { items: [{ id: v, qty: 1 }] });
+    const lower = (await call("PATCH", `/orders/${hd.id}/quantities`, admin, { items: [{ id: v, qty: 1 }] })).data;
+    expect(lower.status).toBe("received");
+    expect(lower.items[0]).toMatchObject({ qty: 1, receivedQty: 1, status: "received", requestedQty: null }); // back to what was asked
+    expect(lower.totalCents).toBe(4998 * 2); // recorded amounts stay
+    const raise = (await call("PATCH", `/orders/${hd.id}/quantities`, admin, { items: [{ id: v, qty: 3 }] })).data;
+    expect(raise.status).toBe("ordered");
+    expect(raise.items[0]).toMatchObject({ qty: 3, receivedQty: 1, status: "ordered", requestedQty: 1 });
+
+    const log = await env.DB.prepare("SELECT detail FROM purchase_log WHERE entity_id = ?1 AND action = 'quantities_changed' ORDER BY id").bind(hd.id).all();
+    expect(log.results.map((l: any) => JSON.parse(l.detail).items[0])).toEqual([
+      { id: v, name: "Shop vac", from: 2, to: 1 },
+      { id: v, name: "Shop vac", from: 1, to: 3 },
+    ]);
+    // The order edit route ignores items.
+    const edited = (await call("PATCH", `/orders/${hd.id}`, admin, { notes: "x", items: [{ id: v, qty: 9 }] })).data;
+    expect(edited.items[0].qty).toBe(3);
+  });
+
   it("deny, withdraw, unapprove and cancel", async () => {
     const r = (await call("POST", "/requests", student, { items: [kraken, vac] })).data;
     await call("POST", `/items/${r.items[1].id}/decide`, admin, { decision: "deny", note: "we have one" });
@@ -501,6 +587,24 @@ describe("purchases API", () => {
     await call("POST", `/requests/${cartReq.id}/decide`, admin, { decision: "approve" });
     const cart = (await call("GET", "/orders?view=carts", viewer)).data[0];
     expect((await call("DELETE", `/orders/${cart.id}`, admin)).status).toBe(409);
+  });
+
+  it("Record a past order: one like an order already recorded is kept but goes under Needs review, saying which (#40)", async () => {
+    const lines = [{ name: "Zip ties", qty: 2, unitPriceCents: 999 }];
+    const first = (await call("POST", "/orders/past", admin, { account: "WHS", storeName: "Amazon.com", vendorOrderNo: "112-1", orderedOn: "2026-11-10", lines, received: false })).data;
+    expect(first.needsReview).toBe(false);
+    // Typed again without the order number, a day later, spelled "Amazon".
+    const again = (await call("POST", "/orders/past", admin, { account: "WHS", storeName: "Amazon", orderedOn: "2026-11-11", lines, received: false, notes: "From the receipt" })).data;
+    expect(again).toMatchObject({ vendorKey: "store:amazon", needsReview: true, status: "ordered" });
+    expect(again.notes).toBe(`Possible duplicate: same vendor and total ($19.98) as Amazon.com order 112-1 placed 2026-11-10 (${first.id}). If it is the same order, delete this one.\nFrom the receipt`);
+    expect((await call("GET", "/orders?view=review", viewer)).data.map((o: any) => o.id)).toEqual([again.id]);
+    // An exact repeat by order number is still recorded as before (the dashboard doesn't refuse it), and flagged.
+    const third = (await call("POST", "/orders/past", admin, { account: "WHS", storeName: "amazon", vendorOrderNo: "#112-1", orderedOn: "2026-11-10", lines, received: false })).data;
+    expect(third.needsReview).toBe(true);
+    // A cancelled order is not counted as a twin.
+    await env.DB.prepare("UPDATE purchase_orders SET status = 'cancelled' WHERE id IN (?1, ?2, ?3)").bind(first.id, again.id, third.id).run();
+    const fourth = (await call("POST", "/orders/past", admin, { account: "WHS", storeName: "Amazon", orderedOn: "2026-11-10", lines, received: false })).data;
+    expect(fourth.needsReview).toBe(false);
   });
 
   it("reimbursements: submit, receipt needed while uploads are off, approve, pay", async () => {
@@ -602,7 +706,8 @@ describe("purchases API", () => {
         return String(u).includes("suggest.json") ? json(fixture("wcp-suggest.json")) : json({}, 404);
       }),
     );
-    expect(await fillMissingPhotos(env, cfgOf(PURCHASES_YAML))).toBe(1);
+    // Five lookups in one go (a tick allows one) so every item is tried here.
+    expect(await fillMissingPhotos(env, cfgOf(PURCHASES_YAML), Date.now(), 5, 5)).toBe(1);
     const after = (await call("GET", `/orders/${o.id}`, viewer)).data;
     const kraken = after.items.filter((i: any) => i.name.startsWith("Kraken"));
     expect(kraken.every((i: any) => /^https:\/\//.test(i.imageUrl) && i.url === "https://wcproducts.com/products/wcp-0940")).toBe(true);
@@ -804,10 +909,160 @@ describe("purchases API", () => {
     expect(carts.map((c: any) => c.items.map((i: any) => i.id))).toEqual([[r2.items[0].id]]);
   });
 
+  it("a refused Mark ordered changes no quantities", async () => {
+    const r1 = (await call("POST", "/requests", student, { items: [kraken] })).data;
+    await call("POST", `/requests/${r1.id}/decide`, admin, { decision: "approve" });
+    const cart = (await call("GET", "/orders?view=carts", admin)).data[0];
+    const r2 = (await call("POST", "/requests", other, { items: [{ ...kraken, qty: 5 }] })).data;
+    const id = r1.items[0].id;
+
+    // An approval lands after placeOrder read the cart: the order is refused, and so is the new quantity.
+    const realBatch = env.DB.batch.bind(env.DB);
+    let raced = false;
+    env.DB.batch = async (stmts: any[]) => {
+      if (!raced) {
+        raced = true;
+        await decideItem(env, adminActor, r2.items[0].id, "approve");
+      }
+      return realBatch(stmts);
+    };
+    const res = await call("POST", `/orders/${cart.id}/place`, admin, { account: "WHS", itemIds: [id], items: [{ id, qty: 4 }] });
+    env.DB.batch = realBatch;
+    expect(res.status).toBe(409);
+    expect(res.data.message).toBe(CHANGED);
+    const row = await env.DB.prepare("SELECT qty, requested_qty, status FROM purchase_items WHERE id = ?1").bind(id).first();
+    expect(row).toEqual({ qty: 2, requested_qty: null, status: "in_cart" });
+
+    // With the list as it is now, the quantity change goes through with the order.
+    const ok = await call("POST", `/orders/${cart.id}/place`, admin, { account: "WHS", itemIds: [id, r2.items[0].id], items: [{ id, qty: 4 }] });
+    expect(ok.status).toBe(200);
+    expect(ok.data.status).toBe("ordered");
+    expect(await env.DB.prepare("SELECT qty, requested_qty, status FROM purchase_items WHERE id = ?1").bind(id).first()).toEqual({ qty: 4, requested_qty: 2, status: "ordered" });
+    expect(ok.data.totalCents).toBe(21799 * 9);
+  });
+
+  it("Approve all never puts an item on a cart that was just marked ordered", async () => {
+    const r1 = (await call("POST", "/requests", student, { items: [kraken] })).data;
+    await call("POST", `/requests/${r1.id}/decide`, admin, { decision: "approve" });
+    const cart = (await call("GET", "/orders?view=carts", admin)).data[0];
+    const r2 = (await call("POST", "/requests", other, { items: [{ ...kraken, qty: 5 }] })).data;
+
+    // The cart is placed after Approve all found it open and before its batch runs.
+    const realBatch = env.DB.batch.bind(env.DB);
+    let placed = false;
+    env.DB.batch = async (stmts: any[]) => {
+      if (!placed && stmts.length > 1) {
+        placed = true;
+        await env.DB.exec(`UPDATE purchase_items SET status = 'ordered' WHERE order_id = '${cart.id}' AND status = 'in_cart'`);
+        await env.DB.exec(`UPDATE purchase_orders SET status = 'ordered', placed_at = ${Date.now()} WHERE id = '${cart.id}'`);
+      }
+      return realBatch(stmts);
+    };
+    const res = await call("POST", `/requests/${r2.id}/decide`, admin, { decision: "approve" });
+    env.DB.batch = realBatch;
+    expect(placed).toBe(true);
+    expect(res.status).toBe(409);
+    expect(await strayInCart()).toBe(0);
+    expect((await env.DB.prepare("SELECT status FROM purchase_items WHERE id = ?1").bind(r2.items[0].id).first()).status).toBe("pending");
+    expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM purchase_log WHERE entity_id = ?1 AND action = 'approved'").bind(r2.items[0].id).first()).n).toBe(0);
+
+    // Trying again opens a new cart.
+    const again = await call("POST", `/requests/${r2.id}/decide`, admin, { decision: "approve" });
+    expect(again.status).toBe(200);
+    expect(again.data.items[0].status).toBe("in_cart");
+    expect(again.data.items[0].orderId).not.toBe(cart.id);
+    expect(await strayInCart()).toBe(0);
+  });
+
   it("is off by default and its jobs run quietly when on", async () => {
     expect(appEnabled(testConfig(), "purchases")).toBe(false);
     const summary = await runScheduledJobs(env, new Date(), [purchasesApp]);
     // (The shared roster steps call Slack, which isn't stubbed here.)
     expect(summary.errors.filter((e) => e.startsWith("purchases"))).toEqual([]);
+  });
+});
+
+describe("store vendor keys stored before #40 (migration 0023)", () => {
+  const MIGRATION = readFileSync(join(__dirname, "..", "migrations", "0023_store_vendor_keys.sql"), "utf8");
+  const human = { kind: "google" as const, id: ADMIN, name: "Ada Admin", role: "admin" as const };
+
+  it("rewrites old store keys, merges carts that become one store, and leaves supported vendors alone", async () => {
+    const env = makeEnv();
+    const cfg = cfgOf(PURCHASES_YAML);
+    await seedConfig(env, PURCHASES_YAML);
+    const t = 1_760_000_000_000;
+    const order = (id: string, key: string, name: string, status: string, created: number) =>
+      env.DB.prepare("INSERT INTO purchase_orders (id, vendor_key, vendor_name, status, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5)").bind(id, key, name, status, created).run();
+    await env.DB.prepare("INSERT INTO purchase_requests (id, requester_kind, requester_id, created_at, updated_at) VALUES ('pr_old', 'google', 'x', ?1, ?1)").bind(t).run();
+    const item = (id: string, key: string, name: string, orderId: string | null, status: string) =>
+      env.DB.prepare(
+        "INSERT INTO purchase_items (id, request_id, vendor_key, vendor_name, source, name, qty, status, order_id, created_at, updated_at) VALUES (?1, 'pr_old', ?2, ?3, 'manual', ?4, 1, ?5, ?6, ?7, ?7)",
+      )
+        .bind(id, key, name, `part ${id}`, status, orderId, t)
+        .run();
+    // Written with the old storeKey: three open carts that are all Amazon, one Lowe's cart, a received order.
+    await order("po_a1", "store:amazon-com", "Amazon.com", "cart", t);
+    await order("po_a2", "store:amazon", "Amazon", "cart", t + 1);
+    await order("po_a3", "store:www-amazon-com", "www.amazon.com", "cart", t + 2);
+    await order("po_l", "store:lowes-com", "lowes.com", "cart", t);
+    await order("po_hd", "store:home-depot", "Home Depot", "cart", t);
+    await order("po_wcp", "wcp", "WCP", "cart", t);
+    await order("po_done", "store:amazon-com", "Amazon.com", "received", t);
+    await item("pi_1", "store:amazon-com", "Amazon.com", "po_a1", "in_cart");
+    await item("pi_2", "store:amazon", "Amazon", "po_a2", "in_cart");
+    await item("pi_3", "store:www-amazon-com", "www.amazon.com", "po_a3", "in_cart");
+    await item("pi_4", "store:lowes-com", "lowes.com", "po_l", "in_cart");
+    await item("pi_5", "store:amazon-com", "Amazon.com", "po_done", "received");
+    await item("pi_6", "store:amazon-com", "Amazon.com", null, "pending");
+    await item("pi_7", "wcp", "WCP", "po_wcp", "in_cart");
+
+    await env.DB.exec(MIGRATION);
+
+    const orders = Object.fromEntries((await env.DB.prepare("SELECT id, vendor_key FROM purchase_orders").all()).results.map((r: any) => [r.id, r.vendor_key]));
+    // The cart already on the new key keeps everything; the others stay, empty, on their old keys.
+    expect(orders).toEqual({
+      po_a1: "store:amazon-com",
+      po_a2: "store:amazon",
+      po_a3: "store:www-amazon-com",
+      po_l: "store:lowes",
+      po_hd: "store:home-depot",
+      po_wcp: "wcp",
+      po_done: "store:amazon",
+    });
+    const items = Object.fromEntries((await env.DB.prepare("SELECT id, vendor_key, order_id FROM purchase_items").all()).results.map((r: any) => [r.id, [r.vendor_key, r.order_id]]));
+    expect(items).toEqual({
+      pi_1: ["store:amazon", "po_a2"],
+      pi_2: ["store:amazon", "po_a2"],
+      pi_3: ["store:amazon", "po_a2"],
+      pi_4: ["store:lowes", "po_l"],
+      pi_5: ["store:amazon", "po_done"],
+      pi_6: ["store:amazon", null],
+      pi_7: ["wcp", "po_wcp"],
+    });
+    expect((await env.DB.prepare("SELECT name FROM sqlite_master WHERE name LIKE '\\_vendor\\_key%' ESCAPE '\\'").all()).results).toEqual([]);
+
+    // Carts list one Amazon cart, and newly approved parts spelled either way land in it.
+    const amazonCarts = async () => (await listOrders(env, "carts")).filter((o) => o.vendorKey.startsWith("store:amazon")).map((o) => [o.id, o.items.length]);
+    expect(await amazonCarts()).toEqual([["po_a2", 3]]);
+    await decideRequest(env, human, "pr_old", "approve"); // pi_6, typed as Amazon.com before
+    const req = await createRequest(env, cfg, human, { items: [{ vendorKey: "other", storeName: "AMAZON.COM", source: "manual", name: "Velcro", unitPriceCents: 500, qty: 1 }] }, { verifyPrices: false });
+    await decideRequest(env, human, req, "approve");
+    expect(await amazonCarts()).toEqual([["po_a2", 5]]);
+    // Running it again changes nothing.
+    await env.DB.exec(MIGRATION);
+    expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM purchase_items WHERE order_id = 'po_a2'").first()).n).toBe(5);
+  });
+
+  it("an order stored under an old key is found by any spelling of the store", async () => {
+    const env = makeEnv();
+    const cfg = cfgOf(PURCHASES_YAML);
+    await seedConfig(env, PURCHASES_YAML);
+    await env.DB.prepare(
+      "INSERT INTO purchase_orders (id, vendor_key, vendor_name, status, vendor_order_no, placed_at, total_cents, created_at, updated_at) VALUES ('po_x', 'store:mcmaster-com', 'mcmaster.com', 'ordered', 'MM-1', 1, 100, 1, 1)",
+    ).run();
+    await env.DB.exec(MIGRATION);
+    expect((await findDuplicateOrder(env, { vendorKey: resolveVendor(null, "McMaster.com")!.key, vendorOrderNo: "mm-1" }))?.id).toBe("po_x");
+    expect((await findOrders(env, cfg, { vendorKey: "store:mcmaster-com" })).map((o) => o.id)).toEqual(["po_x"]);
+    expect((await findOrders(env, cfg, { vendorKey: "mcmaster.com" })).map((o) => o.id)).toEqual(["po_x"]);
   });
 });

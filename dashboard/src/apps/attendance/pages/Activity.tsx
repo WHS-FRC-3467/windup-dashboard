@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router";
 import type { ActivityItem, ActivityResponse, EventSummary, PersonStats } from "../../../../../src/api/types";
 import { api, errorMessage } from "../../../api";
 import { Avatar, Badge, ErrorBox, Loading, PageHeader, useApi } from "../../../components";

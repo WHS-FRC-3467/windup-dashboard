@@ -1,4 +1,4 @@
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 import type { CamMeta, JobDto } from "../../../../src/apps/cam/types";
 import { Loading, useApi } from "../../components";
 import { relative } from "../../format";

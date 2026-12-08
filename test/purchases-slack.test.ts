@@ -16,6 +16,10 @@ import {
   ACTION_VARIANT,
   ACTION_VENDOR,
   hitText,
+  OPTIONS_DEADLINE_MS,
+  SEARCH_MARK_MS,
+  searchMarkCount,
+  STILL_SEARCHING,
   STOCK_KEY,
   readState,
   requestModal,
@@ -160,6 +164,113 @@ describe("typeahead", () => {
     for (const o of opts) {
       expect(Array.from(o.text.text as string).length).toBeLessThanOrEqual(75);
       expect(o.value.length).toBeLessThanOrEqual(150);
+    }
+  });
+
+  it("answers a fast search directly, with no background work", async () => {
+    fakeWorld();
+    const { ctx, promises } = fakeCtx();
+    const view = viewWith(env, { v: "wcp", r: 0, i: [] }, { vendor: { [ACTION_VENDOR]: { selected_option: { value: "wcp" } } } });
+    const body: any = await (await slackRoutes.request("/options", await signedPayload({ type: "block_suggestion", action_id: ACTION_PART, value: "kraken x60", view, user: { id: "U1" } }), env, ctx)).json();
+    expect(body.option_groups[0].options.length).toBeGreaterThan(0);
+    expect(promises).toEqual([]);
+  });
+
+  /** A WCP that answers its search only when told to (a fresh Response per call). */
+  function slowVendor() {
+    const vendor: string[] = [];
+    let answer!: () => void;
+    const gate = new Promise<void>((r) => (answer = r));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: any) => {
+        const url = typeof input === "string" ? input : input.url;
+        vendor.push(url);
+        if (!url.startsWith("https://wcproducts.com/search/suggest.json")) return new Response("not found", { status: 404 });
+        await gate;
+        return json(fixture("wcp-suggest.json"));
+      }),
+    );
+    const searches = () => vendor.filter((u) => u.includes("suggest.json")).length;
+    const view = viewWith(env, { v: "wcp", r: 0, i: [] }, { vendor: { [ACTION_VENDOR]: { selected_option: { value: "wcp" } } } });
+    const send = async (value: string, ctx: any) =>
+      slackRoutes.request("/options", await signedPayload({ type: "block_suggestion", action_id: ACTION_PART, value, view, user: { id: "U1" } }), env, ctx);
+    /** A search the vendor doesn't answer in time: checks the deadline, returns the body. */
+    const askSlow = async (value: string, ctx: any) => {
+      const pending = send(value, ctx);
+      let done = false;
+      void pending.then(() => (done = true));
+      // Wait (real time) until the handler has set its deadline timer.
+      for (let i = 0; i < 1000 && vi.getTimerCount() === 0; i++) await new Promise((r) => setImmediate(r));
+      expect(vi.getTimerCount()).toBe(1);
+      await vi.advanceTimersByTimeAsync(OPTIONS_DEADLINE_MS - 1);
+      expect(done).toBe(false); // still waiting on the vendor just before the deadline
+      await vi.advanceTimersByTimeAsync(1);
+      return (await (await pending).json()) as any;
+    };
+    return { answer, searches, send, askSlow };
+  }
+  const HINT = { options: [{ text: { type: "plain_text", text: STILL_SEARCHING, emoji: true }, value: "none" }] };
+
+  it("answers in time when the vendor is slow, finishes in the background and serves the cache next", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const v = slowVendor();
+
+      // 1. The vendor hasn't answered by the deadline: a hint, and the search keeps running.
+      const first = fakeCtx();
+      expect(await v.askSlow("Kraken", first.ctx)).toEqual(HINT);
+      expect(first.promises).toHaveLength(1);
+      expect(v.searches()).toBe(1);
+
+      // 2. The same words while it's still running: the hint at once (no timers advanced, so it
+      // awaits nothing of the first request), no vendor call, no background work.
+      const second = fakeCtx();
+      expect(await (await v.send("kraken ", second.ctx)).json()).toEqual(HINT);
+      expect(second.promises).toEqual([]);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(v.searches()).toBe(1);
+
+      // 3. The vendor answers; the background work caches it without tripping the breaker.
+      v.answer();
+      await Promise.all(first.promises);
+      expect(searchMarkCount()).toBe(0);
+      const guard = await env.DB.prepare("SELECT breaker_until, breaker_level FROM purchase_fetch_guard WHERE host = 'wcproducts.com'").first();
+      expect(guard).toMatchObject({ breaker_until: 0, breaker_level: 0 });
+
+      // 4. Next time it's served from the cache, at once.
+      const third = fakeCtx();
+      const res: any = await (await v.send("kraken", third.ctx)).json();
+      expect(res.option_groups[0].options[0].value).toBe("h:wcp-0940");
+      expect(third.promises).toEqual([]);
+      expect(v.searches()).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a stale in-progress mark doesn't block the words", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      const v = slowVendor();
+      const first = fakeCtx();
+      expect(await v.askSlow("falcon", first.ctx)).toEqual(HINT);
+      expect(v.searches()).toBe(1);
+
+      // Its background work never finished (cut off): once the mark is old, search again.
+      vi.setSystemTime(Date.now() + SEARCH_MARK_MS);
+      const again = fakeCtx();
+      expect(await v.askSlow("falcon", again.ctx)).toEqual(HINT);
+      expect(v.searches()).toBe(2);
+      expect(again.promises).toHaveLength(1);
+
+      // Both settle; the marks are gone.
+      v.answer();
+      await Promise.all(first.promises);
+      await Promise.all(again.promises);
+      expect(searchMarkCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
     }
   });
 

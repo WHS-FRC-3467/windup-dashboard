@@ -413,14 +413,80 @@ export async function savePart(env: Env, cfg: AppConfig, who: Who, input: { name
     body_removed_at: null,
   };
   await kv(env).put(`part/${row.id}`, bytes);
-  await env.DB.prepare(
-    `INSERT INTO cam_parts (id, name, source, source_ref, sha256, bytes, width, height, num_holes, num_pockets, created_by, created_by_name, created_at)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)`,
-  )
-    .bind(row.id, row.name, row.source, row.source_ref, row.sha256, row.bytes, row.width, row.height, row.num_holes, row.num_pockets, row.created_by, row.created_by_name, row.created_at)
-    .run();
+  await insertPartStmt(env, row).run();
   await enforceLimit(env, cfg);
   return partDto(row);
+}
+
+function insertPartStmt(env: Env, row: PartRow): D1PreparedStatement {
+  return env.DB.prepare(
+    `INSERT INTO cam_parts (id, name, source, source_ref, sha256, bytes, width, height, num_holes, num_pockets, created_by, created_by_name, created_at)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)`,
+  ).bind(row.id, row.name, row.source, row.source_ref, row.sha256, row.bytes, row.width, row.height, row.num_holes, row.num_pockets, row.created_by, row.created_by_name, row.created_at);
+}
+
+/**
+ * savePart for every new part of a job, in a constant number of D1 round trips (#36): one read
+ * of the drawings already stored, one batch of inserts and restores, and one storage cleanup at
+ * the end. Same rules as savePart: a drawing (by SHA-256) is stored once, also when it appears
+ * twice in the job, and a stored one whose body cleanup removed gets it back. Each new or
+ * restored body is still one KV put (every part has its own key). Returns the part ids in order.
+ */
+async function savePartsForJob(env: Env, cfg: AppConfig, who: Who, inputs: { name: string; dxf: string; source: PartSource; facts: PartFacts }[]): Promise<string[]> {
+  if (!inputs.length) return [];
+  const prepared = [];
+  for (const input of inputs) {
+    const bytes = enc.encode(input.dxf);
+    if (!bytes.length) throw new ApiError(400, "bad_request", "The DXF is empty.");
+    if (bytes.length > MAX_DXF_BYTES) throw new ApiError(400, "bad_request", "That DXF is over 8 MB.");
+    prepared.push({ input, bytes, name: safeFileName(input.name.replace(/\.dxf$/i, "")), sha: await sha256Bytes(bytes) });
+  }
+  const shas = [...new Set(prepared.map((p) => p.sha))];
+  const { results } = await env.DB.prepare(`SELECT * FROM cam_parts WHERE sha256 IN (${shas.map((_, i) => `?${i + 1}`).join(",")})`)
+    .bind(...shas)
+    .all<PartRow>();
+  const bySha = new Map(results.map((r) => [r.sha256, r]));
+  const store = kv(env);
+  const stmts: D1PreparedStatement[] = [];
+  let changed = false;
+  const ids: string[] = [];
+  for (const p of prepared) {
+    const existing = bySha.get(p.sha);
+    if (existing) {
+      if (existing.body_removed_at !== null) {
+        await store.put(`part/${existing.id}`, p.bytes);
+        stmts.push(env.DB.prepare("UPDATE cam_parts SET body_removed_at = NULL WHERE id = ?1").bind(existing.id));
+        existing.body_removed_at = null;
+        changed = true;
+      }
+      ids.push(existing.id);
+      continue;
+    }
+    const row: PartRow = {
+      id: newId("cp"),
+      name: p.name,
+      source: p.input.source,
+      source_ref: null,
+      sha256: p.sha,
+      bytes: p.bytes.length,
+      width: p.input.facts.width,
+      height: p.input.facts.height,
+      num_holes: p.input.facts.numHoles,
+      num_pockets: p.input.facts.numPockets,
+      created_by: who.email,
+      created_by_name: who.name,
+      created_at: Date.now(),
+      body_removed_at: null,
+    };
+    await store.put(`part/${row.id}`, p.bytes);
+    stmts.push(insertPartStmt(env, row));
+    bySha.set(p.sha, row);
+    changed = true;
+    ids.push(row.id);
+  }
+  if (stmts.length) await env.DB.batch(stmts);
+  if (changed) await enforceLimit(env, cfg);
+  return ids;
 }
 
 // ---------------------------------------------------------------------------
@@ -603,19 +669,19 @@ async function persistJob(env: Env, cfg: AppConfig, who: Who, source: JobSource,
   const { name, resolved } = prepared;
   const request = prepared.request;
 
-  // Store the parts. Sizes and feature counts come from the generator's answer when it gave them.
-  const partIds: string[] = [];
+  // Store the new parts (all at once, #36). Sizes and feature counts come from the generator's answer when it gave them.
+  const fresh: { index: number; name: string; dxf: string; source: PartSource; facts: PartFacts }[] = [];
   for (const [i, p] of resolved.entries()) {
-    if (p.partId) {
-      partIds.push(p.partId);
-      continue;
-    }
+    if (p.partId) continue;
     const info = out.parts?.find((x) => x.index === i);
     const facts = info
       ? { width: info.bbox.maxX - info.bbox.minX, height: info.bbox.maxY - info.bbox.minY, numHoles: info.num_holes, numPockets: info.num_pockets }
       : { width: null, height: null, numHoles: null, numPockets: null };
-    partIds.push((await savePart(env, cfg, who, { name: p.name, dxf: p.dxf, source: source === "claude" ? "claude" : "upload", facts })).id);
+    fresh.push({ index: i, name: p.name, dxf: p.dxf, source: source === "claude" ? "claude" : "upload", facts });
   }
+  const freshIds = await savePartsForJob(env, cfg, who, fresh);
+  const partIds: string[] = resolved.map((p) => p.partId ?? "");
+  fresh.forEach((f, k) => (partIds[f.index] = freshIds[k]));
 
   const jobId = newId("cj");
   const now = Date.now();

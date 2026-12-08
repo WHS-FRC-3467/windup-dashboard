@@ -29,6 +29,8 @@ import {
   listRequestRows,
   listTags,
   ensureTag,
+  ownsRow,
+  staffSlackId,
   reimbursementDtos,
   requestDtos,
   seasonFor,
@@ -41,7 +43,6 @@ import {
 import {
   addFile,
   addShipment,
-  applyRecheck,
   cancelItem,
   createPastOrder,
   createReimbursement,
@@ -53,6 +54,8 @@ import {
   deleteShipment,
   editOrder,
   editOrderDetails,
+  setOrderQuantities,
+  setPendingQuantities,
   setRequestTags,
   markOrderReviewed,
   markReimbursementPaid,
@@ -61,18 +64,21 @@ import {
   patchTag,
   placeOrder,
   receive,
+  RECHECK_NOW_MAX,
+  recheckItems,
   SHIPMENT_STATUSES,
   unapproveItem,
+  undoPlaceOrder,
   updateRequest,
   updateShipment,
   withdrawRequest,
 } from "./ops";
-import { lookupUrl, productFor, recheck, searchVendor, vendorList } from "./vendors/index";
+import { lookupUrl, productFor, searchVendor, vendorList } from "./vendors/index";
 import { vendorByKey } from "./vendors/sites";
 import { spendingFor } from "./spending";
 import { attachOrderFile, readUpload, receiptsEnabled, uploadReceipt } from "./files";
 import { refreshShipments, trackingAuto } from "./tracking";
-import { DateStr, DecideZ, OptText, PastZ, PlaceCartZ, PlaceZ, ReimbZ, RequestZ, TagsZ } from "./schemas";
+import { DateStr, DecideAllZ, DecideZ, OptText, PastZ, PlaceCartZ, PlaceZ, QtyChangesZ, ReimbZ, RequestZ, TagsZ } from "./schemas";
 
 type PEnv = { Bindings: Env; Variables: AppEnv["Variables"] & { actor: Actor; cfg: AppConfig } };
 type C = Context<PEnv>;
@@ -89,7 +95,8 @@ purchasesApi.use("*", async (c, next) => {
 export async function currentActor(c: Context<any>, cfg: AppConfig): Promise<Actor | null> {
   const g = await getSession(c, "google");
   const role = g ? await resolveRole(c.env, cfg, g.subject) : null;
-  if (g && role) return { kind: "google", id: g.subject, name: g.name, role };
+  // Staff also own the requests they made in Slack (stored under their Slack id, #42).
+  if (g && role) return { kind: "google", id: g.subject, name: g.name, role, slackId: await staffSlackId(c.env, g.subject) };
   const s = await getSession(c, "slack");
   if (s) return { kind: "slack", id: s.subject, name: s.name, role: "student" };
   if (g) throw new ApiError(403, "forbidden", "Your account is not on the dashboard allowlist.");
@@ -205,14 +212,20 @@ purchasesApi.post("/requests", async (c) => {
 
 purchasesApi.get("/my/requests", async (c) => {
   const a = c.get("actor");
-  const { results } = await c.env.DB.prepare("SELECT * FROM purchase_requests WHERE requester_kind = ?1 AND lower(requester_id) = lower(?2) AND source != 'past_order' ORDER BY created_at DESC LIMIT 200")
-    .bind(a.kind, a.id)
+  // Staff: also the requests they made in Slack, under their own Slack id (ownsRow). ?3 is null for students.
+  const slackId = a.kind === "google" && isStaff(a) ? (a.slackId ?? null) : null;
+  const { results } = await c.env.DB.prepare(
+    `SELECT * FROM purchase_requests
+      WHERE ((requester_kind = ?1 AND lower(requester_id) = lower(?2)) OR (?3 IS NOT NULL AND requester_kind = 'slack' AND requester_id = ?3))
+        AND source != 'past_order' ORDER BY created_at DESC LIMIT 200`,
+  )
+    .bind(a.kind, a.id, slackId)
     .all<RequestRow>();
   return c.json(await requestDtos(c.env, results, a));
 });
 
 function canSeeRequest(a: Actor, r: RequestRow): boolean {
-  return isStaff(a) || (a.kind === r.requester_kind && a.id.toLowerCase() === r.requester_id.toLowerCase());
+  return isStaff(a) || ownsRow(a, r.requester_kind, r.requester_id);
 }
 
 purchasesApi.get("/requests/:id", async (c) => {
@@ -341,10 +354,13 @@ for (const p of ["/requests/:id/decide", "/requests/:id/tags", "/items/*", "/ord
   purchasesApi.on(["POST", "PATCH", "DELETE", "PUT"], p, adminOnly);
 }
 
-async function recheckItems(c: C, items: ItemRow[]): Promise<void> {
-  const cfg = c.get("cfg");
-  // One product lookup per distinct product (the cache dedupes the rest).
-  for (const i of items) await applyRecheck(c.env, i.id, await recheck(c.env, cfg, i));
+/**
+ * Re-check price and stock now, at most RECHECK_NOW_MAX vendor lookups (#36: subrequest budget).
+ * Items over the cap are marked due and the cron re-check (purchases-recheck) takes them first,
+ * a few minutes later.
+ */
+async function recheckNow(c: C, items: ItemRow[]): Promise<void> {
+  await recheckItems(c.env, c.get("cfg"), items, RECHECK_NOW_MAX);
 }
 
 const reqDto = async (c: C, id: string): Promise<RequestDto> => (await getRequestDto(c.env, id, c.get("actor")))!;
@@ -355,12 +371,15 @@ const ordDto = async (c: C, id: string): Promise<OrderDto> => {
 };
 
 purchasesApi.post("/requests/:id/decide", async (c) => {
-  const { decision, note } = await jsonBody(c as any, DecideZ);
+  const { decision, note, items } = await jsonBody(c as any, DecideAllZ);
+  // Quantities edited on the Approvals page are set first (all or nothing), then everything is approved.
+  const qtyChanges = decision === "approve" && items?.length ? await setPendingQuantities(c.env, c.get("actor"), c.req.param("id"), items) : [];
   const ids = await decideRequest(c.env, c.get("actor"), c.req.param("id"), decision, note);
-  await adminAudit(c, `request.${decision}`, { request: c.req.param("id"), items: ids.length });
+  await adminAudit(c, `request.${decision}`, { request: c.req.param("id"), items: ids.length, ...(qtyChanges.length ? { quantities: qtyChanges } : {}) });
   if (decision === "approve") {
-    const items = (await Promise.all(ids.map((id) => getItemRow(c.env, id)))).filter((x): x is ItemRow => !!x);
-    await later(c, recheckItems(c, items));
+    // One read for all the approved items, in request order.
+    const { results } = await c.env.DB.prepare("SELECT * FROM purchase_items WHERE id IN (SELECT value FROM json_each(?1)) ORDER BY rowid").bind(JSON.stringify(ids)).all<ItemRow>();
+    await later(c, recheckNow(c, results));
   }
   return c.json(await reqDto(c, c.req.param("id")));
 });
@@ -369,12 +388,13 @@ purchasesApi.post("/items/:id/decide", async (c) => {
   const { decision, note, qty } = await jsonBody(c as any, DecideZ);
   const item = await decideItem(c.env, c.get("actor"), c.req.param("id"), decision, note, qty);
   await adminAudit(c, `item.${decision}`, { item: item.id, request: item.request_id });
-  if (decision === "approve") await later(c, recheckItems(c, [item]));
+  if (decision === "approve") await later(c, recheckNow(c, [item]));
   return c.json(await reqDto(c, item.request_id));
 });
 
 purchasesApi.post("/items/:id/unapprove", async (c) => {
   const item = await unapproveItem(c.env, c.get("actor"), c.req.param("id"));
+  await adminAudit(c, "item.unapprove", { item: item.id, request: item.request_id });
   return c.json(await reqDto(c, item.request_id));
 });
 
@@ -388,7 +408,7 @@ purchasesApi.post("/items/:id/cancel", async (c) => {
 purchasesApi.post("/items/:id/recheck", async (c) => {
   const item = await getItemRow(c.env, c.req.param("id"));
   if (!item) throw notFound("Item not found.");
-  await recheckItems(c, [item]);
+  await recheckNow(c, [item]);
   return c.json(await reqDto(c, item.request_id));
 });
 
@@ -400,8 +420,11 @@ purchasesApi.post("/orders/past", async (c) => {
 });
 
 purchasesApi.post("/orders/:id/recheck", async (c) => {
-  const { results } = await c.env.DB.prepare("SELECT * FROM purchase_items WHERE order_id = ?1 AND status = 'in_cart'").bind(c.req.param("id")).all<ItemRow>();
-  await recheckItems(c, results);
+  // Least recently checked first, so pressing it again moves on to the rest of a big cart.
+  const { results } = await c.env.DB.prepare("SELECT * FROM purchase_items WHERE order_id = ?1 AND status = 'in_cart' ORDER BY COALESCE(checked_at, 0), rowid")
+    .bind(c.req.param("id"))
+    .all<ItemRow>();
+  await recheckNow(c, results);
   return c.json(await ordDto(c, c.req.param("id")));
 });
 
@@ -413,9 +436,25 @@ purchasesApi.post("/orders/:id/place", async (c) => {
 });
 
 purchasesApi.patch("/orders/:id", async (c) => {
-  const input = await jsonBody(c as any, PlaceZ);
-  await editOrder(c.env, c.get("cfg"), c.get("actor"), c.req.param("id"), input);
+  const input = await jsonBody(c as any, PlaceZ.omit({ items: true }));
+  const edit = await editOrder(c.env, c.get("cfg"), c.get("actor"), c.req.param("id"), input);
   if (input.account !== undefined) await adminAudit(c, "order.account", { order: c.req.param("id"), account: input.account });
+  const { account: _account, ...rest } = input;
+  if (Object.keys(rest).length) await adminAudit(c, "order.edit", { order: c.req.param("id"), fields: Object.keys(rest), ...edit });
+  return c.json(await ordDto(c, c.req.param("id")));
+});
+
+/** "Undo Mark ordered": the order goes back to the vendor's open cart (see undoPlaceOrder). Returns that cart. */
+purchasesApi.post("/orders/:id/unplace", async (c) => {
+  const r = await undoPlaceOrder(c.env, c.get("actor"), c.req.param("id"));
+  await adminAudit(c, "order.unplace", { order: c.req.param("id"), cart: r.cartId, merged: r.merged, items: r.items });
+  return c.json(await ordDto(c, r.cartId));
+});
+
+purchasesApi.patch("/orders/:id/quantities", async (c) => {
+  const { items } = await jsonBody(c as any, z.object({ items: QtyChangesZ }));
+  const changed = await setOrderQuantities(c.env, c.get("actor"), c.req.param("id"), items);
+  if (changed.length) await adminAudit(c, "order.quantities", { order: c.req.param("id"), items: changed });
   return c.json(await ordDto(c, c.req.param("id")));
 });
 
@@ -459,11 +498,13 @@ purchasesApi.patch("/shipments/:id", async (c) => {
     z.object({ status: z.enum(SHIPMENT_STATUSES as [string, ...string[]]).optional(), carrier: OptText(20), tracking_no: z.string().max(80).optional(), eta: OptText(40) }),
   );
   const orderId = await updateShipment(c.env, c.get("actor"), c.req.param("id"), { status: p.status as any, carrier: p.carrier, trackingNo: p.tracking_no, eta: p.eta });
+  await adminAudit(c, "shipment.edit", { shipment: c.req.param("id"), order: orderId, fields: Object.keys(p).filter((k) => (p as Record<string, unknown>)[k] !== undefined) });
   return c.json(await ordDto(c, orderId));
 });
 
 purchasesApi.delete("/shipments/:id", async (c) => {
   const orderId = await deleteShipment(c.env, c.get("actor"), c.req.param("id"));
+  await adminAudit(c, "shipment.delete", { shipment: c.req.param("id"), order: orderId });
   return c.json(await ordDto(c, orderId));
 });
 
@@ -479,6 +520,7 @@ purchasesApi.post("/orders/:id/receive", async (c) => {
   const input = await jsonBody(c as any, z.object({ items: z.array(z.object({ id: z.string(), qty: z.number().int().min(0).max(100_000) })).max(200).optional(), all: z.boolean().optional() }));
   if (!input.all && !input.items?.length) throw new ApiError(400, "bad_request", "Say which items arrived.");
   await receive(c.env, c.get("actor"), c.req.param("id"), input);
+  await adminAudit(c, "order.receive", { order: c.req.param("id"), ...(input.all ? { all: true } : { items: input.items }) });
   return c.json(await ordDto(c, c.req.param("id")));
 });
 
@@ -486,6 +528,7 @@ purchasesApi.post("/orders/:id/files", async (c) => {
   const o = await ordDto(c, c.req.param("id"));
   const file = await readUpload(c.req.raw);
   await attachOrderFile(c.env, c.get("cfg"), c.get("actor"), o.id, file);
+  await adminAudit(c, "order.file", { order: o.id });
   return c.json(await ordDto(c, o.id));
 });
 
@@ -514,6 +557,7 @@ purchasesApi.patch("/tags/:id", async (c) => {
   const p = await jsonBody(c as any, z.object({ name: z.string().max(60).optional(), color: z.string().max(7).nullable().optional(), hidden: z.boolean().optional() }));
   const id = Number(c.req.param("id"));
   await patchTag(c.env, c.get("actor"), id, p);
+  await adminAudit(c, "tag.edit", { tag: id, ...p });
   const t = (await listTags(c.env, c.get("cfg"), true)).find((x) => x.id === id);
   return c.json(t);
 });

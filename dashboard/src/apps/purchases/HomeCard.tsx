@@ -1,4 +1,4 @@
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 import type { OrderDto, RequestDto } from "../../../../src/apps/purchases/types";
 import { Loading, useApi } from "../../components";
 import { money, plural } from "./logic";

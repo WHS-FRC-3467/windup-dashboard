@@ -3,10 +3,12 @@ import type { OrderDto, PurchasesMeta, ShipmentDto, ShipmentStatus } from "../..
 import { api, errorMessage } from "../../../api";
 import { Badge, ErrorBox, Loading, PageHeader, useApi, useFlash } from "../../../components";
 import { fmtDate, relative } from "../../../format";
-import { money, plural } from "../logic";
+import { money, plural, receivedEdits } from "../logic";
 import { NeedsReview } from "../NeedsReview";
 import { OrderDetails } from "../OrderDetails";
-import { API, ExtLink, FileLinks, ItemName, OrderStatusBadge, SHIP_LABEL, ShipmentBadge, TrackingSwitch, UploadButton, uploadFile, WithMeta } from "../shared";
+import { CancelLineButton, canCancelLine, OrderAdminActions } from "../OrderAdmin";
+import { API, AskedFor, ExtLink, FileLinks, ItemName, OrderStatusBadge, SHIP_LABEL, ShipmentBadge, TrackingSwitch, UploadButton, uploadFile, WithMeta } from "../shared";
+import { QtyInputs, qtyChanges } from "../QtyInputs";
 
 type Flash = (tone: "good" | "bad" | "warn", text: string) => void;
 
@@ -40,7 +42,7 @@ export function PurchaseTrackingPage() {
             ) : orders.length === 0 && !error ? (
               <div className="empty">Nothing on the way. Orders show up here after an admin marks a cart ordered.</div>
             ) : (
-              orders.map((o) => <OrderCard key={o.id} o={o} meta={meta} onChange={replace} flash={flash.show} />)
+              orders.map((o) => <OrderCard key={o.id} o={o} meta={meta} onChange={replace} onRemoved={() => setData((cur) => (cur ?? []).filter((x) => x.id !== o.id))} flash={flash.show} />)
             )}
           </>
         )}
@@ -65,7 +67,7 @@ function ShipmentSteps({ status }: { status: ShipmentStatus }) {
   );
 }
 
-export function OrderCard({ o, meta, onChange, flash }: { o: OrderDto; meta: PurchasesMeta; onChange: (o: OrderDto) => void; flash: Flash }) {
+export function OrderCard({ o, meta, onChange, onRemoved, flash }: { o: OrderDto; meta: PurchasesMeta; onChange: (o: OrderDto) => void; onRemoved: () => void; flash: Flash }) {
   const uid = useId();
   const admin = meta.canApprove;
   const canTrack = meta.canTrack;
@@ -105,6 +107,7 @@ export function OrderCard({ o, meta, onChange, flash }: { o: OrderDto; meta: Pur
         </span>
       </div>
       <OrderDetails o={o} meta={meta} onChange={onChange} flash={flash} />
+      <OrderAdminActions o={o} meta={meta} onChange={onChange} onRemoved={onRemoved} flash={flash} />
 
       <h3>Shipments</h3>
       {o.shipments.length === 0 && <p className="muted small">No tracking numbers yet.</p>}
@@ -115,7 +118,7 @@ export function OrderCard({ o, meta, onChange, flash }: { o: OrderDto; meta: Pur
       </ul>
       {canTrack && <AddTracking disabled={busy} onAdd={(tracking_no, carrier) => call(`${API}/orders/${id}/shipments`, "POST", { tracking_no, carrier }, "Tracking number added.")} />}
 
-      <ReceivePanel o={o} admin={admin} busy={busy} call={call} />
+      <ReceivePanel o={o} admin={admin} busy={busy} call={call} onChange={onChange} flash={flash} />
 
       <h3>Receipts and invoices</h3>
       {o.files.length === 0 && <p className="muted small">None uploaded.</p>}
@@ -175,6 +178,7 @@ function ShipmentRow({
             .join(" · ")}
         </span>
       </p>
+      {trackingAuto && s.trackingProblem && <TrackingProblemNote s={s} />}
       {(admin || (canTrack && trackingAuto)) && (
         <div className="btn-row">
           {admin && manual && (
@@ -210,6 +214,22 @@ function ShipmentRow({
   );
 }
 
+/** Automatic tracking keeps failing on this number (#41): say so, and whether the cron gave up. */
+function TrackingProblemNote({ s }: { s: ShipmentDto }) {
+  const p = s.trackingProblem!;
+  // The reason is often already the last event ("Automatic tracking couldn't start: …").
+  const why = p.reason && !s.lastEvent?.includes(p.reason) ? ` (${p.reason})` : "";
+  const what = p.kind === "rejected" ? `Rejected by the carrier lookup${why}.` : `The carrier lookup failed ${plural(p.failures, "time")} in a row${why}.`;
+  const next = p.stopped
+    ? `Automatic tracking stopped. ${p.kind === "rejected" ? "Check the number and carrier, then press" : "Press"} Refresh tracking to try again.`
+    : `Trying again ${p.retryAt && p.retryAt > Date.now() ? relative(p.retryAt) : "soon"}.`;
+  return (
+    <p className="note small" role="status">
+      {what} {next}
+    </p>
+  );
+}
+
 function AddTracking({ disabled, onAdd }: { disabled: boolean; onAdd: (no: string, carrier: string | undefined) => Promise<boolean> }) {
   const uid = useId();
   const [no, setNo] = useState("");
@@ -241,15 +261,65 @@ function AddTracking({ disabled, onAdd }: { disabled: boolean; onAdd: (no: strin
   );
 }
 
-function ReceivePanel({ o, admin, busy, call }: { o: OrderDto; admin: boolean; busy: boolean; call: (path: string, method: string, body: unknown, ok: string) => Promise<boolean> }) {
+/** Admins: set how many of each item were really ordered (PATCH /orders/:id/quantities). */
+function ChangeQuantities({ o, busy, call, onClose }: { o: OrderDto; busy: boolean; call: (path: string, method: string, body: unknown, ok: string) => Promise<boolean>; onClose: () => void }) {
+  const [qtys, setQtys] = useState<Record<string, string>>({});
+  const [problem, setProblem] = useState<string | null>(null);
+  const live = o.items.filter((i) => i.status === "ordered" || i.status === "received");
+  const q = qtyChanges(live, qtys);
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (q.problem) return setProblem(q.problem);
+    if (!q.changes.length) return onClose();
+    setProblem(null);
+    if (await call(`${API}/orders/${encodeURIComponent(o.id)}/quantities`, "PATCH", { items: q.changes }, q.changes.length === 1 ? "Quantity changed." : "Quantities changed.")) onClose();
+  };
+  return (
+    <form onSubmit={save}>
+      <QtyInputs
+        items={live}
+        values={qtys}
+        onChange={setQtys}
+        disabled={busy}
+        legend="Quantities ordered"
+        hint="Set what the store's order really has. The order's recorded total stays as it is."
+      />
+      {problem && <ErrorBox message={problem} />}
+      <div className="btn-row">
+        <button type="submit" className="btn btn-small btn-primary" disabled={busy}>
+          Save quantities
+        </button>
+        <button type="button" className="btn btn-small btn-ghost" disabled={busy} onClick={onClose}>
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function ReceivePanel({
+  o,
+  admin,
+  busy,
+  call,
+  onChange,
+  flash,
+}: {
+  o: OrderDto;
+  admin: boolean;
+  busy: boolean;
+  call: (path: string, method: string, body: unknown, ok: string) => Promise<boolean>;
+  onChange: (o: OrderDto) => void;
+  flash: Flash;
+}) {
   const [counts, setCounts] = useState<Record<string, string>>({});
+  const [editingQty, setEditingQty] = useState(false);
   const id = encodeURIComponent(o.id);
   const live = o.items.filter((i) => i.status !== "cancelled" && i.status !== "withdrawn" && i.status !== "denied");
   const allIn = live.every((i) => i.receivedQty >= i.qty);
-  const changed = live
-    .map((i) => ({ i, v: counts[i.id] }))
-    .filter(({ i, v }) => v !== undefined && v !== "" && Number(v) !== i.receivedQty)
-    .map(({ i, v }) => ({ id: i.id, qty: Math.max(0, Math.min(i.qty, Math.floor(Number(v)))) }));
+  // Only whole numbers from 0 to the ordered quantity are sent; anything else blocks Save.
+  const edits = receivedEdits(live, counts);
+  const changed = edits.items;
 
   return (
     <>
@@ -266,6 +336,11 @@ function ReceivePanel({ o, admin, busy, call }: { o: OrderDto; admin: boolean; b
               <th scope="col" className="num">
                 Received
               </th>
+              {admin && (
+                <th scope="col">
+                  <span className="sr-only">Actions</span>
+                </th>
+              )}
             </tr>
           </thead>
           <tbody>
@@ -277,6 +352,7 @@ function ReceivePanel({ o, admin, busy, call }: { o: OrderDto; admin: boolean; b
                 <td data-label="For">{i.requesterName ?? "—"}</td>
                 <td data-label="Ordered" className="num">
                   {i.qty}
+                  <AskedFor i={i} />
                 </td>
                 <td data-label="Received" className="num">
                   {admin ? (
@@ -288,29 +364,33 @@ function ReceivePanel({ o, admin, busy, call }: { o: OrderDto; admin: boolean; b
                       step={1}
                       aria-label={`Received quantity of ${i.name}`}
                       value={counts[i.id] ?? String(i.receivedQty)}
+                      aria-invalid={edits.bad.has(i.id) || undefined}
                       onChange={(e) => setCounts({ ...counts, [i.id]: e.target.value })}
                     />
                   ) : (
                     `${i.receivedQty}/${i.qty}`
                   )}
                 </td>
+                {admin && <td>{canCancelLine(o, i) && <CancelLineButton o={o} i={i} onChange={onChange} flash={flash} />}</td>}
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-      {admin && (
+      {admin && editingQty && <ChangeQuantities o={o} busy={busy} call={call} onClose={() => setEditingQty(false)} />}
+      {admin && !editingQty && (
         <div className="btn-row">
           <button
             type="button"
             className="btn btn-small"
-            disabled={busy || changed.length === 0}
+            disabled={busy || !edits.ok || changed.length === 0}
             onClick={async () => {
               if (await call(`${API}/orders/${id}/receive`, "POST", { items: changed }, "Received quantities saved.")) setCounts({});
             }}
           >
             Save received
           </button>
+          {!edits.ok && <span className="small tr-warn-text">Received counts must be whole numbers from 0 to the ordered quantity.</span>}
           {!allIn && (
             <button
               type="button"
@@ -323,6 +403,9 @@ function ReceivePanel({ o, admin, busy, call }: { o: OrderDto; admin: boolean; b
               Received all
             </button>
           )}
+          <button type="button" className="btn btn-small btn-ghost" disabled={busy} onClick={() => setEditingQty(true)}>
+            Change quantities…
+          </button>
         </div>
       )}
     </>

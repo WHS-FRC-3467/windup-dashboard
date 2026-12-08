@@ -11,13 +11,13 @@ import { ApiError } from "../../api/http";
 import { isoDate } from "../../lib/time";
 import { defineTool, type McpTool, type McpToolContext } from "../../mcp/types";
 import { findOrders, getOrderDto, getRequestDto, listOrders, listRequestRows, listTags, localDateMs, requestDtos, type Actor, type ShipmentRow } from "./db";
-import { addShipment, createRequest, placeImportedOrder, recordImportedOrder } from "./ops";
+import { addShipment, createRequest, placeImportedOrder, recordImportedOrder, setOrderQuantities } from "./ops";
 import { attachOrderFile, receiptsEnabled } from "./files";
 import { refreshShipments } from "./tracking";
 import { spendingFor } from "./spending";
 import { searchVendor, vendorList } from "./vendors/index";
 import { vendorByKey } from "./vendors/sites";
-import { Cents, DateStr, OptText, PastZ, PlaceZ, TagsZ } from "./schemas";
+import { Cents, DateStr, MAX_LINE_QTY, OptText, PastZ, PlaceZ, TagsZ } from "./schemas";
 import type { OrderDto, RequestDto } from "./types";
 
 /** Max decoded size of an attached invoice. */
@@ -58,6 +58,7 @@ function orderSummary(ctx: McpToolContext, o: OrderDto) {
       name: i.name,
       variantLabel: i.variantLabel,
       qty: i.qty,
+      requestedQty: i.requestedQty,
       unitPriceCents: i.unitPriceCents,
       status: i.status,
       receivedQty: i.receivedQty,
@@ -146,10 +147,11 @@ const findOrdersTool = defineTool({
   name: "purchases_find_orders",
   title: "Find orders",
   description:
-    "Find orders and carts, newest first (at most 100). Always call this before recording, placing or adding to an order, to see whether it is already in Windup: search by the vendor's order number first. Dates filter on the day the order was placed.",
+    "Find orders and carts, newest first (at most 100). Always call this before recording, placing or adding to an order, to see whether it is already in Windup: search by the vendor's order number first, then by vendor + totalCents + a few days around the order date, because an order may have been recorded without its number. Dates filter on the day the order was placed.",
   input: z.object({
     vendorOrderNo: z.string().max(80).optional().describe('The vendor\'s order number, or part of it (any case, a leading "#" is ignored).'),
-    vendorKey: z.string().max(40).optional().describe("Vendor key from purchases_list_vendors, or a store key like \"store:amazon\"."),
+    vendorKey: z.string().max(60).optional().describe('Vendor key from purchases_list_vendors, or a store key like "store:amazon" or the store\'s name ("Amazon.com" finds store:amazon).'),
+    totalCents: Cents.optional().describe("Only orders with exactly this total (integer cents)."),
     from: DateStr.optional().describe("Placed on or after this date, YYYY-MM-DD."),
     to: DateStr.optional().describe("Placed on or before this date, YYYY-MM-DD."),
     status: z.enum(["cart", "ordered", "received", "cancelled"]).optional().describe("cart = approved parts not ordered yet; ordered = on the way; received; cancelled."),
@@ -215,7 +217,7 @@ const spending = defineTool({
   name: "purchases_spending",
   title: "Season spending",
   description:
-    "This season's budget and spending in integer cents: spent (placed orders + paid reimbursements), committed (carts + approved reimbursements), pending approval, remaining, and breakdowns by tag, vendor, month and financial account (byAccount: money spent from each account; \"No account\" = not set yet).",
+    "This season's budget and spending in integer cents: spent (placed orders + paid reimbursements), committed (carts + approved reimbursements), pending approval, remaining, and breakdowns by tag, vendor, month and financial account (byAccount: money spent from each account; \"No account\" = not set yet). Spent includes awaitingReviewCents (awaitingReviewOrders orders still under Needs review, also per account), so say \"includes $X awaiting review\" when it is above 0.",
   input: z.object({}),
   access: "read",
   async run(ctx) {
@@ -249,22 +251,55 @@ const searchParts = defineTool({
 // Write tools (admins only, checked by the server)
 // ---------------------------------------------------------------------------
 
+const QtyLinesZ = z
+  .array(
+    z.object({
+      itemId: z.string().min(1).max(40).describe("The item's id from purchases_open_carts / purchases_get_order."),
+      qty: z.number().int().min(1).max(MAX_LINE_QTY).describe("How many the confirmation says were ordered."),
+    }),
+  )
+  .min(1)
+  .max(200);
+
 const placeCartOrder = defineTool({
   name: "purchases_place_cart_order",
   title: "Mark a cart ordered",
   description:
-    "An order confirmation matches one of Windup's open carts (see purchases_open_carts): mark that cart as ordered with the vendor's order number, date and actual totals. Refused if another order already has this vendor order number (check purchases_find_orders first). Pass account only when the email or the person says which of the team's accounts paid.",
-  input: PlaceZ.omit({ placedAt: true }).extend({
+    "An order confirmation matches one of Windup's open carts (see purchases_open_carts): mark that cart as ordered with the vendor's order number, date and actual totals. The order then waits under Needs review for an admin to check. " +
+    "Compare each cart item's qty with the confirmation: for every line where the confirmation's quantity differs, pass it in quantities so Windup records what was really ordered. " +
+    "Refused if another order already has this vendor order number (check purchases_find_orders first). Pass account only when the email or the person says which of the team's accounts paid.",
+  input: PlaceZ.omit({ placedAt: true, items: true }).extend({
     orderId: OrderId,
     vendorOrderNo: z.string().min(1).max(80).describe("The vendor's order number, as printed on the confirmation."),
     orderedOn: DateStr.describe("Date the order was placed, YYYY-MM-DD (team's local date)."),
+    quantities: QtyLinesZ.optional().describe("Cart items whose ordered quantity on the confirmation differs from the cart. Leave out when every quantity matches."),
   }),
   access: "write",
-  async run(ctx, { orderId, orderedOn, ...rest }) {
+  async run(ctx, { orderId, orderedOn, quantities, ...rest }) {
     const placedAt = localDateMs(ctx.cfg.timezone, orderedOn);
     if (placedAt === null) throw new ApiError(400, "bad_request", "orderedOn must be a date (YYYY-MM-DD).");
-    await placeImportedOrder(ctx.env, ctx.cfg, mcpActor(ctx), orderId, { ...rest, placedAt });
-    return orderSummary(ctx, await orderOr404(ctx, orderId));
+    const changed = await placeImportedOrder(ctx.env, ctx.cfg, mcpActor(ctx), orderId, { ...rest, placedAt, items: quantities?.map((q) => ({ id: q.itemId, qty: q.qty })) });
+    return { ...orderSummary(ctx, await orderOr404(ctx, orderId)), quantitiesChanged: changed };
+  },
+});
+
+const updateQuantities = defineTool({
+  name: "purchases_update_order_quantities",
+  title: "Correct ordered quantities",
+  description:
+    "An order already in Windup (found with purchases_find_orders, e.g. a mentor marked the cart ordered before the confirmation email arrived) lists different quantities than the confirmation: " +
+    "set each differing line to the quantity actually ordered. Only lines that differ change; the order then waits under Needs review for a mentor to check. " +
+    "For an open cart use purchases_place_cart_order with quantities instead. Never use this to remove a line: if a part wasn't ordered at all, tell the person.",
+  input: z.object({
+    orderId: OrderId,
+    quantities: QtyLinesZ.describe("Items whose ordered quantity differs from the confirmation."),
+  }),
+  access: "write",
+  async run(ctx, { orderId, quantities }) {
+    const o = await orderOr404(ctx, orderId);
+    if (o.status === "cart") throw new ApiError(409, "conflict", "This is an open cart: use purchases_place_cart_order with quantities to mark it ordered.");
+    const changed = await setOrderQuantities(ctx.env, mcpActor(ctx), orderId, quantities.map((q) => ({ id: q.itemId, qty: q.qty })), { needsReview: true });
+    return { quantitiesChanged: changed, order: orderSummary(ctx, await orderOr404(ctx, orderId)) };
   },
 });
 
@@ -292,7 +327,9 @@ async function findDuplicateRequest(ctx: McpToolContext, actorId: string, items:
     `SELECT r.id, group_concat(lower(trim(i.vendor_name)) || '|' || lower(trim(i.name)) || '|' || i.qty, char(10)) AS sig
      FROM purchase_requests r JOIN purchase_items i ON i.request_id = r.id
      WHERE r.requester_kind = 'google' AND lower(r.requester_id) = lower(?1) AND r.created_at > ?2 AND r.withdrawn_at IS NULL AND r.source != 'past_order'
-     GROUP BY r.id`,
+     GROUP BY r.id
+     -- A request whose every item was denied, withdrawn or cancelled doesn't count: asking again is legitimate.
+     HAVING SUM(i.status NOT IN ('denied', 'withdrawn', 'cancelled')) > 0`,
   )
     .bind(actorId, Date.now() - 86_400_000)
     .all<{ id: string; sig: string }>();
@@ -347,7 +384,7 @@ const recordOrder = defineTool({
   name: "purchases_record_order",
   title: "Record an order",
   description:
-    "Record an order that was NOT placed through Windup (e.g. found in an order confirmation email). Check purchases_find_orders and purchases_open_carts first: if it matches an open cart use purchases_place_cart_order instead. If the same email (sourceRef) or the same vendor + order number is already recorded, nothing is written and you get {duplicate: true, orderId}. New orders are tagged \"from-email\" and wait for a mentor to check them. " +
+    "Record an order that was NOT placed through Windup (e.g. found in an order confirmation email). Check purchases_find_orders and purchases_open_carts first: if it matches an open cart use purchases_place_cart_order instead. If the same email (sourceRef) or the same vendor + order number is already recorded, nothing is written and you get {duplicate: true, orderId}. New orders are tagged \"from-email\" and wait for a mentor to check them. If an order with the same vendor and total was placed within a few days, the new order is still recorded but noted as a possible duplicate (probableDuplicateOf names the other order); tell the person. " +
     TAGGING_GUIDE,
   input: PastZ.extend({
     sourceRef: z.string().max(300).optional().describe("The source email's Message-ID header, so the same email is never recorded twice."),
@@ -356,7 +393,7 @@ const recordOrder = defineTool({
   async run(ctx, input) {
     const r = await recordImportedOrder(ctx.env, ctx.cfg, mcpActor(ctx), input);
     if (r.duplicate) return { duplicate: true, orderId: r.orderId, message: "Already recorded; nothing was written. Use purchases_get_order to see it." };
-    return { duplicate: false, orderId: r.orderId, order: orderSummary(ctx, await orderOr404(ctx, r.orderId)) };
+    return { duplicate: false, orderId: r.orderId, probableDuplicateOf: r.probableDuplicateOf ?? null, order: orderSummary(ctx, await orderOr404(ctx, r.orderId)) };
   },
 });
 
@@ -429,6 +466,7 @@ export const purchasesMcpTools: McpTool[] = [
   spending,
   searchParts,
   placeCartOrder,
+  updateQuantities,
   createRequestTool,
   recordOrder,
   addTracking,

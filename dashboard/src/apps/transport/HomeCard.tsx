@@ -1,4 +1,4 @@
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 import type { Leg, MyTransport, MyTransportEvent, TransportEventSummary } from "../../../../src/apps/transport/types";
 import { Loading, useApi } from "../../components";
 import { fmtTime, fmtWhen } from "../../format";

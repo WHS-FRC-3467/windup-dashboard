@@ -29,11 +29,13 @@
  *   admin   POST   /requests/:id/decide  {decision, note?}            -> RequestDto (all pending items)
  *   admin   POST   /items/:id/decide     {decision, note?, qty?}      -> RequestDto
  *   admin   POST   /items/:id/unapprove                               -> RequestDto (in_cart -> pending)
- *   admin   POST   /items/:id/cancel     {note?}                      -> RequestDto
+ *   admin   POST   /items/:id/cancel     {note?}                      -> RequestDto (a placed order's line: its estimate comes off the order's subtotal/total)
  *   admin   POST   /items/:id/recheck                                 -> RequestDto (fresh price/stock)
  *   admin   POST   /orders/:id/recheck                                -> OrderDto   (every item in a cart)
  *   admin   POST   /orders/:id/place     PlaceOrder (+ itemIds)       -> OrderDto   (409 if the cart no longer holds exactly itemIds)
- *   admin   PATCH  /orders/:id           Partial<PlaceOrder>          -> OrderDto   (edit actuals/notes)
+ *   admin   PATCH  /orders/:id           Partial<PlaceOrder>          -> OrderDto   (edit actuals/notes; amounts refused on a cart; total = subtotal + shipping + tax unless given)
+ *   admin   POST   /orders/:id/unplace                                -> OrderDto   ("Undo Mark ordered": back to the vendor's open cart, which is returned)
+ *   admin   PATCH  /orders/:id/quantities {items: QtyChange[]}       -> OrderDto   (what was really ordered)
  *   admin   DELETE /orders/:id                                        -> {ok}       (past orders only)
  *   admin   POST   /orders/:id/review                                 -> OrderDto   ("Looks right": clears needsReview)
  *   admin   POST   /orders/past          PastOrderInput               -> OrderDto
@@ -205,6 +207,21 @@ export interface ShipmentDto {
   eta: string | null;
   deliveredAt: number | null;
   checkedAt: number | null;
+  /** Automatic tracking keeps failing on this number (null when healthy). Staff pages only. */
+  trackingProblem: TrackingProblem | null;
+}
+
+/** Consecutive failed 17TRACK lookups of one shipment (#41). */
+export interface TrackingProblem {
+  /** "rejected": 17TRACK turned the number down; "error": it gave no usable answer (network, 5xx…). */
+  kind: "rejected" | "error";
+  /** 17TRACK's reason or the error, if any. */
+  reason: string | null;
+  failures: number;
+  /** The cron gave up; only Refresh tracking (or editing the number or carrier) tries again. */
+  stopped: boolean;
+  /** When the cron tries again (null when stopped). */
+  retryAt: number | null;
 }
 
 export interface ItemDto {
@@ -221,7 +238,10 @@ export interface ItemDto {
   url: string | null;
   imageUrl: string | null;
   unitPriceCents: number;
+  /** How many are (or will be) ordered. */
   qty: number;
+  /** How many were asked for, when an admin changed qty since (approval or the real order); null = same as qty. */
+  requestedQty: number | null;
   lineCents: number;
   inStockAtRequest: boolean | null;
   inStockNow: boolean | null;
@@ -320,6 +340,14 @@ export interface PlaceOrder {
    * cart is marked ordered only if those are exactly the items in it now; otherwise 409.
    */
   itemIds?: string[];
+  /** Quantities actually ordered, for cart items where the real order differs (POST /place only). */
+  items?: QtyChange[];
+}
+
+/** A new ordered quantity for one item of an order. */
+export interface QtyChange {
+  id: string;
+  qty: number;
 }
 
 export interface PastOrderLine {
@@ -368,6 +396,8 @@ export interface SpendingRow {
   spentCents: number;
   committedCents: number;
   pendingCents: number;
+  /** byAccount only: the part of spentCents from orders still under Needs review. */
+  awaitingReviewCents?: number;
 }
 
 export interface SpendingDto {
@@ -382,6 +412,13 @@ export interface SpendingDto {
   /** Items awaiting approval + submitted reimbursements. */
   pendingCents: number;
   remainingCents: number;
+  /**
+   * The part of spentCents from placed orders still under Needs review (recorded through the
+   * Claude connector or flagged as a probable duplicate). Already included in spentCents.
+   */
+  awaitingReviewCents: number;
+  /** How many orders make up awaitingReviewCents. */
+  awaitingReviewOrders: number;
   /** Per tag. A request with two tags counts toward both, so these can add up to more than the total. */
   byTag: SpendingRow[];
   byVendor: SpendingRow[];

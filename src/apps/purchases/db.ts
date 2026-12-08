@@ -6,6 +6,7 @@ import { DateTime } from "luxon";
 import type { Env } from "../../env";
 import type { AppConfig } from "../../config/schema";
 import { randomId } from "../../lib/crypto";
+import { MAX_TRACKING_FAILURES } from "./tracking";
 import type {
   BoardItem,
   FileDto,
@@ -20,7 +21,7 @@ import type {
   ShipmentStatus,
   TagDto,
 } from "./types";
-import { cartPermalink, historyUrl } from "./vendors/sites";
+import { canonicalVendorKey, cartPermalink, historyUrl } from "./vendors/sites";
 
 // ---------------------------------------------------------------------------
 // Rows
@@ -58,6 +59,8 @@ export interface ItemRow {
   photo_checked_at?: number | null;
   unit_price_cents: number;
   qty: number;
+  /** What was asked for, once an admin changed qty (migration 0020); null = never changed. */
+  requested_qty?: number | null;
   in_stock_at_request: number | null;
   in_stock_now: number | null;
   price_now_cents: number | null;
@@ -114,6 +117,11 @@ export interface ShipmentRow {
   registered: number;
   checked_at: number | null;
   created_at: number;
+  /** Tracking backoff (migration 0022, tracking.ts): consecutive failed lookups, next try, last reason. */
+  track_failures?: number;
+  track_retry_at?: number | null;
+  track_error?: string | null;
+  track_error_kind?: "rejected" | "error" | null;
 }
 
 export interface ReimbursementRow {
@@ -162,10 +170,36 @@ export interface Actor {
   id: string;
   name: string | null;
   role: "admin" | "mentor" | "student";
+  /**
+   * Staff only: their own Slack user id (see staffSlackId), so requests they made in Slack, which
+   * are stored under that Slack id, count as theirs. Never set for students.
+   */
+  slackId?: string | null;
 }
 
 export const actorLabel = (a: Actor) => a.name || a.id;
 export const isStaff = (a: Actor) => a.role === "admin" || a.role === "mentor";
+
+/**
+ * Whether a row made by (kind, id) belongs to this actor: same identity, or, for staff, the row
+ * was made in Slack by their own Slack account (#42). A student only ever matches their own id.
+ */
+export function ownsRow(a: Actor, kind: string, id: string): boolean {
+  if (a.kind === kind && a.id.toLowerCase() === id.toLowerCase()) return true;
+  return a.kind === "google" && isStaff(a) && !!a.slackId && kind === "slack" && id === a.slackId;
+}
+
+/**
+ * A staff member's own Slack user id: the roster account (slack_users, synced from Slack profiles)
+ * whose email is their sign-in email. Null when none or more than one account has that email, so an
+ * ambiguous roster never links a mentor to someone else's Slack requests.
+ */
+export async function staffSlackId(env: Env, email: string): Promise<string | null> {
+  const { results } = await env.DB.prepare("SELECT user_id FROM slack_users WHERE lower(email) = lower(?1) AND deleted = 0 LIMIT 2")
+    .bind(email)
+    .all<{ user_id: string }>();
+  return results.length === 1 ? results[0].user_id : null;
+}
 
 export const newId = (prefix: string) => `${prefix}_${randomId(9)}`;
 
@@ -213,8 +247,18 @@ export function localDateMs(tz: string, date: string): number | null {
 
 const tagDto = (t: TagRow): TagDto => ({ id: t.id, name: t.name, color: t.color, hidden: !!t.hidden });
 
-/** Make sure the starter tags from config exist (cheap: INSERT OR IGNORE). */
+/**
+ * Add the starter tags from config, once. They count as seeded while any tag made from config
+ * is left (renaming keeps it, created_by stays 'config') or once an admin has ever renamed,
+ * recolored, hidden or merged a tag (purchase_log entity 'tag'). Without that, a starter tag
+ * renamed ("Drivetrain" → "Drive") or merged away came back empty on the next read.
+ */
 export async function seedTags(env: Env, cfg: AppConfig): Promise<void> {
+  if (!cfg.purchases.tags.length) return;
+  const seeded = await env.DB.prepare(
+    "SELECT EXISTS (SELECT 1 FROM purchase_tags WHERE created_by = 'config') OR EXISTS (SELECT 1 FROM purchase_log WHERE entity = 'tag') AS done",
+  ).first<{ done: number }>();
+  if (seeded?.done) return;
   const now = Date.now();
   await batch(
     env,
@@ -334,6 +378,7 @@ export function itemDto(i: ItemRow, order: OrderRow | undefined, ships: Shipment
     imageUrl: i.image_url,
     unitPriceCents: i.unit_price_cents,
     qty: i.qty,
+    requestedQty: i.requested_qty != null && i.requested_qty !== i.qty ? i.requested_qty : null,
     lineCents: lineCents(i),
     inStockAtRequest: bool(i.in_stock_at_request),
     inStockNow: bool(i.in_stock_now),
@@ -392,7 +437,15 @@ export function shipmentDto(s: ShipmentRow): ShipmentDto {
     eta: s.eta,
     deliveredAt: s.delivered_at,
     checkedAt: s.checked_at,
+    trackingProblem: trackingProblem(s),
   };
+}
+
+function trackingProblem(s: ShipmentRow): ShipmentDto["trackingProblem"] {
+  const n = s.track_failures ?? 0;
+  if (n <= 0) return null;
+  const stopped = n >= MAX_TRACKING_FAILURES;
+  return { kind: s.track_error_kind === "rejected" ? "rejected" : "error", reason: s.track_error ?? null, failures: n, stopped, retryAt: stopped ? null : (s.track_retry_at ?? null) };
 }
 
 const fileDto = (f: FileRow): FileDto => ({ id: f.id, driveFileId: f.drive_file_id, name: f.name, uploadedBy: f.uploaded_by, at: f.at });
@@ -436,7 +489,7 @@ export async function requestDtos(env: Env, reqs: RequestRow[], viewer?: Actor):
   return reqs.map((r) => {
     const its = byReq.get(r.id) ?? [];
     const dtos = its.map((i) => itemDto(i, i.order_id ? orders.get(i.order_id) : undefined, i.order_id ? (ships.get(i.order_id) ?? []) : []));
-    const own = !!viewer && viewer.kind === r.requester_kind && viewer.id.toLowerCase() === r.requester_id.toLowerCase();
+    const own = !!viewer && ownsRow(viewer, r.requester_kind, r.requester_id);
     return {
       id: r.id,
       requester: { kind: r.requester_kind, id: r.requester_id, name: r.requester_name },
@@ -574,10 +627,49 @@ export async function findDuplicateOrder(
   return null;
 }
 
+/** Days either side of a new order's date in which an order with the same vendor and total is "probably the same order". */
+export const PROBABLE_DUPLICATE_DAYS = 3;
+
+/**
+ * An existing order that a new one probably repeats although findDuplicateOrder found no match
+ * (issue #40: one copy typed without an order number): same vendor, same total, placed within
+ * PROBABLE_DUPLICATE_DAYS local days of it, not a cart or cancelled, and with no different order
+ * number (two different numbers are two orders). Null without a total. Closest date first.
+ */
+export async function findProbableDuplicateOrder(
+  env: Env,
+  cfg: AppConfig,
+  q: { vendorKey: string; totalCents: number | null | undefined; placedAt: number; vendorOrderNo?: string | null; excludeId?: string },
+): Promise<OrderRow | null> {
+  if (!q.totalCents) return null;
+  const day = DateTime.fromMillis(q.placedAt, { zone: cfg.timezone }).startOf("day");
+  const from = day.minus({ days: PROBABLE_DUPLICATE_DAYS }).toMillis();
+  const to = day.plus({ days: PROBABLE_DUPLICATE_DAYS + 1 }).toMillis();
+  return env.DB.prepare(
+    `SELECT * FROM purchase_orders
+     WHERE vendor_key = ?1 AND total_cents = ?2 AND placed_at >= ?3 AND placed_at < ?4 AND status NOT IN ('cart', 'cancelled') AND id != ?5
+       AND (?6 = '' OR vendor_order_no IS NULL OR ${ORDER_NO_SQL} = '' OR ${ORDER_NO_SQL} = ?6)
+     ORDER BY abs(placed_at - ?7), created_at LIMIT 1`,
+  )
+    .bind(q.vendorKey, q.totalCents, from, to, q.excludeId ?? "", normOrderNo(q.vendorOrderNo), q.placedAt)
+    .first<OrderRow>();
+}
+
+/** The note put on an order flagged by findProbableDuplicateOrder; the Needs review list shows it. */
+export function probableDuplicateNote(cfg: AppConfig, twin: OrderRow): string {
+  const on = twin.placed_at === null ? "" : ` placed ${DateTime.fromMillis(twin.placed_at, { zone: cfg.timezone }).toISODate()}`;
+  const no = twin.vendor_order_no ? `order ${twin.vendor_order_no}` : "order with no order number";
+  const total = `$${((twin.total_cents ?? 0) / 100).toFixed(2)}`;
+  return `Possible duplicate: same vendor and total (${total}) as ${twin.vendor_name} ${no}${on} (${twin.id}). If it is the same order, delete this one.`;
+}
+
 export interface OrderFilter {
   /** Part of the vendor's order number (any case, "#" ignored). */
   vendorOrderNo?: string;
+  /** A supported vendor's key, or a store key or store name in any spelling ("store:amazon-com", "Amazon.com"). */
   vendorKey?: string;
+  /** Exactly this total (integer cents). */
+  totalCents?: number;
   /** Placed on or after / on or before these local dates (YYYY-MM-DD). */
   from?: string;
   to?: string;
@@ -596,7 +688,8 @@ export async function findOrders(env: Env, cfg: AppConfig, f: OrderFilter): Prom
   };
   const no = normOrderNo(f.vendorOrderNo);
   if (no) add((n) => `instr(${ORDER_NO_SQL}, ${n}) > 0`, no);
-  if (f.vendorKey) add((n) => `vendor_key = ${n}`, f.vendorKey);
+  if (f.vendorKey?.trim()) add((n) => `vendor_key = ${n}`, canonicalVendorKey(f.vendorKey));
+  if (f.totalCents !== undefined) add((n) => `total_cents = ${n}`, f.totalCents);
   if (f.status) add((n) => `status = ${n}`, f.status);
   if (f.needsReview !== undefined) add((n) => `needs_review = ${n}`, f.needsReview ? 1 : 0);
   const from = f.from ? localDateMs(cfg.timezone, f.from) : null;

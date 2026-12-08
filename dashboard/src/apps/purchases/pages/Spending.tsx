@@ -1,7 +1,8 @@
+import { Link } from "react-router";
 import type { SpendingDto, SpendingRow } from "../../../../../src/apps/purchases/types";
 import { ErrorBox, Loading, PageHeader, useApi } from "../../../components";
 import { fmtDate } from "../../../format";
-import { money } from "../logic";
+import { money, plural } from "../logic";
 import { API, WithMeta } from "../shared";
 
 /** Season budget and where the money went. Mentors only. */
@@ -94,6 +95,11 @@ function BudgetBar({ s }: { s: SpendingDto }) {
           <span className="pu-swatch pu-budget-pending" aria-hidden="true" /> Waiting for approval
         </li>
       </ul>
+      {(s.awaitingReviewCents ?? 0) > 0 && (
+        <p className="muted small">
+          {money(s.awaitingReviewCents)} of Spent is {plural(s.awaitingReviewOrders, "order")} waiting under <Link to="/purchases/tracking">Needs review</Link> on the Tracking page.
+        </p>
+      )}
     </section>
   );
 }
@@ -188,6 +194,7 @@ function AccountTable({ rows, spentCents }: { rows: SpendingRow[]; spentCents: n
               </td>
               <td data-label="Spent" className="num">
                 {money(r.spentCents)}
+                {(r.awaitingReviewCents ?? 0) > 0 && <span className="muted small block">incl. {money(r.awaitingReviewCents!)} awaiting review</span>}
               </td>
               <td data-label="Share" className="num">
                 {spentCents > 0 ? `${Math.round((r.spentCents / spentCents) * 100)}%` : "—"}

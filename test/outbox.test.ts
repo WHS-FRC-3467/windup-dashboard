@@ -10,7 +10,8 @@ vi.mock("../src/google/auth", () => ({
   googleFetch: vi.fn(async (_env: unknown, _scopes: string[], url: string, init?: RequestInit) => fetch(url, init)),
 }));
 
-import worker, { DM_OUTBOX_CRON } from "../src/index";
+import worker from "../src/index";
+import { DM_OUTBOX_CRON } from "../src/slack/outbox";
 import { runScheduledJobs } from "../src/jobs/index";
 import { MAX_PUBLISH_PER_TICK, publishDueEvents } from "../src/jobs/publish";
 import { DRAIN_MAX, MAX_ATTEMPTS, STALE_CLAIM_MS, STUCK_AFTER_MS, drainDmOutbox, drainIfStuck, queueDms, type QueuedDm } from "../src/slack/outbox";
@@ -308,5 +309,15 @@ describe("one cron run stays inside the free plan's subrequests", () => {
 
     const s3 = await runScheduledJobs(env, new Date(run + 5 * 60_000));
     expect(s3.rosterRefreshed).toBe(true);
+  });
+});
+
+describe("Worker entry module", () => {
+  it("exports only handlers (the Workers runtime refuses to start otherwise)", async () => {
+    const entry: Record<string, unknown> = await import("../src/index");
+    for (const [name, value] of Object.entries(entry)) {
+      expect(["function", "object"], `export ${name}`).toContain(typeof value);
+      expect(value, `export ${name}`).not.toBeNull();
+    }
   });
 });

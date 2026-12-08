@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { PurchasesMeta, TagDto } from "../../../src/apps/purchases/types";
 import { api, errorMessage } from "../api";
 import { Badge, ErrorBox, Loading, useApi } from "../components";
@@ -236,6 +236,26 @@ function TagRow({
   merge: (t: TagDto, into: number) => void;
 }) {
   const [name, setName] = useState(t.name);
+  const shownColor = t.color && /^#[0-9a-f]{6}$/i.test(t.color) ? t.color : "#ffc000";
+  // The picker's value while it is open. React's onChange fires on every drag step, so the color is
+  // saved once, when the person finishes: the native "change" event (picker closed) or blur.
+  const [color, setColor] = useState(shownColor);
+  const colorRef = useRef<HTMLInputElement>(null);
+  const sent = useRef(shownColor.toLowerCase());
+  const commitColor = useRef<() => void>(() => {});
+  commitColor.current = () => {
+    const v = (colorRef.current?.value ?? color).toLowerCase();
+    if (!/^#[0-9a-f]{6}$/.test(v) || v === sent.current) return;
+    sent.current = v;
+    patch(t, { color: v });
+  };
+  useEffect(() => {
+    const el = colorRef.current;
+    if (!el) return;
+    const onCommit = () => commitColor.current();
+    el.addEventListener("change", onCommit);
+    return () => el.removeEventListener("change", onCommit);
+  }, []);
   return (
     <tr className={t.hidden ? "row-muted" : undefined}>
       <td data-label="Name">
@@ -256,9 +276,11 @@ function TagRow({
             type="color"
             className="pu-color"
             aria-label={`Color of tag ${t.name}`}
-            value={t.color && /^#[0-9a-f]{6}$/i.test(t.color) ? t.color : "#ffc000"}
+            ref={colorRef}
+            value={color}
             disabled={busy}
-            onChange={(e) => patch(t, { color: e.target.value })}
+            onChange={(e) => setColor(e.target.value)}
+            onBlur={() => commitColor.current()}
           />
           {t.color ? (
             <button type="button" className="btn-link small" disabled={busy} onClick={() => patch(t, { color: null })}>

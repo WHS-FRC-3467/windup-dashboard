@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router";
 import type { PersonStats } from "../../../../../src/api/types";
 import { Avatar, ErrorBox, Loading, PageHeader, useApi } from "../../../components";
 import { dayStart, hrs, pct } from "../../../format";

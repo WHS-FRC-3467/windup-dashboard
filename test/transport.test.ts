@@ -410,6 +410,8 @@ describe("Windup Transport", () => {
       // A viewer can't assign or remove someone else.
       expect((await call("POST", `/api/transport/vehicles/${b.id}/chaperones`, viewer, { email: "x@team3467.org" })).status).toBe(403);
       expect((await call("DELETE", `/api/transport/vehicles/${b.id}/chaperones/admin%40team3467.org`, viewer)).status).toBe(403);
+      // A literal "%" (sent as %25) is decoded once by the router, never twice into a 500.
+      expect((await call("DELETE", `/api/transport/vehicles/${b.id}/chaperones/${encodeURIComponent("50%zz@team3467.org")}`, viewer)).status).toBe(403);
       res = await call("DELETE", `/api/transport/vehicles/${b.id}/chaperones/viewer%40team3467.org`, viewer);
       expect(res.status).toBe(200);
       expect((await call("POST", `/api/transport/vehicles/${b.id}/chaperones`, admin, {})).status).toBe(200);

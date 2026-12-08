@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import type { EventSummary } from "../../../../../src/api/types";
 import { Badge, ErrorBox, Loading, PageHeader, useApi, useMe } from "../../../components";
 import { fmtWhen } from "../../../format";

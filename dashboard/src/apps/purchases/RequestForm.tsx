@@ -42,8 +42,8 @@ export function RequestForm({
   const [added, setAdded] = useState<string | null>(null);
 
   useEffect(() => {
-    if (persist) saveDraft(draftIsEmpty(d) ? null : d);
-  }, [d, persist]);
+    if (persist) saveDraft(meta.me, draftIsEmpty(d) ? null : d);
+  }, [d, persist, meta.me]);
 
   const addItem = (item: NewItem) => {
     setD((x) => {

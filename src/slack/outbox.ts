@@ -1,5 +1,5 @@
 /**
- * DM outbox (table dm_outbox, migration 0020).
+ * DM outbox (table dm_outbox, migration 0024).
  *
  * Why: a Worker invocation on Cloudflare's free plan may make 50 subrequests, and Slack calls and
  * D1 queries both count. One DM is two Slack calls (conversations.open + chat.postMessage), so a
@@ -29,6 +29,14 @@ export interface QueuedDm {
   blocks?: Block[];
   meta: DmMeta;
 }
+
+/**
+ * The cron trigger that only sends queued DMs (wrangler.toml [triggers]). It is a trigger of its
+ * own so the sends get a whole invocation's subrequests, apart from the 5-minute jobs.
+ * It lives here, not in src/index.ts: the Workers runtime refuses to start a Worker whose entry
+ * module exports anything but handlers.
+ */
+export const DM_OUTBOX_CRON = "* * * * *";
 
 /** DMs sent per drain run. 20 × 2 Slack calls + 2 D1 batches = 42 of the 50 subrequests. */
 export const DRAIN_MAX = 20;

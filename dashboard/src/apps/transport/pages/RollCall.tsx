@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link, useParams, useSearchParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router";
 import type { BoardingInput, BoardingLeg, RollCall } from "../../../../../src/apps/transport/types";
 import { api, errorMessage } from "../../../api";
 import { Avatar, ErrorBox, Loading, useFlash, useMe } from "../../../components";

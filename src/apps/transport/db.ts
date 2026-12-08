@@ -62,7 +62,7 @@ export interface VehicleRow {
   /** Cars: round-trip miles for the mileage log, and who entered them. */
   miles?: number | null;
   miles_by?: string | null;
-  /** Who cancelled it: staff email, a student's Slack id or "system" (migration 0021; null on older rows). */
+  /** Who cancelled it: staff email, a student's Slack id or "system" (migration 0025; null on older rows). */
   cancelled_by?: string | null;
   /** Daily shuttles: JSON array of the columns staff edited by hand; the shuttle sync leaves them alone (migration 0021). */
   staff_edited?: string | null;

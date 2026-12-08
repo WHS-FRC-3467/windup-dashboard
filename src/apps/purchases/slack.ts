@@ -9,17 +9,18 @@
  * keys. Entry fields carry a revision suffix in their block_id (`qty_3`), bumped after Add item, so
  * Slack clears them; request fields keep stable block_ids, so their input survives views.update.
  */
-import type { Env } from "../../env";
+import type { Context } from "hono";
+import type { AppEnv, Env } from "../../env";
 import type { AppConfig } from "../../config/schema";
 import { getConfig } from "../../config/load";
 import { ApiError } from "../../api/http";
 import { SlackApiError, SlackClient, type Block } from "../../slack/api";
 import { esc } from "../../slack/blocks";
 import type { SlackActionHandler, SlackCommandHandler, SlackOptionsHandler, SlackShortcutHandler, SlackViewHandler } from "../types";
-import type { NewItem, NewRequest, ProductDto, SearchHit, VariantDto } from "./types";
+import type { NewItem, NewRequest, ProductDto, SearchHit, SearchResponse, VariantDto } from "./types";
 import { cleanTagName, listTags, type Actor } from "./db";
 import { createRequest } from "./ops";
-import { lookupUrl, productFor, searchVendor, vendorByKey, VENDORS } from "./vendors/index";
+import { lookupUrl, normalizeQuery, productFor, searchVendor, vendorByKey, VENDORS } from "./vendors/index";
 import { productUrl } from "./vendors/sites";
 
 export const COMMAND = "/purchase";
@@ -49,7 +50,6 @@ export const NONE = "none";
 export const MAX_SLACK_ITEMS = 15;
 const META_LIMIT = 2900;
 const LOOKUP_TIMEOUT_MS = 2000;
-const SEARCH_TIMEOUT_MS = 2500;
 
 // ---------------------------------------------------------------------------
 // Modal state (private_metadata)
@@ -342,7 +342,12 @@ async function openRequestModal(env: Env, triggerId: string): Promise<void> {
   await SlackClient.fromEnv(env).viewsOpen(triggerId, requestModal(env, { r: 0, i: [] }));
 }
 
-/** The requester as a purchases Actor. Mentors too: approval happens on the dashboard. */
+/**
+ * The requester as a purchases Actor: always the Slack identity, mentors too (approval happens on
+ * the dashboard). A mentor's Slack-made request still shows under their My requests: on the
+ * dashboard they own rows made by their own Slack id (ownsRow / staffSlackId in ./db, #42). Mapping
+ * here instead (Slack id → staff email) would trust the roster's profile email to grant identity.
+ */
 export async function slackActor(env: Env, userId: string, fallbackName?: string | null): Promise<Actor> {
   const u = await env.DB.prepare("SELECT real_name, display_name, name FROM slack_users WHERE user_id = ?1")
     .bind(userId)
@@ -563,10 +568,106 @@ const onRemove: SlackActionHandler = async ({ env, payload, action }) => {
 // Typeahead (block_suggestion)
 // ---------------------------------------------------------------------------
 
-const partOptions: SlackOptionsHandler = async ({ env, cfg, payload }) => {
+/**
+ * Slack waits at most 3 s for options. The handler answers within OPTIONS_DEADLINE_MS of starting
+ * (signature check and config load come before it); a search still running then goes on in the
+ * background (waitUntil) with a vendor timeout long enough for a slow store, and fills the 1 h
+ * search cache, so the next keystroke or a retry of the same words is answered from the cache.
+ */
+export const OPTIONS_DEADLINE_MS = 2200;
+/** Vendor timeout for a typeahead search (it may finish after the answer, in the background). */
+const SEARCH_TIMEOUT_MS = 8000;
+export const STILL_SEARCHING = "Still searching… type another letter or try again in a moment.";
+
+/**
+ * How long a search counts as in progress. A search can make two vendor calls one after the other
+ * (the suggest search, then the product page for SKU-like words), each up to SEARCH_TIMEOUT_MS.
+ * An older mark is treated as absent, so a search whose background work was cut off can't block
+ * its words for longer than this.
+ */
+export const SEARCH_MARK_MS = 2 * SEARCH_TIMEOUT_MS + 2000;
+const MAX_SEARCH_MARKS = 200;
+
+/**
+ * Searches in progress in this isolate: vendor + normalized query -> when it started. Plain numbers
+ * only: a Worker request must never await another request's promise (its I/O belongs to that
+ * request), so a repeat of the same words while one is running gets the "still searching" hint
+ * and asks the vendor nothing. The owner clears its mark once its search has settled, which is
+ * after the search wrote the cache, so the next keystroke reads the cache.
+ */
+const searchMarks = new Map<string, number>();
+
+function searchKey(vendor: string, query: string): string {
+  return `${vendor}\n${normalizeQuery(query)}`;
+}
+
+/** Mark this search as started; false when the same search is already running (fresh mark). */
+function markSearch(key: string, now: number): boolean {
+  const at = searchMarks.get(key);
+  if (at !== undefined && now - at < SEARCH_MARK_MS) return false;
+  searchMarks.delete(key);
+  if (searchMarks.size >= MAX_SEARCH_MARKS) {
+    for (const [k, t] of searchMarks) if (now - t >= SEARCH_MARK_MS) searchMarks.delete(k);
+    // Still full: drop the oldest (Map keeps insertion order).
+    for (const k of searchMarks.keys()) {
+      if (searchMarks.size < MAX_SEARCH_MARKS) break;
+      searchMarks.delete(k);
+    }
+  }
+  searchMarks.set(key, now);
+  return true;
+}
+
+/** Number of searches marked in progress (tests). */
+export const searchMarkCount = () => searchMarks.size;
+
+function startSearch(env: Env, cfg: AppConfig, vendor: string, query: string, key: string, startedAt: number): Promise<SearchResponse> {
+  return searchVendor(env, cfg, vendor, query, { timeoutMs: SEARCH_TIMEOUT_MS })
+    .catch((e): SearchResponse => {
+      console.warn("purchases: Slack part search failed", (e as Error)?.message);
+      return { results: [], stale: true, note: null };
+    })
+    .finally(() => {
+      // Only our own mark: a newer search of the same words may have replaced a stale one.
+      if (searchMarks.get(key) === startedAt) searchMarks.delete(key);
+    });
+}
+
+/** The promise's value, or null when it isn't ready within `ms`. Clears its timer either way. */
+async function within<T>(p: Promise<T>, ms: number): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([p, new Promise<null>((r) => (timer = setTimeout(() => r(null), ms)))]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+/** Keep the Worker alive for work that outlives the response. */
+function keepRunning(c: Context<AppEnv>, p: Promise<unknown>): void {
+  const work = p.catch((e) => console.error("purchases: background work failed", e));
+  try {
+    c.executionCtx.waitUntil(work);
+  } catch {
+    // No execution context (some tests): `work` already handles its own errors.
+  }
+}
+
+const partOptions: SlackOptionsHandler = async ({ c, env, cfg, payload }) => {
   const vendor: string | undefined = valueOf(payload.view, ACTION_VENDOR)?.selected_option?.value ?? readState(payload.view).v;
   if (!vendor || vendor === OTHER || !vendorByKey(vendor)) return { options: [opt("Pick a store first", NONE)] };
-  const res = await searchVendor(env, cfg, vendor, String(payload.value ?? ""), { timeoutMs: SEARCH_TIMEOUT_MS });
+  const query = String(payload.value ?? "");
+  const key = searchKey(vendor, query);
+  const startedAt = Date.now();
+  const stillSearching = { options: [opt(STILL_SEARCHING, NONE)] };
+  // The same words are being searched (by an earlier request): don't ask the vendor again.
+  if (!markSearch(key, startedAt)) return stillSearching;
+  const search = startSearch(env, cfg, vendor, query, key, startedAt);
+  const res = await within(search, OPTIONS_DEADLINE_MS);
+  if (!res) {
+    keepRunning(c, search);
+    return stillSearching;
+  }
   const options: object[] = [];
   const seen = new Set<string>();
   for (const h of res.results) {

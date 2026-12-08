@@ -78,6 +78,12 @@ async function connect(email = "admin@team3467.org"): Promise<string> {
   const html = await page.text();
   expect(html).toContain("Allow Claude to use Windup Dashboard?");
   const handle = /name="handle" value="([^"]+)"/.exec(html)![1];
+  // The consent page is a raw Response; the dashboard session (1 h left, so renewed) still gets its
+  // fresh cookie, once, next to the library's own consent cookie.
+  const set = page.headers.getSetCookie();
+  expect(set.filter((c) => c === `${dash}; Max-Age=${14 * 86_400}; Path=/; HttpOnly; Secure; SameSite=Lax`)).toHaveLength(1);
+  expect(set.filter((c) => c.startsWith("att_dash="))).toHaveLength(1);
+  expect(set.length).toBeGreaterThan(1);
 
   const form = new URLSearchParams({ handle, decision: "approve" });
   const approved = await req("/authorize", {
@@ -207,6 +213,27 @@ describe("sign-in", () => {
     const del = await req(`/api/mcp/connections/${encodeURIComponent("admin@team3467.org")}/${body.connections[0].id}`, { method: "DELETE", headers: { cookie, origin: BASE } });
     expect(del.status).toBe(200);
     expect((await rpc(token, { jsonrpc: "2.0", id: 1, method: "tools/list" })).status).toBe(401);
+
+    // Gone now, so removing it again is a 404, as is an id nobody holds.
+    const again = await req(`/api/mcp/connections/${encodeURIComponent("admin@team3467.org")}/${body.connections[0].id}`, { method: "DELETE", headers: { cookie, origin: BASE } });
+    expect(again.status).toBe(404);
+  });
+
+  it("answers 404, not 500, for ids and emails with a literal %", async () => {
+    const cookie = await session("admin@team3467.org");
+    const del = (email: string, id: string, c = cookie) => req(`/api/mcp/connections/${encodeURIComponent(email)}/${encodeURIComponent(id)}`, { method: "DELETE", headers: { cookie: c, origin: BASE } });
+    for (const [email, id] of [
+      ["admin@team3467.org", "50%off"],
+      ["admin@team3467.org", "%E0%A4%A"],
+      ["a%b@team3467.org", "abc"],
+      ["%zz@team3467.org", "%"],
+    ]) {
+      const res = await del(email, id);
+      expect(res.status, `${email} ${id}`).toBe(404);
+      expect(((await res.json()) as any).error).toBe("not_found");
+    }
+    // A mentor still can't touch someone else's, % or not.
+    expect((await del("a%b@team3467.org", "abc", await session("viewer@team3467.org", "Vic"))).status).toBe(403);
   });
 });
 

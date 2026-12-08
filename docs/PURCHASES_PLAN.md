@@ -143,6 +143,11 @@ request: draft → submitted → (partly approved | approved | denied) → order
   the ids of the items the admin was shown (`itemIds`): if the cart holds anything else by then
   (another admin approved or removed a part), nothing is ordered and the admin is asked to reload.
   An item approved at the same moment never lands on the placed order; it goes into the new cart.
+- **Quantities ordered**: when the real order doesn't match the request (sold in packs, not enough in
+  stock), the admin changes each item's quantity in the Mark ordered popup, or later with **Change
+  quantities…** on the Tracking tab (`PATCH /orders/:id/quantities`). The item keeps what was asked for
+  (`requested_qty`, migration 0020; also set when an admin approves a different quantity) and shows
+  "asked for N". Received counts above the new quantity drop to it. Recorded amounts don't change.
 - **Shipments**: one or more tracking numbers per order (carrier auto-detected, editable).
   - With `SEVENTEENTRACK_API_KEY` set: numbers are registered with 17TRACK, and a cron job polls
     active numbers every 2 h (`purchases-tracking`). It stores status (info received / in transit /
@@ -182,6 +187,9 @@ be edited or deleted (admin, logged).
   awaiting approval. Shown as a bar against the budget, plus a breakdown **by tag** and by vendor, month
   by month, with a CSV export. A request with two tags counts toward both, so the per-tag totals
   can add up to more than the total spent (the page says so); the budget bar uses each dollar once.
+- Orders under **Needs review** (recorded through the Claude connector, or a probable duplicate)
+  still count as spent; the page, the By account table, the CSV status column and the connector's
+  `purchases_spending` also show how much of Spent they make up until an admin presses "Looks right".
 - Shipping and tax are recorded per order, not per item. For the tag breakdown they are split
   across the order's items in proportion to their cost.
 - **Who sees it:** every mentor (`requireMentor`: mentors and admins). Students never see the tab,

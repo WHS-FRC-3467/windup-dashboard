@@ -10,7 +10,7 @@ import { audit, requireMentor } from "../auth/session";
 import { knownGroupMembers } from "../auth/roles";
 import { getConfig } from "../config/load";
 import { ApiError, jsonErrorHandler, sameOriginOnly } from "../api/http";
-import { listConnections, mcpResource, revokeConnection } from "./oauth";
+import { connectionExists, listConnections, mcpResource, revokeConnection } from "./oauth";
 
 export const mcpApi = new Hono<AppEnv>();
 mcpApi.onError(jsonErrorHandler);
@@ -31,8 +31,10 @@ mcpApi.get("/connections", async (c) => {
 
 mcpApi.delete("/connections/:email/:id", async (c) => {
   const user = c.get("user")!;
-  const email = decodeURIComponent(c.req.param("email")).toLowerCase();
+  // Hono has already decoded route parameters; decoding again breaks on a literal "%".
+  const email = c.req.param("email").toLowerCase();
   if (email !== user.email.toLowerCase() && user.role !== "admin") throw new ApiError(403, "forbidden", "Admins only.");
+  if (!(await connectionExists(c.env, email, c.req.param("id")))) throw new ApiError(404, "not_found", "No such connection.");
   await revokeConnection(c.env, email, c.req.param("id"));
   await audit(c.env, user.email, "mcp.disconnect", { email, grant: c.req.param("id") });
   return c.json({ ok: true });
