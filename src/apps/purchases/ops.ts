@@ -134,11 +134,25 @@ async function cleanItems(env: Env, cfg: AppConfig, items: NewItem[], verify: bo
   return out;
 }
 
-function insertItem(env: Env, requestId: string, c: CleanItem, now: number, status = "pending", orderId: string | null = null, received = 0, receivedBy: string | null = null, receivedAt: number | null = null): D1PreparedStatement {
+/** SQL condition: every item of the request bound at ?n is still pending (updateRequest's guard). */
+const allPending = (n: number) => `NOT EXISTS (SELECT 1 FROM purchase_items WHERE request_id = ?${n} AND status != 'pending')`;
+
+function insertItem(
+  env: Env,
+  requestId: string,
+  c: CleanItem,
+  now: number,
+  status = "pending",
+  orderId: string | null = null,
+  received = 0,
+  receivedBy: string | null = null,
+  receivedAt: number | null = null,
+  onlyIfAllPending = false,
+): D1PreparedStatement {
   return env.DB.prepare(
     `INSERT INTO purchase_items (id, request_id, vendor_key, vendor_name, source, handle, variant_id, sku, name, variant_label, url, image_url,
        unit_price_cents, qty, in_stock_at_request, in_stock_now, price_now_cents, checked_at, notes, status, order_id, received_qty, received_by, received_at, created_at, updated_at)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, NULL, NULL, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?23)`,
+     SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, NULL, NULL, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?23${onlyIfAllPending ? ` WHERE ${allPending(2)}` : ""}`,
   ).bind(
     newId("pi"),
     requestId,
@@ -166,10 +180,11 @@ function insertItem(env: Env, requestId: string, c: CleanItem, now: number, stat
   );
 }
 
-function tagStmts(env: Env, requestId: string, tagIds: number[]): D1PreparedStatement[] {
+function tagStmts(env: Env, requestId: string, tagIds: number[], onlyIfAllPending = false): D1PreparedStatement[] {
+  const g = onlyIfAllPending ? ` AND ${allPending(1)}` : "";
   return [
-    env.DB.prepare("DELETE FROM purchase_request_tags WHERE request_id = ?1").bind(requestId),
-    ...tagIds.map((t) => env.DB.prepare("INSERT OR IGNORE INTO purchase_request_tags (request_id, tag_id) VALUES (?1, ?2)").bind(requestId, t)),
+    env.DB.prepare(`DELETE FROM purchase_request_tags WHERE request_id = ?1${g}`).bind(requestId),
+    ...tagIds.map((t) => env.DB.prepare(`INSERT OR IGNORE INTO purchase_request_tags (request_id, tag_id) SELECT ?1, ?2 WHERE 1${g}`).bind(requestId, t)),
   ];
 }
 
@@ -220,12 +235,23 @@ export async function updateRequest(env: Env, cfg: AppConfig, actor: Actor, id: 
   const items = await cleanItems(env, cfg, input.items ?? [], true);
   const tagIds = await resolveTagIds(env, actorLabel(actor), input.tagIds, input.newTags);
   const now = Date.now();
-  await batch(env, [
-    env.DB.prepare("UPDATE purchase_requests SET title = ?2, reason = ?3, needed_by = ?4, priority = ?5, updated_at = ?6 WHERE id = ?1").bind(id, h.title, h.reason, h.needed_by, h.priority, now),
-    env.DB.prepare("DELETE FROM purchase_items WHERE request_id = ?1 AND status = 'pending'").bind(id),
-    ...items.map((c) => insertItem(env, id, c, now)),
-    ...tagStmts(env, id, tagIds),
+  // Every statement re-checks that the whole request is still pending, so an approval that lands
+  // between the check above and this batch makes the edit change nothing (409) instead of adding
+  // the edited items next to the approved one.
+  const res = await env.DB.batch([
+    env.DB.prepare(`UPDATE purchase_requests SET title = ?2, reason = ?3, needed_by = ?4, priority = ?5, updated_at = ?6 WHERE id = ?1 AND ${allPending(1)}`).bind(
+      id,
+      h.title,
+      h.reason,
+      h.needed_by,
+      h.priority,
+      now,
+    ),
+    env.DB.prepare(`DELETE FROM purchase_items WHERE request_id = ?1 AND status = 'pending' AND ${allPending(1)}`).bind(id),
+    ...items.map((c) => insertItem(env, id, c, now, "pending", null, 0, null, null, true)),
+    ...tagStmts(env, id, tagIds, true),
   ]);
+  if (!res[0].meta.changes) throw new ApiError(409, "conflict", "Part of this request was already decided, so it can't be edited. Withdraw it or make a new one.");
   await logPurchase(env, actorLabel(actor), "request", id, "edited", { items: items.length });
 }
 
@@ -263,6 +289,12 @@ async function touchRequest(env: Env, requestId: string): Promise<void> {
   await env.DB.prepare("UPDATE purchase_requests SET updated_at = ?2 WHERE id = ?1").bind(requestId, Date.now()).run();
 }
 
+/** A guarded UPDATE changed nothing: someone else changed the item first. Always throws (409). */
+async function alreadyDecided(env: Env, itemId: string): Promise<never> {
+  const now = await getItemRow(env, itemId);
+  throw new ApiError(409, "conflict", now ? `This item is already ${now.status.replace("_", " ")}.` : "This item was changed or removed meanwhile. Refresh and try again.");
+}
+
 async function pendingItem(env: Env, itemId: string): Promise<ItemRow> {
   const i = await getItemRow(env, itemId);
   if (!i) throw notFound("Item not found.");
@@ -274,18 +306,21 @@ export async function decideItem(env: Env, actor: Actor, itemId: string, decisio
   const i = await pendingItem(env, itemId);
   const now = Date.now();
   const n = clip(note, 500);
+  // Each UPDATE re-checks "still pending", so a double click or two admins decide it only once.
   if (decision === "deny") {
-    await env.DB.prepare("UPDATE purchase_items SET status = 'denied', decided_by = ?2, decided_at = ?3, decision_note = ?4, updated_at = ?3 WHERE id = ?1")
+    const res = await env.DB.prepare("UPDATE purchase_items SET status = 'denied', decided_by = ?2, decided_at = ?3, decision_note = ?4, updated_at = ?3 WHERE id = ?1 AND status = 'pending'")
       .bind(itemId, actorLabel(actor), now, n)
       .run();
+    if (!res.meta.changes) await alreadyDecided(env, itemId);
   } else {
     if (qty !== undefined && (!Number.isInteger(qty) || qty < 1 || qty > 10_000)) throw new ApiError(400, "bad_request", "Quantity must be 1–10,000.");
     const cart = await openCartFor(env, i.vendor_key, i.vendor_name);
-    await env.DB.prepare(
+    const res = await env.DB.prepare(
       "UPDATE purchase_items SET status = 'in_cart', order_id = ?2, requested_qty = CASE WHEN ?3 != qty THEN COALESCE(requested_qty, qty) ELSE requested_qty END, qty = ?3, decided_by = ?4, decided_at = ?5, decision_note = ?6, updated_at = ?5 WHERE id = ?1 AND status = 'pending'",
     )
       .bind(itemId, cart, qty ?? i.qty, actorLabel(actor), now, n)
       .run();
+    if (!res.meta.changes) await alreadyDecided(env, itemId);
     await env.DB.prepare("UPDATE purchase_orders SET updated_at = ?2 WHERE id = ?1").bind(cart, now).run();
   }
   await touchRequest(env, i.request_id);
@@ -293,14 +328,116 @@ export async function decideItem(env: Env, actor: Actor, itemId: string, decisio
   return (await getItemRow(env, itemId))!;
 }
 
-/** Approve or deny every pending item of a request. Returns the ids decided. */
+/**
+ * The open cart of each vendor, created when needed (openCartFor for many vendors at once): one
+ * batch of inserts and one read, however many vendors (#36).
+ */
+async function openCartsFor(env: Env, vendors: Map<string, string>): Promise<Map<string, string>> {
+  const keys = [...vendors.keys()];
+  if (!keys.length) return new Map();
+  const now = Date.now();
+  await batch(
+    env,
+    keys.map((k) =>
+      env.DB.prepare(
+        `INSERT INTO purchase_orders (id, vendor_key, vendor_name, status, origin, created_at, updated_at)
+         SELECT ?1, ?2, ?3, 'cart', 'cart', ?4, ?4
+         WHERE NOT EXISTS (SELECT 1 FROM purchase_orders WHERE vendor_key = ?2 AND status = 'cart')`,
+      ).bind(newId("po"), k, vendors.get(k)!, now),
+    ),
+  );
+  const { results } = await env.DB.prepare(`SELECT id, vendor_key FROM purchase_orders WHERE status = 'cart' AND vendor_key IN (${keys.map((_, i) => `?${i + 1}`).join(",")})`)
+    .bind(...keys)
+    .all<{ id: string; vendor_key: string }>();
+  const carts = new Map(results.map((x) => [x.vendor_key, x.id]));
+  for (const k of keys) if (!carts.has(k)) throw new Error(`could not open a cart for ${k}`);
+  return carts;
+}
+
+/**
+ * Approve or deny every pending item of a request. Returns the ids decided. Does what decideItem
+ * does for each item, in a constant number of D1 round trips (#36): read the items, open the carts,
+ * then one batch for every item, cart, the request and the log.
+ */
 export async function decideRequest(env: Env, actor: Actor, requestId: string, decision: "approve" | "deny", note?: string | null): Promise<string[]> {
   const r = await getRequestRow(env, requestId);
   if (!r) throw notFound("Request not found.");
-  const { results } = await env.DB.prepare("SELECT id FROM purchase_items WHERE request_id = ?1 AND status = 'pending'").bind(requestId).all<{ id: string }>();
+  const { results } = await env.DB.prepare("SELECT * FROM purchase_items WHERE request_id = ?1 AND status = 'pending'").bind(requestId).all<ItemRow>();
   if (!results.length) throw new ApiError(409, "conflict", "Nothing in this request is waiting for a decision.");
-  for (const x of results) await decideItem(env, actor, x.id, decision, note);
+  const n = clip(note, 500);
+  const who = actorLabel(actor);
+  const carts = decision === "approve" ? await openCartsFor(env, new Map(results.map((i) => [i.vendor_key, i.vendor_name]))) : new Map<string, string>();
+  const now = Date.now();
+  const stmts: D1PreparedStatement[] = [];
+  for (const i of results) {
+    if (decision === "deny") {
+      stmts.push(
+        env.DB.prepare("UPDATE purchase_items SET status = 'denied', decided_by = ?2, decided_at = ?3, decision_note = ?4, updated_at = ?3 WHERE id = ?1 AND status = 'pending'").bind(i.id, who, now, n),
+      );
+    } else {
+      stmts.push(
+        env.DB.prepare(
+          "UPDATE purchase_items SET status = 'in_cart', order_id = ?2, requested_qty = CASE WHEN ?3 != qty THEN COALESCE(requested_qty, qty) ELSE requested_qty END, qty = ?3, decided_by = ?4, decided_at = ?5, decision_note = ?6, updated_at = ?5 WHERE id = ?1 AND status = 'pending'",
+        ).bind(i.id, carts.get(i.vendor_key)!, i.qty, who, now, n),
+      );
+    }
+  }
+  for (const cart of new Set(carts.values())) stmts.push(env.DB.prepare("UPDATE purchase_orders SET updated_at = ?2 WHERE id = ?1").bind(cart, now));
+  stmts.push(env.DB.prepare("UPDATE purchase_requests SET updated_at = ?2 WHERE id = ?1").bind(requestId, now));
+  // The same log rows decideItem writes (logPurchase), one per item, in item order.
+  for (const i of results) {
+    stmts.push(
+      env.DB.prepare("INSERT INTO purchase_log (at, actor, entity, entity_id, action, detail) VALUES (?1, ?2, ?3, ?4, ?5, ?6)").bind(
+        now,
+        who,
+        "item",
+        i.id,
+        decision === "approve" ? "approved" : "denied",
+        JSON.stringify({ request: requestId, note: n }),
+      ),
+    );
+  }
+  await batch(env, stmts);
   return results.map((x) => x.id);
+}
+
+/**
+ * Set the quantities of pending items of one request, before "Approve all" approves them with
+ * the quantities edited on the Approvals page. Every item must belong to the request and still
+ * be pending; it is all or nothing (one batch whose statements all re-check that). The first
+ * change keeps what was asked for in requested_qty, as decideItem does. Returns what changed.
+ */
+export async function setPendingQuantities(env: Env, actor: Actor, requestId: string, changes: QtyChange[]): Promise<QtyChanged[]> {
+  if (!changes.length) return [];
+  if (changes.length > MAX_ITEMS) throw new ApiError(400, "bad_request", `At most ${MAX_ITEMS} items.`);
+  const { results } = await env.DB.prepare("SELECT * FROM purchase_items WHERE request_id = ?1").bind(requestId).all<ItemRow>();
+  const byId = new Map(results.map((i) => [i.id, i]));
+  const seen = new Set<string>();
+  const changed: QtyChanged[] = [];
+  for (const ch of changes) {
+    const i = byId.get(ch.id);
+    if (!i) throw new ApiError(400, "bad_request", "An item isn't part of this request.");
+    if (seen.has(ch.id)) throw new ApiError(400, "bad_request", `${i.name} is listed twice.`);
+    seen.add(ch.id);
+    if (i.status !== "pending") throw new ApiError(409, "conflict", `${i.name} is already ${i.status.replace("_", " ")}. Refresh and try again.`);
+    if (!Number.isInteger(ch.qty) || ch.qty < 1 || ch.qty > 10_000) throw new ApiError(400, "bad_request", `${i.name}: quantity must be 1–10,000.`);
+    if (ch.qty !== i.qty) changed.push({ id: i.id, name: i.name, from: i.qty, to: ch.qty });
+  }
+  if (!changed.length) return [];
+  const ids = changed.map((c) => c.id);
+  const marks = ids.map((_, k) => `?${k + 5}`).join(", ");
+  const now = Date.now();
+  const res = await env.DB.batch(
+    changed.map((c) =>
+      env.DB.prepare(
+        `UPDATE purchase_items SET requested_qty = COALESCE(requested_qty, qty), qty = ?2, updated_at = ?3 WHERE id = ?1 AND request_id = ?4 AND status = 'pending'
+           AND NOT EXISTS (SELECT 1 FROM purchase_items WHERE id IN (${marks}) AND status != 'pending')`,
+      ).bind(c.id, c.to, now, requestId, ...ids),
+    ),
+  );
+  if (res.some((r) => !r.meta.changes)) throw new ApiError(409, "conflict", "Part of this request was decided meanwhile. Refresh and try again.");
+  await logPurchase(env, actorLabel(actor), "request", requestId, "quantities_changed", { items: changed });
+  return changed;
 }
 
 /** Take an item back out of its cart (back to pending). */
@@ -308,9 +445,10 @@ export async function unapproveItem(env: Env, actor: Actor, itemId: string): Pro
   const i = await getItemRow(env, itemId);
   if (!i) throw notFound("Item not found.");
   if (i.status !== "in_cart") throw new ApiError(409, "conflict", "Only items still in a cart can be taken out.");
-  await env.DB.prepare("UPDATE purchase_items SET status = 'pending', order_id = NULL, decided_by = NULL, decided_at = NULL, updated_at = ?2 WHERE id = ?1")
+  const res = await env.DB.prepare("UPDATE purchase_items SET status = 'pending', order_id = NULL, decided_by = NULL, decided_at = NULL, updated_at = ?2 WHERE id = ?1 AND status = 'in_cart'")
     .bind(itemId, Date.now())
     .run();
+  if (!res.meta.changes) throw new ApiError(409, "conflict", "Only items still in a cart can be taken out.");
   await touchRequest(env, i.request_id);
   await logPurchase(env, actorLabel(actor), "item", itemId, "removed_from_cart", { order: i.order_id });
   return (await getItemRow(env, itemId))!;
@@ -332,21 +470,27 @@ export async function cancelItem(env: Env, actor: Actor, itemId: string, note?: 
   const placed = !!o && (o.status === "ordered" || o.status === "received");
   const line = i.unit_price_cents * i.qty;
   const now = Date.now();
-  await batch(env, [
-    env.DB.prepare("UPDATE purchase_items SET status = 'cancelled', decided_by = ?2, decided_at = ?3, decision_note = ?4, updated_at = ?3 WHERE id = ?1").bind(
+  // Both statements re-check that the item is still as read above (same status, nothing
+  // received), so a double click or two admins cancel it, and take it off the total, only once.
+  const still = "status = ?5 AND (status != 'ordered' OR received_qty = 0)";
+  const res = await env.DB.batch([
+    ...(placed && line > 0
+      ? [
+          env.DB.prepare(
+            `UPDATE purchase_orders SET subtotal_cents = CASE WHEN subtotal_cents IS NULL THEN NULL ELSE MAX(0, subtotal_cents - ?2) END, total_cents = CASE WHEN total_cents IS NULL THEN NULL ELSE MAX(0, total_cents - ?2) END, updated_at = ?3
+             WHERE id = ?1 AND EXISTS (SELECT 1 FROM purchase_items WHERE id = ?4 AND order_id = ?1 AND ${still})`,
+          ).bind(o!.id, line, now, itemId, i.status),
+        ]
+      : []),
+    env.DB.prepare(`UPDATE purchase_items SET status = 'cancelled', decided_by = ?2, decided_at = ?3, decision_note = ?4, updated_at = ?3 WHERE id = ?1 AND ${still}`).bind(
       itemId,
       actorLabel(actor),
       now,
       clip(note, 500),
+      i.status,
     ),
-    ...(placed && line > 0
-      ? [
-          env.DB.prepare(
-            "UPDATE purchase_orders SET subtotal_cents = CASE WHEN subtotal_cents IS NULL THEN NULL ELSE MAX(0, subtotal_cents - ?2) END, total_cents = CASE WHEN total_cents IS NULL THEN NULL ELSE MAX(0, total_cents - ?2) END, updated_at = ?3 WHERE id = ?1",
-          ).bind(o!.id, line, now),
-        ]
-      : []),
   ]);
+  if (!res[res.length - 1].meta.changes) await alreadyDecided(env, itemId);
   await touchRequest(env, i.request_id);
   if (i.order_id) await maybeCloseOrder(env, i.order_id);
   const after = placed ? await getOrderRow(env, o!.id) : null;
@@ -1045,11 +1189,17 @@ export async function createReimbursement(env: Env, actor: Actor, input: NewReim
 export async function decideReimbursement(env: Env, actor: Actor, id: string, decision: "approve" | "deny", note?: string | null): Promise<void> {
   const r = await getReimbursementRow(env, id);
   if (!r) throw notFound("Reimbursement not found.");
-  if (r.status === "paid") throw new ApiError(409, "conflict", "This reimbursement was already paid.");
   const now = Date.now();
-  await env.DB.prepare("UPDATE purchase_reimbursements SET status = ?2, decided_by = ?3, decided_at = ?4, decision_note = ?5, updated_at = ?4 WHERE id = ?1")
+  // Decided once, while submitted; the status check is in the UPDATE so two admins can't both decide.
+  const res = await env.DB.prepare(
+    "UPDATE purchase_reimbursements SET status = ?2, decided_by = ?3, decided_at = ?4, decision_note = ?5, updated_at = ?4 WHERE id = ?1 AND status = 'submitted'",
+  )
     .bind(id, decision === "approve" ? "approved" : "denied", actorLabel(actor), now, clip(note, 500))
     .run();
+  if (!res.meta.changes) {
+    const status = (await getReimbursementRow(env, id))?.status ?? r.status;
+    throw new ApiError(409, "conflict", `This reimbursement was already ${status}.`);
+  }
   await logPurchase(env, actorLabel(actor), "reimbursement", id, decision === "approve" ? "approved" : "denied", { note: clip(note, 500) });
 }
 

@@ -221,8 +221,18 @@ export function localDateMs(tz: string, date: string): number | null {
 
 const tagDto = (t: TagRow): TagDto => ({ id: t.id, name: t.name, color: t.color, hidden: !!t.hidden });
 
-/** Make sure the starter tags from config exist (cheap: INSERT OR IGNORE). */
+/**
+ * Add the starter tags from config, once. They count as seeded while any tag made from config
+ * is left (renaming keeps it, created_by stays 'config') or once an admin has ever renamed,
+ * recolored, hidden or merged a tag (purchase_log entity 'tag'). Without that, a starter tag
+ * renamed ("Drivetrain" → "Drive") or merged away came back empty on the next read.
+ */
 export async function seedTags(env: Env, cfg: AppConfig): Promise<void> {
+  if (!cfg.purchases.tags.length) return;
+  const seeded = await env.DB.prepare(
+    "SELECT EXISTS (SELECT 1 FROM purchase_tags WHERE created_by = 'config') OR EXISTS (SELECT 1 FROM purchase_log WHERE entity = 'tag') AS done",
+  ).first<{ done: number }>();
+  if (seeded?.done) return;
   const now = Date.now();
   await batch(
     env,

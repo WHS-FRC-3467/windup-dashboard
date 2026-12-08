@@ -83,15 +83,18 @@ export function parseTrackInfo(entry: any): TrackInfo {
 export const MAX_TRACKING_FAILURES = 5;
 export const TRACKING_BACKOFF_MS = [5 * 60_000, 3_600_000, 86_400_000] as const;
 
-/** One failed lookup of a shipment: count it, schedule the next try, keep the reason. */
-async function recordFailure(env: Env, id: string, kind: "rejected" | "error", reason: string, now: number, lastEvent?: string): Promise<void> {
-  await env.DB.prepare(
+/** One failed lookup of a shipment: count it, schedule the next try, keep the reason. A statement, so a run batches them. */
+function failureStmt(env: Env, id: string, kind: "rejected" | "error", reason: string, now: number, lastEvent?: string): D1PreparedStatement {
+  return env.DB.prepare(
     `UPDATE purchase_shipments SET checked_at = ?2, track_failures = track_failures + 1,
        track_retry_at = ?2 + CASE track_failures WHEN 0 THEN ?3 WHEN 1 THEN ?4 ELSE ?5 END,
        track_error = ?6, track_error_kind = ?7, last_event = COALESCE(?8, last_event) WHERE id = ?1`,
-  )
-    .bind(id, now, TRACKING_BACKOFF_MS[0], TRACKING_BACKOFF_MS[1], TRACKING_BACKOFF_MS[2], reason.slice(0, 200), kind, lastEvent ?? null)
-    .run();
+  ).bind(id, now, TRACKING_BACKOFF_MS[0], TRACKING_BACKOFF_MS[1], TRACKING_BACKOFF_MS[2], reason.slice(0, 200), kind, lastEvent ?? null);
+}
+
+/** Run a phase's row updates as one D1 batch (one subrequest, #36), in the order they were made. */
+async function runAll(env: Env, stmts: D1PreparedStatement[]): Promise<void> {
+  if (stmts.length) await env.DB.batch(stmts);
 }
 
 /** Register (if needed) and read the latest status of some shipments. Updates rows. */
@@ -101,11 +104,13 @@ export async function refreshShipments(env: Env, shipments: ShipmentRow[], now =
   const unregistered = ships.filter((s) => !s.registered);
   const failed = new Set<string>();
   if (unregistered.length) {
+    // Each phase collects its row updates and runs them as one D1 batch (#36); same statements, same order.
+    const writes: D1PreparedStatement[] = [];
     try {
       // Tell 17TRACK the carrier when we know it: it can't tell e.g. a 12-digit FedEx number on its own.
       const data = await call(env, "register", unregistered.map((s) => (carrierCode(s.carrier) ? { number: s.tracking_no, carrier: carrierCode(s.carrier) } : { number: s.tracking_no })));
       const ok = new Set<string>([...(data?.accepted ?? []).map((a: any) => a.number), ...(data?.rejected ?? []).filter((r: any) => r?.error?.code === ALREADY_REGISTERED).map((r: any) => r.number)]);
-      for (const s of unregistered) if (ok.has(s.tracking_no)) await env.DB.prepare("UPDATE purchase_shipments SET registered = 1 WHERE id = ?1").bind(s.id).run();
+      for (const s of unregistered) if (ok.has(s.tracking_no)) writes.push(env.DB.prepare("UPDATE purchase_shipments SET registered = 1 WHERE id = ?1").bind(s.id));
       for (const r of data?.rejected ?? []) {
         if (r?.error?.code === ALREADY_REGISTERED) continue;
         const why = String(r?.error?.message ?? "rejected").slice(0, 200);
@@ -113,17 +118,17 @@ export async function refreshShipments(env: Env, shipments: ShipmentRow[], now =
           failed.add(s.id);
           console.warn(`purchases: 17TRACK rejected ${s.tracking_no} (${r?.error?.code}): ${why}`);
           // Show why on the dashboard, and back off instead of retrying every tick.
-          await recordFailure(env, s.id, "rejected", why, now, `Automatic tracking couldn't start: ${why}${s.carrier ? "" : " Set the carrier and refresh."}`);
+          writes.push(failureStmt(env, s.id, "rejected", why, now, `Automatic tracking couldn't start: ${why}${s.carrier ? "" : " Set the carrier and refresh."}`));
         }
       }
+      await runAll(env, writes);
     } catch (e) {
       const why = (e as Error).message;
       console.warn("purchases: 17TRACK register failed", why);
       // Not registered, so asking for their status now would only fail too.
-      for (const s of unregistered) {
-        failed.add(s.id);
-        await recordFailure(env, s.id, "error", why, now);
-      }
+      // Nothing above was written (the batch is all or nothing), so each row fails exactly once.
+      for (const s of unregistered) failed.add(s.id);
+      await runAll(env, unregistered.map((s) => failureStmt(env, s.id, "error", why, now)));
     }
   }
   ships = ships.filter((s) => !failed.has(s.id));
@@ -136,9 +141,10 @@ export async function refreshShipments(env: Env, shipments: ShipmentRow[], now =
     } catch (e) {
       const why = (e as Error).message;
       console.warn("purchases: 17TRACK gettrackinfo failed", why);
-      for (const s of batch) await recordFailure(env, s.id, "error", why, now);
+      await runAll(env, batch.map((s) => failureStmt(env, s.id, "error", why, now)));
       continue;
     }
+    const writes: D1PreparedStatement[] = [];
     const answered = new Set<string>();
     // The same number can be on two orders: every row with it gets the answer.
     const rowsFor = (n: unknown) => batch.filter((x) => x.tracking_no === n && !answered.has(x.id));
@@ -146,14 +152,14 @@ export async function refreshShipments(env: Env, shipments: ShipmentRow[], now =
       const t = parseTrackInfo(a);
       for (const s of rowsFor(a?.number)) {
         answered.add(s.id);
-        await env.DB.prepare(
-          `UPDATE purchase_shipments SET status = ?2, status_source = '17track', last_event = ?3, last_location = ?4, eta = ?5,
+        writes.push(
+          env.DB.prepare(
+            `UPDATE purchase_shipments SET status = ?2, status_source = '17track', last_event = ?3, last_location = ?4, eta = ?5,
              delivered_at = COALESCE(?6, delivered_at), registered = 1, checked_at = ?7,
              carrier = COALESCE(carrier, ?8), track_failures = 0, track_retry_at = NULL, track_error = NULL, track_error_kind = NULL
            WHERE id = ?1`,
-        )
-          .bind(s.id, t.status, t.lastEvent, t.lastLocation, t.eta, t.deliveredAt, now, carrierName(a.carrier))
-          .run();
+          ).bind(s.id, t.status, t.lastEvent, t.lastLocation, t.eta, t.deliveredAt, now, carrierName(a.carrier)),
+        );
         updated++;
       }
     }
@@ -162,11 +168,12 @@ export async function refreshShipments(env: Env, shipments: ShipmentRow[], now =
       for (const s of rowsFor(r?.number)) {
         answered.add(s.id);
         console.warn(`purchases: 17TRACK gettrackinfo rejected ${s.tracking_no} (${r?.error?.code}): ${why}`);
-        await recordFailure(env, s.id, "rejected", why, now);
+        writes.push(failureStmt(env, s.id, "rejected", why, now));
       }
     }
     // A number missing from 17TRACK's answer counts as a failed try too, so it can't jump the queue.
-    for (const s of batch) if (!answered.has(s.id)) await recordFailure(env, s.id, "error", "17TRACK did not answer for this number", now);
+    for (const s of batch) if (!answered.has(s.id)) writes.push(failureStmt(env, s.id, "error", "17TRACK did not answer for this number", now));
+    await runAll(env, writes);
   }
   return updated;
 }

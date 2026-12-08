@@ -3,7 +3,7 @@ import type { OrderDto, PurchasesMeta, ShipmentDto, ShipmentStatus } from "../..
 import { api, errorMessage } from "../../../api";
 import { Badge, ErrorBox, Loading, PageHeader, useApi, useFlash } from "../../../components";
 import { fmtDate, relative } from "../../../format";
-import { money, plural } from "../logic";
+import { money, plural, receivedEdits } from "../logic";
 import { NeedsReview } from "../NeedsReview";
 import { OrderDetails } from "../OrderDetails";
 import { CancelLineButton, canCancelLine, OrderAdminActions } from "../OrderAdmin";
@@ -317,10 +317,9 @@ function ReceivePanel({
   const id = encodeURIComponent(o.id);
   const live = o.items.filter((i) => i.status !== "cancelled" && i.status !== "withdrawn" && i.status !== "denied");
   const allIn = live.every((i) => i.receivedQty >= i.qty);
-  const changed = live
-    .map((i) => ({ i, v: counts[i.id] }))
-    .filter(({ i, v }) => v !== undefined && v !== "" && Number(v) !== i.receivedQty)
-    .map(({ i, v }) => ({ id: i.id, qty: Math.max(0, Math.min(i.qty, Math.floor(Number(v)))) }));
+  // Only whole numbers from 0 to the ordered quantity are sent; anything else blocks Save.
+  const edits = receivedEdits(live, counts);
+  const changed = edits.items;
 
   return (
     <>
@@ -365,6 +364,7 @@ function ReceivePanel({
                       step={1}
                       aria-label={`Received quantity of ${i.name}`}
                       value={counts[i.id] ?? String(i.receivedQty)}
+                      aria-invalid={edits.bad.has(i.id) || undefined}
                       onChange={(e) => setCounts({ ...counts, [i.id]: e.target.value })}
                     />
                   ) : (
@@ -383,13 +383,14 @@ function ReceivePanel({
           <button
             type="button"
             className="btn btn-small"
-            disabled={busy || changed.length === 0}
+            disabled={busy || !edits.ok || changed.length === 0}
             onClick={async () => {
               if (await call(`${API}/orders/${id}/receive`, "POST", { items: changed }, "Received quantities saved.")) setCounts({});
             }}
           >
             Save received
           </button>
+          {!edits.ok && <span className="small tr-warn-text">Received counts must be whole numbers from 0 to the ordered quantity.</span>}
           {!allIn && (
             <button
               type="button"

@@ -28,8 +28,26 @@ import { APPS } from "./apps/index";
 import { getConfig } from "./config/load";
 import { appEnabled } from "./config/schema";
 import { sessionCookies } from "./auth/session";
+import { DEFAULT_BODY_LIMIT, requestBodyLimit } from "./api/bodyLimit";
 
 const app = new Hono<AppEnv>();
+
+/**
+ * Routes that may take more than the 1 MB default body (src/api/bodyLimit.ts): file uploads and
+ * the Claude connector. Each limit leaves room above the largest file the route accepts.
+ */
+const MiB = 1024 * 1024;
+const BODY_LIMITS: [RegExp, number][] = [
+  // purchases_attach_invoice: base64 up to 14,500,000 characters (a 10 MB file);
+  // cam_load_part_dxf: DXF text up to 8,000,000 characters, larger once escaped as JSON.
+  [/^\/mcp$/, 20 * MiB],
+  // Receipts and order files, multipart, at most 15 MB each (src/apps/purchases/files.ts).
+  [/^\/api\/purchases\/(reimbursements\/[^/]+\/receipt|orders\/[^/]+\/files)$/, 16 * MiB],
+  // DXF parts (8 MB each, src/apps/cam/ops.ts) as JSON or multipart, and jobs that carry them
+  // with the programs a browser computed (2 MB each, src/apps/cam/browser.ts).
+  [/^\/api\/cam\/(parts|parts\/outline|jobs|jobs\/prepare|jobs\/store)$/, 32 * MiB],
+  [/^\/cam\/x\/(part-outline|process|process-job|prepare\/[^/]+|store-job)$/, 32 * MiB],
+];
 
 /** Paths the Claude connector answers (also in wrangler.toml run_worker_first). */
 const MCP_PATHS = ["/mcp", "/mcp/*", "/authorize", "/oauth/*", "/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/*", "/.well-known/oauth-authorization-server", "/.well-known/oauth-authorization-server/*"];
@@ -37,6 +55,7 @@ const MCP_PATHS = ["/mcp", "/mcp/*", "/authorize", "/oauth/*", "/.well-known/oau
 // First, so it wraps every route: a renewed session cookie reaches the browser even when a route
 // returns its own Response (CSV exports, /authorize, CAM downloads, ...).
 app.use("*", sessionCookies);
+app.use("*", requestBodyLimit((path) => BODY_LIMITS.find(([re]) => re.test(path))?.[1] ?? DEFAULT_BODY_LIMIT));
 app.get("/healthz", (c) => c.json({ ok: true }));
 app.route("/slack", slackRoutes);
 app.route("/auth", authRoutes);

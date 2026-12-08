@@ -42,6 +42,16 @@ export const RequestZ = z.object({
 
 export const DecideZ = z.object({ decision: z.enum(["approve", "deny"]), note: OptText(500), qty: z.number().int().min(1).max(10_000).optional() });
 
+/** "Approve all" on a request: optionally the quantities edited on the page, per pending item. */
+export const DecideAllZ = z.object({
+  decision: z.enum(["approve", "deny"]),
+  note: OptText(500),
+  items: z
+    .array(z.object({ id: z.string().min(1).max(40), qty: z.number().int().min(1).max(10_000) }))
+    .max(50)
+    .optional(),
+});
+
 export const AccountZ = z
   .string()
   .max(40)
