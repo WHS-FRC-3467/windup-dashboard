@@ -6,6 +6,7 @@ import { fmtDate, relative } from "../../../format";
 import { money, plural } from "../logic";
 import { NeedsReview } from "../NeedsReview";
 import { OrderDetails } from "../OrderDetails";
+import { CancelLineButton, canCancelLine, OrderAdminActions } from "../OrderAdmin";
 import { API, AskedFor, ExtLink, FileLinks, ItemName, OrderStatusBadge, SHIP_LABEL, ShipmentBadge, TrackingSwitch, UploadButton, uploadFile, WithMeta } from "../shared";
 import { QtyInputs, qtyChanges } from "../QtyInputs";
 
@@ -41,7 +42,7 @@ export function PurchaseTrackingPage() {
             ) : orders.length === 0 && !error ? (
               <div className="empty">Nothing on the way. Orders show up here after an admin marks a cart ordered.</div>
             ) : (
-              orders.map((o) => <OrderCard key={o.id} o={o} meta={meta} onChange={replace} flash={flash.show} />)
+              orders.map((o) => <OrderCard key={o.id} o={o} meta={meta} onChange={replace} onRemoved={() => setData((cur) => (cur ?? []).filter((x) => x.id !== o.id))} flash={flash.show} />)
             )}
           </>
         )}
@@ -66,7 +67,7 @@ function ShipmentSteps({ status }: { status: ShipmentStatus }) {
   );
 }
 
-export function OrderCard({ o, meta, onChange, flash }: { o: OrderDto; meta: PurchasesMeta; onChange: (o: OrderDto) => void; flash: Flash }) {
+export function OrderCard({ o, meta, onChange, onRemoved, flash }: { o: OrderDto; meta: PurchasesMeta; onChange: (o: OrderDto) => void; onRemoved: () => void; flash: Flash }) {
   const uid = useId();
   const admin = meta.canApprove;
   const canTrack = meta.canTrack;
@@ -106,6 +107,7 @@ export function OrderCard({ o, meta, onChange, flash }: { o: OrderDto; meta: Pur
         </span>
       </div>
       <OrderDetails o={o} meta={meta} onChange={onChange} flash={flash} />
+      <OrderAdminActions o={o} meta={meta} onChange={onChange} onRemoved={onRemoved} flash={flash} />
 
       <h3>Shipments</h3>
       {o.shipments.length === 0 && <p className="muted small">No tracking numbers yet.</p>}
@@ -116,7 +118,7 @@ export function OrderCard({ o, meta, onChange, flash }: { o: OrderDto; meta: Pur
       </ul>
       {canTrack && <AddTracking disabled={busy} onAdd={(tracking_no, carrier) => call(`${API}/orders/${id}/shipments`, "POST", { tracking_no, carrier }, "Tracking number added.")} />}
 
-      <ReceivePanel o={o} admin={admin} busy={busy} call={call} />
+      <ReceivePanel o={o} admin={admin} busy={busy} call={call} onChange={onChange} flash={flash} />
 
       <h3>Receipts and invoices</h3>
       {o.files.length === 0 && <p className="muted small">None uploaded.</p>}
@@ -295,7 +297,21 @@ function ChangeQuantities({ o, busy, call, onClose }: { o: OrderDto; busy: boole
   );
 }
 
-function ReceivePanel({ o, admin, busy, call }: { o: OrderDto; admin: boolean; busy: boolean; call: (path: string, method: string, body: unknown, ok: string) => Promise<boolean> }) {
+function ReceivePanel({
+  o,
+  admin,
+  busy,
+  call,
+  onChange,
+  flash,
+}: {
+  o: OrderDto;
+  admin: boolean;
+  busy: boolean;
+  call: (path: string, method: string, body: unknown, ok: string) => Promise<boolean>;
+  onChange: (o: OrderDto) => void;
+  flash: Flash;
+}) {
   const [counts, setCounts] = useState<Record<string, string>>({});
   const [editingQty, setEditingQty] = useState(false);
   const id = encodeURIComponent(o.id);
@@ -321,6 +337,11 @@ function ReceivePanel({ o, admin, busy, call }: { o: OrderDto; admin: boolean; b
               <th scope="col" className="num">
                 Received
               </th>
+              {admin && (
+                <th scope="col">
+                  <span className="sr-only">Actions</span>
+                </th>
+              )}
             </tr>
           </thead>
           <tbody>
@@ -350,6 +371,7 @@ function ReceivePanel({ o, admin, busy, call }: { o: OrderDto; admin: boolean; b
                     `${i.receivedQty}/${i.qty}`
                   )}
                 </td>
+                {admin && <td>{canCancelLine(o, i) && <CancelLineButton o={o} i={i} onChange={onChange} flash={flash} />}</td>}
               </tr>
             ))}
           </tbody>

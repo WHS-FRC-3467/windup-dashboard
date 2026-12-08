@@ -64,6 +64,7 @@ import {
   receive,
   SHIPMENT_STATUSES,
   unapproveItem,
+  undoPlaceOrder,
   updateRequest,
   updateShipment,
   withdrawRequest,
@@ -415,9 +416,18 @@ purchasesApi.post("/orders/:id/place", async (c) => {
 
 purchasesApi.patch("/orders/:id", async (c) => {
   const input = await jsonBody(c as any, PlaceZ.omit({ items: true }));
-  await editOrder(c.env, c.get("cfg"), c.get("actor"), c.req.param("id"), input);
+  const edit = await editOrder(c.env, c.get("cfg"), c.get("actor"), c.req.param("id"), input);
   if (input.account !== undefined) await adminAudit(c, "order.account", { order: c.req.param("id"), account: input.account });
+  const { account: _account, ...rest } = input;
+  if (Object.keys(rest).length) await adminAudit(c, "order.edit", { order: c.req.param("id"), fields: Object.keys(rest), ...edit });
   return c.json(await ordDto(c, c.req.param("id")));
+});
+
+/** "Undo Mark ordered": the order goes back to the vendor's open cart (see undoPlaceOrder). Returns that cart. */
+purchasesApi.post("/orders/:id/unplace", async (c) => {
+  const r = await undoPlaceOrder(c.env, c.get("actor"), c.req.param("id"));
+  await adminAudit(c, "order.unplace", { order: c.req.param("id"), cart: r.cartId, merged: r.merged, items: r.items });
+  return c.json(await ordDto(c, r.cartId));
 });
 
 purchasesApi.patch("/orders/:id/quantities", async (c) => {

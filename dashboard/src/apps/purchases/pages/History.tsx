@@ -6,6 +6,7 @@ import { Badge, ErrorBox, Loading, PageHeader, useApi, useFlash } from "../../..
 import { fmtDate } from "../../../format";
 import { centsToInput, emptyDraft, itemsAsNew, loadDraft, lineTotal, money, parseDollars, parsePastedCsv, plural, saveDraft, todayIso } from "../logic";
 import { OrderDetails } from "../OrderDetails";
+import { CancelLineButton, canCancelLine, OrderAdminActions } from "../OrderAdmin";
 import { AccountSelect, API, FileLinks, ItemName, MoneyField, OrderStatusBadge, ShipmentBadge, TagList, TagPicker, type TagValue, WithMeta } from "../shared";
 
 /** Finished orders, searchable; admins record orders placed outside the app. */
@@ -178,6 +179,7 @@ function HistoryRow({
               )}
             </dl>
             <OrderDetails o={o} meta={meta} onChange={onChange} flash={flash} />
+            <OrderAdminActions o={o} meta={meta} onChange={onChange} onRemoved={onDeleted} flash={flash} />
             <ul className="pu-plain-list">
               {o.items.map((i) => (
                 <li key={i.id}>
@@ -187,6 +189,7 @@ function HistoryRow({
                     {i.requesterName ? ` · ${i.requesterName}` : ""}
                   </span>
                   <TagList tags={i.tags} />
+                  {meta.canApprove && canCancelLine(o, i) && <CancelLineButton o={o} i={i} onChange={onChange} flash={flash} />}
                 </li>
               ))}
             </ul>

@@ -27,12 +27,16 @@ import { runScheduledJobs } from "./jobs/index";
 import { APPS } from "./apps/index";
 import { getConfig } from "./config/load";
 import { appEnabled } from "./config/schema";
+import { sessionCookies } from "./auth/session";
 
 const app = new Hono<AppEnv>();
 
 /** Paths the Claude connector answers (also in wrangler.toml run_worker_first). */
 const MCP_PATHS = ["/mcp", "/mcp/*", "/authorize", "/oauth/*", "/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/*", "/.well-known/oauth-authorization-server", "/.well-known/oauth-authorization-server/*"];
 
+// First, so it wraps every route: a renewed session cookie reaches the browser even when a route
+// returns its own Response (CSV exports, /authorize, CAM downloads, ...).
+app.use("*", sessionCookies);
 app.get("/healthz", (c) => c.json({ ok: true }));
 app.route("/slack", slackRoutes);
 app.route("/auth", authRoutes);

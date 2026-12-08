@@ -236,6 +236,18 @@ export async function listConnections(env: Env, emails: string[]): Promise<McpCo
   return out.sort((a, b) => b.createdAt - a.createdAt);
 }
 
+/** Whether this person holds a grant with this id. */
+export async function connectionExists(env: Env, email: string, grantId: string): Promise<boolean> {
+  const oauth = oauthServers(env).auth.getOAuthApi(env);
+  let cursor: string | undefined;
+  do {
+    const page = await oauth.listUserGrants(email.toLowerCase(), { cursor, limit: 100 });
+    if ((page.items as GrantSummary[]).some((g) => g.id === grantId)) return true;
+    cursor = page.cursor;
+  } while (cursor);
+  return false;
+}
+
 export async function revokeConnection(env: Env, email: string, grantId: string): Promise<void> {
   await oauthServers(env).auth.getOAuthApi(env).revokeGrant(grantId, email.toLowerCase());
 }
