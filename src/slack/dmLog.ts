@@ -17,6 +17,7 @@ export const DM_KINDS = {
   slip_verified: "Permission slip verified",
   transport: "Transport",
   purchases: "Purchases",
+  test: "Test message",
   other: "Other",
 } as const;
 export type DmKind = keyof typeof DM_KINDS;

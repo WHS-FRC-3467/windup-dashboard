@@ -215,6 +215,21 @@ export interface ConfigResponse {
   history: ConfigHistoryItem[];
 }
 
+/** GET/PUT /api/config/test-dm: who receives Settings → "Send test DMs" (kept in D1 only). */
+export interface TestDmSettings {
+  recipient: { userId: string; name: string | null } | null;
+}
+/** POST /api/config/test-dm. */
+export interface TestDmResult {
+  /** The DM sent right away arrived. */
+  ok: boolean;
+  /** Slack's error code when it didn't, with a hint when we know what it means. */
+  error?: string;
+  hint?: string;
+  /** Sample DMs queued in the outbox (0 when the first DM failed). */
+  queued: number;
+}
+
 /** POST /api/config/groups/test: what Google says about one email and each configured group. */
 export interface GroupTestResult {
   email: string;

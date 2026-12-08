@@ -10,6 +10,7 @@ import { EventTypeEditor } from "../settings/EventTypeEditor";
 import { HubAppsEditor } from "../settings/HubAppsEditor";
 import { McpSettingsEditor } from "../settings/McpSettingsEditor";
 import { GroupTest } from "../settings/GroupTest";
+import { TestDm } from "../settings/TestDm";
 import { SettingsNav, type NavNode } from "../settings/SettingsNav";
 import { TransportSettingsEditor, transportNavNodes } from "../settings/TransportSettingsEditor";
 import { PurchasesSettingsEditor, purchasesNavNodes } from "../settings/PurchasesSettingsEditor";
@@ -99,6 +100,7 @@ export function SettingsPage() {
         { id: "s-roster", label: "Roster" },
         { id: "s-apps", label: "Hub apps" },
         { id: "s-mcp", label: "Claude connector", note: r.mcp?.enabled ? undefined : "off" },
+        { id: "s-test-dm", label: "Slack test messages" },
       ],
     },
     {
@@ -235,6 +237,7 @@ export function SettingsPage() {
           <HubAppsEditor apps={APPS} raw={r} savedRaw={savedRaw} set={set} />
 
           <McpSettingsEditor apps={APPS} raw={r} set={set} />
+          <TestDm />
 
           <h2 className="settings-group" id="s-attendance">
             Windup Attendance

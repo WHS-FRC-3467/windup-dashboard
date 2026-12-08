@@ -226,6 +226,10 @@ and `npm run build`; these are exactly what the deploy workflow runs.
 - **Every DM goes through `SlackClient.postDm`**, which logs it (sent or failed) to `dm_log`. Pass a
   `DmMeta` (`{ kind, eventId }`, kinds and labels in `src/slack/dmLog.ts`); add a kind there for a
   new kind of DM. Don't DM with `chat.postMessage` directly, or it won't show in the Activity feed.
+- **Slack test messages** (Settings → General): an admin saves one Slack member id as the test recipient and
+  sends it sample DMs (`src/slack/testDm.ts`, `/api/config/test-dm`, DM kind `test`). It is the one place that
+  messages someone while an app's `send_messages` is off, and it only ever messages that saved account. The id
+  lives in the D1 table `private_settings` (migration 0026), never in the config YAML, the audit detail or the repo.
 - **A DM to more than a few people is queued, not sent**: build `QueuedDm[]` and call `queueDms()`
   (`src/slack/outbox.ts`, table `dm_outbox`); the outbox run sends and logs them within a minute or
   two. RSVP and slip reminders, cancellation notices and "responses reopened" do this. `postDm` is

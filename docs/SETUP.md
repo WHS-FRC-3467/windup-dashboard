@@ -455,6 +455,7 @@ errors are logged with the reason.
 | Deploy fails with "KV namespace … not found" or a missing service | A binding in `wrangler.toml` points at something that doesn't exist in *your* Cloudflare account. Create it (step 2) or comment the block out. |
 | Deploy fails at "Validate config" | Run `npm run validate-config` locally. It names the setting that's wrong. |
 | Buttons show "This app responded with an error" | The interactivity URL is wrong, or `SLACK_SIGNING_SECRET` doesn't match. |
+| Not sure the bot can DM people | Settings → General → **Slack test messages**: save your own Slack member id and press *Send test DMs*. It shows Slack's error if the DM is refused, and messages nobody else. |
 | Slack won't create the app ("Invalid app") | Turn on two-factor authentication on your Slack account. |
 | Nothing gets posted | Settings → Preview: does the event match a type? Has its publish time come? Can the bot post in the channel? (For a private channel, invite it.) |
 | Calendar errors 404 | Share the calendar with the service account's email. |
