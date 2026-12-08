@@ -122,8 +122,8 @@ function HistoryRow({
     }
   };
   const reorder = () => {
-    const d = loadDraft() ?? emptyDraft();
-    saveDraft({ ...d, items: [...d.items, ...itemsAsNew(o.items, meta.vendors)] });
+    const d = loadDraft(meta.me) ?? emptyDraft();
+    saveDraft(meta.me, { ...d, items: [...d.items, ...itemsAsNew(o.items, meta.vendors)] });
     navigate("/purchases/request");
   };
 

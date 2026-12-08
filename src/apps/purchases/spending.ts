@@ -115,7 +115,10 @@ export async function spendingFor(env: Env, cfg: AppConfig, now = Date.now()): P
     const month = DateTime.fromMillis(o.placed_at!, { zone: tz }).toFormat("yyyy-LL");
     byMonth.set(month, (byMonth.get(month) ?? 0) + actual);
     if (!its.length) {
+      // No ordered or received items to split over: the page counts the whole total (Untagged),
+      // so the CSV gets one line for the order itself and adds up to the same amount.
       credit([], o.vendor_key, o.vendor_name, "spentCents", actual);
+      lines.push({ kind: "order", date: o.placed_at!, vendor: o.vendor_name, orderNo: o.vendor_order_no, sku: null, name: "Order total (no ordered items)", qty: 0, cents: actual, tags: [], account: o.account ?? null, status: o.status });
       continue;
     }
     const parts = allocate(actual, its.map((i) => i.unit_price_cents * i.qty));

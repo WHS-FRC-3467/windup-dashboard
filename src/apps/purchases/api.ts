@@ -54,6 +54,7 @@ import {
   editOrder,
   editOrderDetails,
   setOrderQuantities,
+  setPendingQuantities,
   setRequestTags,
   markOrderReviewed,
   markReimbursementPaid,
@@ -74,7 +75,7 @@ import { vendorByKey } from "./vendors/sites";
 import { spendingFor } from "./spending";
 import { attachOrderFile, readUpload, receiptsEnabled, uploadReceipt } from "./files";
 import { refreshShipments, trackingAuto } from "./tracking";
-import { DateStr, DecideZ, OptText, PastZ, PlaceZ, QtyChangesZ, ReimbZ, RequestZ, TagsZ } from "./schemas";
+import { DateStr, DecideAllZ, DecideZ, OptText, PastZ, PlaceZ, QtyChangesZ, ReimbZ, RequestZ, TagsZ } from "./schemas";
 
 type PEnv = { Bindings: Env; Variables: AppEnv["Variables"] & { actor: Actor; cfg: AppConfig } };
 type C = Context<PEnv>;
@@ -357,9 +358,11 @@ const ordDto = async (c: C, id: string): Promise<OrderDto> => {
 };
 
 purchasesApi.post("/requests/:id/decide", async (c) => {
-  const { decision, note } = await jsonBody(c as any, DecideZ);
+  const { decision, note, items } = await jsonBody(c as any, DecideAllZ);
+  // Quantities edited on the Approvals page are set first (all or nothing), then everything is approved.
+  const qtyChanges = decision === "approve" && items?.length ? await setPendingQuantities(c.env, c.get("actor"), c.req.param("id"), items) : [];
   const ids = await decideRequest(c.env, c.get("actor"), c.req.param("id"), decision, note);
-  await adminAudit(c, `request.${decision}`, { request: c.req.param("id"), items: ids.length });
+  await adminAudit(c, `request.${decision}`, { request: c.req.param("id"), items: ids.length, ...(qtyChanges.length ? { quantities: qtyChanges } : {}) });
   if (decision === "approve") {
     const items = (await Promise.all(ids.map((id) => getItemRow(c.env, id)))).filter((x): x is ItemRow => !!x);
     await later(c, recheckItems(c, items));
@@ -377,6 +380,7 @@ purchasesApi.post("/items/:id/decide", async (c) => {
 
 purchasesApi.post("/items/:id/unapprove", async (c) => {
   const item = await unapproveItem(c.env, c.get("actor"), c.req.param("id"));
+  await adminAudit(c, "item.unapprove", { item: item.id, request: item.request_id });
   return c.json(await reqDto(c, item.request_id));
 });
 
@@ -477,11 +481,13 @@ purchasesApi.patch("/shipments/:id", async (c) => {
     z.object({ status: z.enum(SHIPMENT_STATUSES as [string, ...string[]]).optional(), carrier: OptText(20), tracking_no: z.string().max(80).optional(), eta: OptText(40) }),
   );
   const orderId = await updateShipment(c.env, c.get("actor"), c.req.param("id"), { status: p.status as any, carrier: p.carrier, trackingNo: p.tracking_no, eta: p.eta });
+  await adminAudit(c, "shipment.edit", { shipment: c.req.param("id"), order: orderId, fields: Object.keys(p).filter((k) => (p as Record<string, unknown>)[k] !== undefined) });
   return c.json(await ordDto(c, orderId));
 });
 
 purchasesApi.delete("/shipments/:id", async (c) => {
   const orderId = await deleteShipment(c.env, c.get("actor"), c.req.param("id"));
+  await adminAudit(c, "shipment.delete", { shipment: c.req.param("id"), order: orderId });
   return c.json(await ordDto(c, orderId));
 });
 
@@ -497,6 +503,7 @@ purchasesApi.post("/orders/:id/receive", async (c) => {
   const input = await jsonBody(c as any, z.object({ items: z.array(z.object({ id: z.string(), qty: z.number().int().min(0).max(100_000) })).max(200).optional(), all: z.boolean().optional() }));
   if (!input.all && !input.items?.length) throw new ApiError(400, "bad_request", "Say which items arrived.");
   await receive(c.env, c.get("actor"), c.req.param("id"), input);
+  await adminAudit(c, "order.receive", { order: c.req.param("id"), ...(input.all ? { all: true } : { items: input.items }) });
   return c.json(await ordDto(c, c.req.param("id")));
 });
 
@@ -504,6 +511,7 @@ purchasesApi.post("/orders/:id/files", async (c) => {
   const o = await ordDto(c, c.req.param("id"));
   const file = await readUpload(c.req.raw);
   await attachOrderFile(c.env, c.get("cfg"), c.get("actor"), o.id, file);
+  await adminAudit(c, "order.file", { order: o.id });
   return c.json(await ordDto(c, o.id));
 });
 
@@ -532,6 +540,7 @@ purchasesApi.patch("/tags/:id", async (c) => {
   const p = await jsonBody(c as any, z.object({ name: z.string().max(60).optional(), color: z.string().max(7).nullable().optional(), hidden: z.boolean().optional() }));
   const id = Number(c.req.param("id"));
   await patchTag(c.env, c.get("actor"), id, p);
+  await adminAudit(c, "tag.edit", { tag: id, ...p });
   const t = (await listTags(c.env, c.get("cfg"), true)).find((x) => x.id === id);
   return c.json(t);
 });

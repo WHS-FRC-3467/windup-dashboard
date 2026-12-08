@@ -360,6 +360,29 @@ describe("purchases MCP tools", () => {
     expect(tool("purchases_create_request").description).toContain("purchases_list_tags");
   });
 
+  it("a denied or withdrawn earlier request is not a duplicate: the same parts can be asked for again (#42)", async () => {
+    const args = { reason: "Spare zip ties", items: [{ storeName: "Home Depot", name: "Zip ties", url: "https://www.homedepot.com/p/1", unitPriceCents: 999, qty: 1 }] };
+    const first = await run("purchases_create_request", args);
+    expect((await run("purchases_create_request", args)).duplicate).toBe(true);
+    // Denied: asking again makes a new request.
+    await decideRequest(env, human, first.requestId, "deny", "not now");
+    const second = await run("purchases_create_request", args);
+    expect(second).toMatchObject({ duplicate: false });
+    expect(second.requestId).not.toBe(first.requestId);
+    // An approved one still counts.
+    await decideRequest(env, human, second.requestId, "approve");
+    expect(await run("purchases_create_request", args)).toMatchObject({ duplicate: true, requestId: second.requestId });
+    // So does one partly denied: part of it is still on its way.
+    await env.DB.prepare("DELETE FROM purchase_items WHERE request_id = ?1").bind(second.requestId).run();
+    const two = { reason: "x", items: [...args.items, { storeName: "Home Depot", name: "Tape", unitPriceCents: 500, qty: 1 }] };
+    const third = await run("purchases_create_request", two);
+    await env.DB.prepare("UPDATE purchase_items SET status = 'denied' WHERE request_id = ?1 AND name = 'Tape'").bind(third.requestId).run();
+    expect(await run("purchases_create_request", two)).toMatchObject({ duplicate: true, requestId: third.requestId });
+    // Cancelled items too: a request whose every item was cancelled no longer blocks.
+    await env.DB.prepare("UPDATE purchase_items SET status = 'cancelled' WHERE request_id = ?1").bind(third.requestId).run();
+    expect((await run("purchases_create_request", two)).duplicate).toBe(false);
+  });
+
   it("record_order takes a financial account from Settings, or none; never an unknown one", async () => {
     const order = { ...confirmation, sourceRef: undefined };
     await expect(run("purchases_record_order", { ...order, vendorOrderNo: "A-1", account: "Bake sale" })).rejects.toThrow(/isn't one of the accounts/);

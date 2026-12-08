@@ -85,11 +85,32 @@ export interface RequestDraft {
 
 export const emptyDraft = (): RequestDraft => ({ title: "", reason: "", tagIds: [], newTags: [], neededBy: "", priority: "normal", items: [] });
 
-export const DRAFT_KEY = "purchases:draft:v1";
+/** The draft key before drafts were kept per person: dropped on sight so it can't reach the next person. */
+export const LEGACY_DRAFT_KEY = "purchases:draft:v1";
 
-export function loadDraft(key = DRAFT_KEY): RequestDraft | null {
+/** Short stable hash (FNV-1a, 32 bit, hex), so the storage key doesn't spell out an email. */
+function fnv1a(s: string): string {
+  let h = 0x811c9dc5;
+  for (let k = 0; k < s.length; k++) {
+    h ^= s.charCodeAt(k);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(16).padStart(8, "0");
+}
+
+/**
+ * Where the signed-in person's request draft is kept: one per person, because shop computers are
+ * shared. `me` is PurchasesMeta.me (kind "staff" with the Google email, or "student" with the Slack
+ * user id); the key holds a hash of it, not the email itself.
+ */
+export const draftKey = (me: { kind: string; id: string }) => `purchases:draft:v2:${fnv1a(`${me.kind}:${me.id.toLowerCase()}`)}`;
+
+type Me = { kind: string; id: string };
+
+export function loadDraft(me: Me): RequestDraft | null {
   try {
-    const s = localStorage.getItem(key);
+    localStorage.removeItem(LEGACY_DRAFT_KEY);
+    const s = localStorage.getItem(draftKey(me));
     if (!s) return null;
     const d = JSON.parse(s);
     if (!d || typeof d !== "object" || !Array.isArray(d.items)) return null;
@@ -99,13 +120,55 @@ export function loadDraft(key = DRAFT_KEY): RequestDraft | null {
   }
 }
 
-export function saveDraft(d: RequestDraft | null, key = DRAFT_KEY): void {
+export function saveDraft(me: Me, d: RequestDraft | null): void {
   try {
+    const key = draftKey(me);
     if (!d) localStorage.removeItem(key);
     else localStorage.setItem(key, JSON.stringify(d));
   } catch {
     /* storage blocked: the draft just isn't kept */
   }
+}
+
+/** A typed whole number from `min` to `max`, or null (empty, decimals, "1e3", NaN, out of range). */
+export function parseQty(text: string | undefined, min: number, max: number): number | null {
+  const t = (text ?? "").trim();
+  if (!/^\d{1,9}$/.test(t)) return null;
+  const n = Number(t);
+  return n >= min && n <= max ? n : null;
+}
+
+/**
+ * Quantities typed on the Approvals page for a request's pending items (id → text): the ones that
+ * differ from the item's quantity, for "Approve all", and whether every typed one is valid.
+ */
+export function pendingQtyEdits(pending: Array<{ id: string; qty: number }>, typed: Record<string, string>): { ok: boolean; items: Array<{ id: string; qty: number }> } {
+  const items: Array<{ id: string; qty: number }> = [];
+  let ok = true;
+  for (const i of pending) {
+    if (typed[i.id] === undefined) continue;
+    const n = parseQty(typed[i.id], 1, 10_000);
+    if (n === null) ok = false;
+    else if (n !== i.qty) items.push({ id: i.id, qty: n });
+  }
+  return { ok, items };
+}
+
+/**
+ * Received counts typed in the receive panel (id → text) that differ from what's recorded. A count
+ * that isn't a whole number from 0 to the ordered quantity makes `ok` false (and is never sent).
+ */
+export function receivedEdits(items: Array<{ id: string; qty: number; receivedQty: number }>, typed: Record<string, string>): { ok: boolean; bad: Set<string>; items: Array<{ id: string; qty: number }> } {
+  const out: Array<{ id: string; qty: number }> = [];
+  const bad = new Set<string>();
+  for (const i of items) {
+    const v = typed[i.id];
+    if (v === undefined) continue;
+    const n = parseQty(v, 0, i.qty);
+    if (n === null) bad.add(i.id);
+    else if (n !== i.receivedQty) out.push({ id: i.id, qty: n });
+  }
+  return { ok: bad.size === 0, bad, items: out };
 }
 
 export const draftIsEmpty = (d: RequestDraft) => !d.items.length && !d.title.trim() && !d.reason.trim() && !d.tagIds.length && !d.newTags.length && !d.neededBy;

@@ -37,12 +37,12 @@ export function PurchaseRequestPage() {
           <RequestForm
             key={formKey}
             meta={meta}
-            initial={loadDraft() ?? emptyDraft()}
+            initial={loadDraft(meta.me) ?? emptyDraft()}
             persist
             submitLabel="Send request"
             onSubmit={async (req) => {
               const r = await api<RequestDto>(`${API}/requests`, { method: "POST", body: req });
-              saveDraft(null);
+              saveDraft(meta.me, null);
               setDone(r);
               setFormKey((k) => k + 1);
               window.scrollTo({ top: 0, behavior: "smooth" });

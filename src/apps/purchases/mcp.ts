@@ -327,7 +327,9 @@ async function findDuplicateRequest(ctx: McpToolContext, actorId: string, items:
     `SELECT r.id, group_concat(lower(trim(i.vendor_name)) || '|' || lower(trim(i.name)) || '|' || i.qty, char(10)) AS sig
      FROM purchase_requests r JOIN purchase_items i ON i.request_id = r.id
      WHERE r.requester_kind = 'google' AND lower(r.requester_id) = lower(?1) AND r.created_at > ?2 AND r.withdrawn_at IS NULL AND r.source != 'past_order'
-     GROUP BY r.id`,
+     GROUP BY r.id
+     -- A request whose every item was denied, withdrawn or cancelled doesn't count: asking again is legitimate.
+     HAVING SUM(i.status NOT IN ('denied', 'withdrawn', 'cancelled')) > 0`,
   )
     .bind(actorId, Date.now() - 86_400_000)
     .all<{ id: string; sig: string }>();
