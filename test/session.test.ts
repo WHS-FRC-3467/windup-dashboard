@@ -209,7 +209,7 @@ describe("renewed cookie on any kind of response", () => {
 describe("OAuth state", () => {
   it("is usable once", async () => {
     const state = await createOAuthState(env, "google", "/attendance", "n1");
-    expect(await consumeOAuthState(env, state, "google")).toEqual({ redirect: "/attendance", nonce: "n1" });
+    expect(await consumeOAuthState(env, state, "google")).toEqual({ kind: "google", subject: null, redirect: "/attendance", nonce: "n1" });
     expect(await consumeOAuthState(env, state, "google")).toBeNull();
   });
 

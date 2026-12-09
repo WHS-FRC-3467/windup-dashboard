@@ -190,16 +190,11 @@ export function ownsRow(a: Actor, kind: string, id: string): boolean {
 }
 
 /**
- * A staff member's own Slack user id: the roster account (slack_users, synced from Slack profiles)
- * whose email is their sign-in email. Null when none or more than one account has that email, so an
- * ambiguous roster never links a mentor to someone else's Slack requests.
+ * A staff member's own Slack user id: their linked account, or else the one roster account with
+ * their sign-in email (src/auth/staffSlack.ts). Null when there is none, so an ambiguous roster never
+ * links a mentor to someone else's Slack requests.
  */
-export async function staffSlackId(env: Env, email: string): Promise<string | null> {
-  const { results } = await env.DB.prepare("SELECT user_id FROM slack_users WHERE lower(email) = lower(?1) AND deleted = 0 LIMIT 2")
-    .bind(email)
-    .all<{ user_id: string }>();
-  return results.length === 1 ? results[0].user_id : null;
-}
+export { staffSlackId } from "../../auth/staffSlack";
 
 export const newId = (prefix: string) => `${prefix}_${randomId(9)}`;
 

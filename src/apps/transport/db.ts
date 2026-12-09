@@ -8,6 +8,7 @@ import { audienceFor, eventTypeById, groupsActAs, parseDuration, canManageTransp
 import type { EventRow, SlipRow, SlackUserRow } from "../../db/types";
 import { slipRequiredFor } from "../../slack/roster";
 import { GROUP_CACHE_MS, resolveRole } from "../../auth/roles";
+import { staffSlackIds } from "../../auth/staffSlack";
 import type { Leg, SlipState, VehicleKind, VehicleLeg } from "./types";
 
 export const DAY = 86_400_000;
@@ -462,18 +463,12 @@ export async function slackUserRow(env: Env, userId: string): Promise<SlackUserR
   return env.DB.prepare("SELECT * FROM slack_users WHERE user_id = ?1").bind(userId).first<SlackUserRow>();
 }
 
-/** The Slack account (not deleted) with each email, in one query however many emails (#36). Keys are lower-case emails. */
+/**
+ * Each staff email's Slack account, in one lookup however many emails (#36): their linked account,
+ * or the one roster account with that email (src/auth/staffSlack.ts). Keys are lower-case emails.
+ */
 export async function slackIdsForEmails(env: Env, emails: Iterable<string>): Promise<Map<string, string>> {
-  const list = [...new Set([...emails].map((e) => e.toLowerCase()))];
-  const out = new Map<string, string>();
-  if (!list.length) return out;
-  const { results } = await env.DB.prepare(
-    "SELECT lower(email) AS email, user_id FROM slack_users WHERE deleted = 0 AND lower(email) IN (SELECT value FROM json_each(?1)) ORDER BY rowid",
-  )
-    .bind(JSON.stringify(list))
-    .all<{ email: string; user_id: string }>();
-  for (const r of results) if (!out.has(r.email)) out.set(r.email, r.user_id);
-  return out;
+  return staffSlackIds(env, emails);
 }
 
 export async function logTransport(env: Env, teventId: string, userId: string | null, action: string, actor: string, detail?: unknown): Promise<void> {

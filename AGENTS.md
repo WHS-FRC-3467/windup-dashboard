@@ -223,6 +223,13 @@ and `npm run build`; these are exactly what the deploy workflow runs.
 - **Activity feed** merges `response_log` (RSVPs), `slip_log` (uploads and mentor actions) and,
   only with `?dms=1` ("Show bot DMs"), `dm_log`. Record new slip actions with `logSlip()`.
   Pagination uses a string cursor `<at>_<r|s|d>_<id>`.
+- **Staff email → Slack id goes through `src/auth/staffSlack.ts`** (`staffSlackIds` for DMs, one query;
+  `staffSlackFor` with name and source). A mentor's Slack account is their link in `staff_slack_links`
+  (migration 0027), made by them (account menu → **Connect Slack**: Sign in with Slack while signed in
+  with Google, `/auth/slack/link`, state kind `slack_link` bound to their email, sharing Slack's one
+  callback `/checkin/auth/slack/callback`, which links and creates no student session) or by an admin
+  (Settings → Dashboard access → Staff Slack accounts, `/api/config/staff-slack`); otherwise the one
+  roster account with the same email. Never look up `slack_users.email` directly for staff.
 - **Every DM goes through `SlackClient.postDm`**, which logs it (sent or failed) to `dm_log`. Pass a
   `DmMeta` (`{ kind, eventId }`, kinds and labels in `src/slack/dmLog.ts`); add a kind there for a
   new kind of DM. Don't DM with `chat.postMessage` directly, or it won't show in the Activity feed.

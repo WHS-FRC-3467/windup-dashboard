@@ -21,8 +21,10 @@ export interface MeResponse {
   email: string | null;
   name: string | null;
   role: Role;
-  /** Slack user id: the student's own, or a staff member's matched by email (may be null). */
+  /** Slack user id: the student's own, or a staff member's linked or email-matched account (may be null). */
   slackUserId: string | null;
+  /** Staff only: their Slack account and how it was found (null for students and staff with none). */
+  slack: StaffSlackAccount | null;
   timezone: string;
   types: { id: string; name: string }[];
   /** Ids of hub apps switched on in hub.apps. */
@@ -352,4 +354,26 @@ export interface ReinstateEventResult {
   ok: true;
   slackError: string | null;
   calendar: CalendarEditOutcome;
+}
+
+/**
+ * A staff member's Slack account (src/auth/staffSlack.ts): linked by them with Sign in with Slack
+ * ("slack_signin"), linked by an admin ("admin"), or the one roster account with their email ("email").
+ */
+export interface StaffSlackAccount {
+  userId: string;
+  source: "slack_signin" | "admin" | "email";
+  name: string | null;
+}
+
+/** GET /api/config/staff-slack: staff the dashboard knows and their Slack accounts (admin, D1 only). */
+export interface StaffSlackSettings {
+  staff: { email: string; slack: StaffSlackAccount | null; linkedBy: string | null; linkedAt: number | null }[];
+}
+
+/** POST /api/config/staff-slack/bulk. */
+export interface StaffSlackBulkResult extends StaffSlackSettings {
+  linked: number;
+  /** Lines without both an email and a Slack member id. */
+  skipped: string[];
 }

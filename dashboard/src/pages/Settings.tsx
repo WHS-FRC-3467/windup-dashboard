@@ -11,6 +11,7 @@ import { HubAppsEditor } from "../settings/HubAppsEditor";
 import { McpSettingsEditor } from "../settings/McpSettingsEditor";
 import { GroupTest } from "../settings/GroupTest";
 import { TestDm } from "../settings/TestDm";
+import { StaffSlack } from "../settings/StaffSlack";
 import { SettingsNav, type NavNode } from "../settings/SettingsNav";
 import { TransportSettingsEditor, transportNavNodes } from "../settings/TransportSettingsEditor";
 import { PurchasesSettingsEditor, purchasesNavNodes } from "../settings/PurchasesSettingsEditor";
@@ -97,6 +98,7 @@ export function SettingsPage() {
       children: [
         { id: "s-basics", label: "Calendar and time zone" },
         { id: "s-access", label: "Dashboard access" },
+        { id: "s-staff-slack", label: "Staff Slack accounts" },
         { id: "s-roster", label: "Roster" },
         { id: "s-apps", label: "Hub apps" },
         { id: "s-mcp", label: "Claude connector", note: r.mcp?.enabled ? undefined : "off" },
@@ -212,6 +214,8 @@ export function SettingsPage() {
                 <p className="alert alert-warn">You ({me.email}) aren't in the admin list; saving will be refused so you don't lock yourself out.</p>
               ))}
           </section>
+
+          <StaffSlack />
 
           <section className="card" id="s-roster">
             <h3>Roster</h3>
