@@ -297,6 +297,7 @@ const loadPartOnshape = defineTool({
         stored: true,
         part: partSummary(ctx, out.part),
         modelThickness: both(out.thickness),
+        modelMaterial: out.material,
         note:
           (out.thickness ? "modelThickness was read from the Onshape model. Confirm the actual stock thickness with the person before generating." : "The model's thickness could not be read. Ask for the stock thickness.") +
           // Browser mode: no server-side generator measured the drawing.

@@ -425,14 +425,34 @@ export async function onshapeParts(env: Env, who: Who, link: string): Promise<{ 
 }
 
 /**
+ * The material assigned to a part in Onshape ("6061 Alloy", "Birch Plywood"), by the Part Studio's
+ * parts list. Best effort: null when the part has none or Onshape would not say. Read access only.
+ */
+async function partMaterial(env: Env, who: Who, token: string, url: string, bodyId: string): Promise<string | null> {
+  try {
+    const res = await onshapeApi(env, who, token, "GET", `/parts/${linkPath(url)}`);
+    const parts = (await res.json()) as { partId?: string; material?: { displayName?: string; id?: string } | null }[];
+    const mine = Array.isArray(parts) ? parts.find((p) => p.partId === bodyId) : undefined;
+    const name = mine?.material?.displayName?.trim();
+    return name ? name.slice(0, 120) : null;
+  } catch (e) {
+    // A material that can't be read must never stop the import (but a dropped connection still shows).
+    if (e instanceof ApiError && e.code === "onshape_reconnect") throw e;
+    return null;
+  }
+}
+
+/**
  * Import one part from Onshape and store it as a CAM part: the face the person picked
  * (`faceId`, from the panel inside Onshape), or else the largest flat face of the part.
- * `thickness` is the stock thickness read from the model, in inches, when it could be found.
+ * `thickness` is the stock thickness read from the model, in inches, and `material` the part's
+ * material name in Onshape, each when it could be found (the material only in browser mode).
  */
-export async function importOnshapePart(env: Env, cfg: AppConfig, who: Who, link: string, bodyId?: string, source: "onshape" | "claude" = "onshape", faceId?: string): Promise<{ part: PartDto; thickness: number | null }> {
+export async function importOnshapePart(env: Env, cfg: AppConfig, who: Who, link: string, bodyId?: string, source: "onshape" | "claude" = "onshape", faceId?: string): Promise<{ part: PartDto; thickness: number | null; material: string | null }> {
   const url = cleanOnshapeLink(link);
   checkIds(bodyId, faceId);
   let name: string, dxf: string, thickness: number | null;
+  let material: string | null = null;
   let facts: PartFacts;
   if (camMode(env) === "worker") {
     const out = await onshapeCall<WorkerOnshapeImport>(env, who, "/v1/onshape/import", { url, body_id: bodyId, face_id: faceId, config_yaml: await getCamYaml(env) });
@@ -443,6 +463,7 @@ export async function importOnshapePart(env: Env, cfg: AppConfig, who: Who, link
     const token = await accessTokenFor(env, who);
     const bodies = await bodyDetails(env, who, token, url);
     const face = pickFace(bodies, { bodyId, faceId });
+    material = await partMaterial(env, who, token, url, face.bodyId);
     dxf = await exportFaceDxf(env, who, token, url, face);
     name = face.name;
     thickness = thicknessInches(bodies, face);
@@ -451,13 +472,15 @@ export async function importOnshapePart(env: Env, cfg: AppConfig, who: Who, link
   }
   const part = await savePart(env, cfg, who, { name, dxf, source: "onshape", sourceRef: url, facts });
   await audit(env, who.email, "cam.onshape_import", { part: part.id, name: part.name, via: source, face: faceId ? "picked" : "largest" });
-  return { part, thickness: typeof thickness === "number" && Number.isFinite(thickness) ? thickness : null };
+  return { part, thickness: typeof thickness === "number" && Number.isFinite(thickness) ? thickness : null, material };
 }
 
 // ---------------------------------------------------------------------------
 // The panel shown inside Onshape
 // ---------------------------------------------------------------------------
 
+/** Faces the panel sends at once (one part each). */
+export const MAX_PICKED_FACES = 10;
 const HEX24 = /^[0-9a-f]{24}$/i;
 /** The Onshape page the panel sits in; it adds `server` to the panel's address. */
 const ONSHAPE_SERVER = /^https:\/\/[a-z0-9-]+\.onshape\.com$/;
@@ -468,9 +491,9 @@ const ONSHAPE_SERVER = /^https:\/\/[a-z0-9-]+\.onshape\.com$/;
  * &versionId={$versionId}&elementId={$elementId}`).
  *
  * It tells Onshape it is ready (`applicationInit`), and Onshape then sends it a `SELECTION`
- * message whenever the person selects something. When that is one face, the button becomes
- * "Send this face to Windup CAM" and opens `/cam/new?onshape=<tab>&face=<face id>` in a new tab,
- * which imports exactly that face. With no face picked it opens the tab's address, where the
+ * message whenever the person selects something. When that is one or more flat faces, the button becomes
+ * "Send this face to Windup CAM" and opens `/cam/new?onshape=<tab>&face=<id>[&face=<id>...]` in a new
+ * tab, which imports each face as a part. With no face picked it opens the tab's address, where the
  * person picks a part. Nothing is done in the panel itself: the dashboard's session cookie is
  * not sent inside Onshape's frame. `nonce` is the CSP nonce of the page's one script.
  */
@@ -486,7 +509,7 @@ export function panelHtml(env: Env, q: Record<string, string | undefined>, nonce
   const server = ONSHAPE_SERVER.test(q.server ?? "") ? q.server! : "https://cad.onshape.com";
   const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
   // Everything the script needs, checked above. "<" is escaped so the JSON can't end the script.
-  const boot = JSON.stringify(ok ? { ok, server, documentId: did, workspaceId: wvmId, elementId: eid, target, faceIdPattern: ONSHAPE_ENTITY_ID.source } : { ok }).replace(/</g, "\\u003c");
+  const boot = JSON.stringify(ok ? { ok, server, documentId: did, workspaceId: wvmId, elementId: eid, target, faceIdPattern: ONSHAPE_ENTITY_ID.source, maxFaces: MAX_PICKED_FACES } : { ok }).replace(/</g, "\\u003c");
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Windup CAM</title>
@@ -517,11 +540,11 @@ ${ok ? '<details class="small"><summary>Debug: last message from Onshape</summar
   function send(name) {
     window.parent.postMessage({ documentId: cfg.documentId, workspaceId: cfg.workspaceId, elementId: cfg.elementId, messageName: name }, cfg.server);
   }
-  function show(faceId, text) {
+  function show(ids, text) {
     pick.textContent = text;
-    pick.className = faceId ? "ready" : "";
-    go.textContent = faceId ? "Send this face to Windup CAM" : "Open in Windup CAM";
-    go.href = faceId ? cfg.target + "&face=" + encodeURIComponent(faceId) : cfg.target;
+    pick.className = ids.length ? "ready" : "";
+    go.textContent = !ids.length ? "Open in Windup CAM" : ids.length === 1 ? "Send this face to Windup CAM" : "Send these " + ids.length + " faces to Windup CAM";
+    go.href = cfg.target + ids.map(function (id) { return "&face=" + encodeURIComponent(id); }).join("");
   }
   var dbg = document.getElementById("dbg");
   function note(text) { if (dbg) dbg.textContent = text; }
@@ -540,11 +563,13 @@ ${ok ? '<details class="small"><summary>Debug: last message from Onshape</summar
     var faces = list.filter(function (s) {
       return s && typeof s.selectionId === "string" && idOk.test(s.selectionId) && String(s.entityType || s.selectionType || "").toUpperCase() === "FACE";
     });
-    if (faces.length === 1) {
-      var flat = !faces[0].geometryType || faces[0].geometryType === "PLANE";
-      show(flat ? faces[0].selectionId : null, flat ? "Face selected. Send it to Windup CAM, or select another." : "That face is not flat. Select the flat top of the plate.");
-    } else if (faces.length > 1) show(null, "Select just one face.");
-    else show(null, "Select the flat face to cut (usually the top of the plate).");
+    // One flat face per part: select the top of each plate to add several parts at once.
+    var flat = faces.filter(function (f) { return !f.geometryType || f.geometryType === "PLANE"; });
+    var skipped = faces.length - flat.length;
+    if (!faces.length) show([], "Select the flat face to cut (usually the top of the plate). Select one face on each part to add several.");
+    else if (!flat.length) show([], faces.length === 1 ? "That face is not flat. Select the flat top of the plate." : "Those faces are not flat. Select the flat top of each plate.");
+    else if (flat.length > cfg.maxFaces) show([], "Select at most " + cfg.maxFaces + " faces at a time.");
+    else show(flat.map(function (f) { return f.selectionId; }), (flat.length === 1 ? "Face selected. Send it to Windup CAM, or select more faces to add more parts." : flat.length + " faces selected, one part each.") + (skipped ? " " + skipped + " that is not flat will be skipped." : ""));
   });
   send("applicationInit");
 })();
