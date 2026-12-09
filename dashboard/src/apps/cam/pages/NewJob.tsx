@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { PageHeader } from "../../../components";
-import { OnshapeImport } from "../OnshapeImport";
+import { fillWizardSetup, type SetupValues } from "../materials";
+import { OnshapeImport, type Imported } from "../OnshapeImport";
 import { len, WithCam } from "../shared";
 
 /**
@@ -20,7 +21,36 @@ export function CamNewJobPage() {
   const [params, setParams] = useSearchParams();
   const parts = params.getAll("part");
   const [note, setNote] = useState<string | null>(null);
-  const [waitForFace, setWaitForFace] = useState(() => !!(params.get("face") && params.get("onshape")));
+  const [waitForFace, setWaitForFace] = useState(() => params.getAll("face").length > 0 && !!params.get("onshape"));
+  // Thickness and material read from the last part imported, written into the wizard's Setup
+  // once it has loaded (each added part reloads the wizard, so this is kept and applied again).
+  const [setup, setSetup] = useState<SetupValues | null>(null);
+  const filler = useRef<number | null>(null);
+  const stopFilling = () => {
+    if (filler.current !== null) window.clearInterval(filler.current);
+    filler.current = null;
+  };
+  useEffect(() => stopFilling, []);
+  /** The wizard page builds itself after the frame loads (the engine starts first), so keep trying. */
+  function fillWhenReady(frame: HTMLIFrameElement) {
+    stopFilling();
+    if (!setup || (!setup.thicknessInches && !setup.material)) return;
+    let tries = 0;
+    filler.current = window.setInterval(() => {
+      let done = null;
+      try {
+        done = frame.contentWindow ? fillWizardSetup(frame.contentWindow, setup) : null;
+      } catch {
+        stopFilling(); // not our page (signed out, say): leave it alone
+        return;
+      }
+      if (done) {
+        stopFilling();
+        const what = [done.thickness && `thickness ${done.thickness}`, done.material && `material ${done.material}`].filter(Boolean).join(" and ");
+        if (what) setNote((n) => (n ? `${n} Filled in ${what} under Setup; check ${what.includes(" and ") ? "them" : "it"} against the actual stock.` : n));
+      } else if (++tries > 240) stopFilling();
+    }, 500);
+  }
   const query = parts.map((p) => `part=${encodeURIComponent(p)}`).join("&");
   const src = `/cam/x/wizard${query ? `?${query}` : ""}`;
   return (
@@ -39,17 +69,30 @@ export function CamNewJobPage() {
             </p>
             <OnshapeImport
               initialLink={params.get("onshape") ?? ""}
-              initialFace={params.get("face")}
+              initialFaces={params.getAll("face")}
               onFaceSettled={() => setWaitForFace(false)}
               result={params.get("onshape_result")}
-              onImported={(part, thickness) => {
-                // Reload the wizard with the new part added to the ones already there.
+              onImported={(got: Imported[]) => {
+                // Parts brought in together share a sheet, so a thickness and a material; when
+                // they differ, nothing is filled in for that setting.
+                const first = got[0];
+                const sameThickness = first.thickness !== null && got.every((g) => g.thickness !== null && Math.abs(g.thickness - first.thickness!) < 0.001);
+                const thickness = sameThickness ? first.thickness : null;
+                const material = got.every((g) => g.material === first.material) ? first.material : null;
+                setSetup({ thicknessInches: thickness, material });
+                // Reload the wizard with the new parts added to the ones already there.
+                const added = got.map((g) => g.part);
                 const next = new URLSearchParams();
-                for (const id of [...parts.filter((id) => id !== part.id), part.id]) next.append("part", id);
+                for (const id of [...parts.filter((id) => !added.some((a) => a.id === id)), ...added.map((a) => a.id)]) next.append("part", id);
                 setParams(next);
+                const names = added.length === 1 ? added[0].name : `${added.length} parts (${added.map((a) => a.name).join(", ")})`;
                 setNote(
-                  `Added ${part.name} from Onshape.` +
-                    (thickness ? ` The model's thickness is ${len(thickness, "mm")} (${len(thickness, "inch")}): enter it under Setup, it is not filled in for you.` : " Enter the material thickness under Setup."),
+                  `Added ${names} from Onshape.` +
+                    (thickness
+                      ? ` The model's thickness is ${len(thickness, "mm")} (${len(thickness, "inch")}).`
+                      : got.length > 1 && got.some((g) => g.thickness !== null)
+                        ? " The parts differ in thickness: enter the stock thickness under Setup."
+                        : " Enter the material thickness under Setup."),
                 );
               }}
             />
@@ -64,7 +107,7 @@ export function CamNewJobPage() {
                 <p className="muted">The wizard opens when the face from Onshape has been imported…</p>
               </div>
             ) : (
-              <iframe key={src} className="cam-frame" src={src} title="Windup CAM wizard" />
+              <iframe key={src} className="cam-frame" src={src} title="Windup CAM wizard" onLoad={(e) => fillWhenReady(e.currentTarget)} />
             )}
           </>
         )}

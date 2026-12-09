@@ -278,7 +278,10 @@ describe("Windup CAM: Onshape", () => {
       expect(r.data).toContain("e.origin !== cfg.server");
       expect(r.data).toContain('"server":"https://cad.onshape.com"');
       // A selected face is added to the link.
-      expect(r.data).toContain('cfg.target + "&face=" + encodeURIComponent(faceId)');
+      expect(r.data).toContain('"&face=" + encodeURIComponent(id)');
+      // Several flat faces can be sent at once, one part each, up to a cap.
+      expect(r.data).toContain('"maxFaces":10');
+      expect(r.data).toContain("faces selected, one part each.");
     });
 
     it("only talks to an Onshape page", () => {
@@ -378,6 +381,20 @@ describe("Windup CAM: Onshape", () => {
       expect(r.status).toBe(201);
       expect(r.data.thickness).toBeCloseTo(0.25, 4);
       expect(onshape.at(-1)!.body).toMatchObject({ partIds: "JHDtop", view: "1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1" });
+    });
+
+    it("reads the part's material from Onshape, and still imports when it can't", async () => {
+      answer = (u) => (u.includes("/api/v13/parts/") ? new Response(JSON.stringify([{ partId: "JHH", material: { displayName: "Steel" } }, { partId: "JHD", material: { displayName: "6061 Alloy" } }]), { status: 200 }) : null);
+      const r = await call("POST", "/api/cam/onshape/import", viewer, { link: LINK, faceId: "JHDside" });
+      expect(r.data.material).toBe("6061 Alloy");
+      expect(onshape.some((o) => o.method === "GET" && o.url === `https://cad.onshape.com/api/v13/parts/d/${DID}/w/${WID}/e/${EID}`)).toBe(true);
+      expect(onshape.at(-1)!.url).toContain("/exportinternal");
+      // No material set, or a parts list Onshape won't give: no material, same import.
+      answer = (u) => (u.includes("/api/v13/parts/") ? new Response(JSON.stringify([{ partId: "JHD", material: null }]), { status: 200 }) : null);
+      expect((await call("POST", "/api/cam/onshape/import", viewer, { link: LINK, faceId: "JHDside" })).data.material).toBeNull();
+      const none = await call("POST", "/api/cam/onshape/import", viewer, { link: LINK, faceId: "JHDside" });
+      expect(none.status).toBe(201);
+      expect(none.data.material).toBeNull();
     });
 
     it("explains what it can't import", async () => {

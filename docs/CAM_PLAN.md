@@ -133,7 +133,14 @@ Onshape then sends it a `SELECTION` message whenever the person selects somethin
 flat face selected the button reads "Send this face to Windup CAM" and opens
 `/cam/new?onshape=<this tab's address>&face=<face id>` in a new tab, which imports that face
 straight away (after connecting Onshape, the first time). With nothing selected it opens the
-tab's address and the person picks a part. The panel needs no sign-in and reads nothing from
+tab's address and the person picks a part.
+Several flat faces (one per part, up to 10) can be selected at once: the link carries one `&face=` each
+and every face becomes a part, with one reload of the wizard. In browser mode the import also reads each
+part's material name from Onshape (`/parts`, read access) and the model's thickness; once the wizard has
+loaded, `dashboard/src/apps/cam/materials.ts` writes them into its Setup form (same page, so its fields
+are reachable) and picks the wizard material that matches the name, if exactly one does. Parts imported
+together that differ in thickness or material fill in nothing for that setting. In service mode the
+material is not read (windup-cam would need to return it). The panel needs no sign-in and reads nothing from
 the dashboard, because the dashboard's session cookie is not sent inside Onshape's frame; it
 only answers messages from the Onshape page that framed it (`server`, checked to be an
 `onshape.com` address), and its one script runs under a per-response CSP nonce.

@@ -8,6 +8,11 @@ interface Status {
   configured: boolean;
   connected: boolean;
 }
+export interface Imported {
+  part: PartDto;
+  thickness: number | null;
+  material: string | null;
+}
 interface OnshapePart {
   bodyId: string;
   name: string;
@@ -25,22 +30,22 @@ const RESULT_TEXT: Record<string, ["good" | "bad" | "warn", string]> = {
 /**
  * Import a part straight from an Onshape Part Studio: connect once, paste the tab's address
  * (or arrive from the Onshape panel with it filled in), pick the part. The part's largest
- * flat face is exported as a DXF and added to the job. Arriving from the panel with a face
- * selected there (`initialFace`) imports that face straight away; `onFaceSettled` is called
+ * flat face is exported as a DXF and added to the job. Arriving from the panel with faces
+ * selected there (`initialFaces`) imports each as a part straight away; `onFaceSettled` is called
  * once that is over (imported, failed, or not possible because Onshape isn't connected), so
  * the page can hold back the wizard until then.
  */
 export function OnshapeImport({
   initialLink,
-  initialFace,
+  initialFaces,
   result,
   onImported,
   onFaceSettled,
 }: {
   initialLink: string;
-  initialFace: string | null;
+  initialFaces: string[];
   result: string | null;
-  onImported: (part: PartDto, thicknessInches: number | null) => void;
+  onImported: (parts: Imported[]) => void;
   onFaceSettled?: () => void;
 }) {
   const status = useApi<Status>(`${API}/onshape/status`);
@@ -62,7 +67,7 @@ export function OnshapeImport({
   // When it can't be imported here (Onshape not set up or not connected, or the status call
   // failed), say so to the page at once, so it doesn't keep the wizard waiting.
   useEffect(() => {
-    if (!initialFace || !initialLink || faceTried.current) return;
+    if (!initialFaces.length || !initialLink || faceTried.current) return;
     if (status.error && !status.data) {
       faceTried.current = true;
       onFaceSettled?.();
@@ -74,15 +79,15 @@ export function OnshapeImport({
       onFaceSettled?.();
       return;
     }
-    void bring({ faceId: initialFace }).finally(() => onFaceSettled?.());
+    void bring({ faceIds: initialFaces }).finally(() => onFaceSettled?.());
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialFace, initialLink, status.data, status.error]);
+  }, [initialFaces, initialLink, status.data, status.error]);
 
   if (!status.data?.configured) return null;
   const connected = status.data.connected;
   const back = new URLSearchParams();
   if (link) back.set("onshape", link);
-  if (link === initialLink && initialFace) back.set("face", initialFace);
+  if (link === initialLink) for (const f of initialFaces) back.append("face", f);
   const connectHref = `/cam/x/onshape/connect?redirect=${encodeURIComponent(`/cam/new${back.toString() ? `?${back}` : ""}`)}`;
 
   function failed(e: unknown) {
@@ -105,15 +110,22 @@ export function OnshapeImport({
     }
   }
 
-  async function bring(what: { bodyId: string } | { faceId: string }) {
+  /** Import one part (by body) or one part per picked face; the wizard is told once, after all of them. */
+  async function bring(what: { bodyId: string } | { faceIds: string[] }) {
     setBusy("bodyId" in what ? what.bodyId : "face");
+    const got: Imported[] = [];
     try {
-      const out = await api<{ part: PartDto; thickness: number | null }>(`${API}/onshape/import`, { method: "POST", body: { link, ...what } });
-      onImported(out.part, out.thickness);
+      const ones = "bodyId" in what ? [{ bodyId: what.bodyId }] : what.faceIds.map((faceId) => ({ faceId }));
+      for (const one of ones) {
+        const out = await api<{ part: PartDto; thickness: number | null; material: string | null }>(`${API}/onshape/import`, { method: "POST", body: { link, ...one } });
+        got.push({ part: out.part, thickness: out.thickness, material: out.material ?? null });
+      }
     } catch (e) {
       failed(e);
     } finally {
       setBusy(null);
+      // What came in before a failure is kept.
+      if (got.length) onImported(got);
     }
   }
 
@@ -140,7 +152,7 @@ export function OnshapeImport({
       {flash.node}
       {busy === "face" && (
         <p className="muted" role="status">
-          Importing the face you selected in Onshape…
+          Importing {initialFaces.length > 1 ? "the faces" : "the face"} you selected in Onshape…
         </p>
       )}
       {open &&
@@ -182,7 +194,7 @@ export function OnshapeImport({
               Connect Onshape
             </a>{" "}
             <span className="muted small">
-              One time. Windup CAM asks to read your documents and never changes them.{initialFace ? " The face you selected is imported once you're connected." : ""}
+              One time. Windup CAM asks to read your documents and never changes them.{initialFaces.length ? ` The ${initialFaces.length > 1 ? "faces" : "face"} you selected ${initialFaces.length > 1 ? "are" : "is"} imported once you're connected.` : ""}
             </span>
           </p>
         ))}
