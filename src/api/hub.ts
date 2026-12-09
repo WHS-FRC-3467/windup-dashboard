@@ -4,11 +4,12 @@
  *   GET /api/me   who is signed in: staff (Google, on the access list) or student (Slack)
  */
 import { Hono } from "hono";
-import type { AppEnv, Env } from "../env";
+import type { AppEnv } from "../env";
 import { getConfig } from "../config/load";
 import { canManageTransport, type AppConfig } from "../config/schema";
 import { resolveRole } from "../auth/roles";
 import { getSession } from "../auth/session";
+import { staffSlackFor } from "../auth/staffSlack";
 import { APPS, enabledApps } from "../apps/index";
 import type { MeResponse } from "./types";
 
@@ -17,11 +18,6 @@ hubRoutes.use("*", async (c, next) => {
   await next();
   c.res.headers.set("cache-control", "no-store");
 });
-
-async function slackIdForEmail(env: Env, email: string): Promise<string | null> {
-  const r = await env.DB.prepare("SELECT user_id FROM slack_users WHERE lower(email) = lower(?1) AND deleted = 0 LIMIT 1").bind(email).first<{ user_id: string }>();
-  return r?.user_id ?? null;
-}
 
 function common(cfg: AppConfig) {
   return {
@@ -36,12 +32,14 @@ hubRoutes.get("/me", async (c) => {
   const google = await getSession(c, "google");
   const role = google ? await resolveRole(c.env, cfg, google.subject) : null;
   if (google && role) {
+    const slack = await staffSlackFor(c.env, google.subject);
     const body: MeResponse = {
       kind: "staff",
       email: google.subject,
       name: google.name,
       role,
-      slackUserId: await slackIdForEmail(c.env, google.subject),
+      slackUserId: slack?.userId ?? null,
+      slack,
       transportManager: canManageTransport(cfg, google.subject, role),
       ...common(cfg),
     };
@@ -55,6 +53,7 @@ hubRoutes.get("/me", async (c) => {
       name: slack.name,
       role: "student",
       slackUserId: slack.subject,
+      slack: null,
       transportManager: false,
       ...common(cfg),
     };

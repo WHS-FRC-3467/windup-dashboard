@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { NavLink, Navigate, Route, Routes, useLocation } from "react-router";
 import type { MeResponse } from "../../src/api/types";
-import { api, ApiError, AUTH_EVENT, signInUrl, signOut, slackSignInUrl, type AuthProblem } from "./api";
+import { api, ApiError, AUTH_EVENT, errorMessage, signInUrl, signOut, slackLinkUrl, slackSignInUrl, unlinkSlack, type AuthProblem } from "./api";
 import { ErrorBox, Loading, MeContext } from "./components";
 import { setTimezone } from "./format";
 import { lazyPage } from "./lazy";
@@ -81,11 +81,59 @@ function AccountMenu({ me }: { me: MeResponse }) {
           {me.name && me.email ? <strong>{me.name}</strong> : null}
           <span className="user-email">{who}</span>
         </div>
+        {me.kind === "staff" && <SlackAccount me={me} />}
         <button type="button" className="btn btn-small btn-ghost" onClick={signOut}>
           Sign out
         </button>
       </div>
     </details>
+  );
+}
+
+const SLACK_SOURCE: Record<NonNullable<MeResponse["slack"]>["source"], string> = {
+  slack_signin: "Connected by you",
+  admin: "Set by an admin",
+  email: "Found by your email",
+};
+
+/** Staff: which Slack account the dashboard DMs (src/auth/staffSlack.ts), with Connect / Disconnect. */
+function SlackAccount({ me }: { me: MeResponse }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const s = me.slack;
+  const disconnect = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await unlinkSlack();
+      location.reload();
+    } catch (e) {
+      setError(errorMessage(e));
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="account-slack">
+      <span className="small muted">Slack</span>
+      {s ? (
+        <span>
+          <strong>{s.name ?? s.userId}</strong> <span className="small muted">· {SLACK_SOURCE[s.source]}</span>
+        </span>
+      ) : (
+        <span className="small">Not connected, so the dashboard can't send you Slack messages.</span>
+      )}
+      <div className="account-slack-actions">
+        <a className="btn btn-small" href={slackLinkUrl()}>
+          {s ? (s.source === "email" ? "Use another account" : "Change") : "Connect Slack"}
+        </a>
+        {s && s.source !== "email" && (
+          <button type="button" className="btn btn-small btn-ghost" disabled={busy} onClick={disconnect}>
+            {busy ? "…" : "Disconnect"}
+          </button>
+        )}
+      </div>
+      {error && <span className="small error-text">{error}</span>}
+    </div>
   );
 }
 

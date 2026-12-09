@@ -10,7 +10,8 @@ import { previewMatches } from "../jobs/preview";
 import { SlackClient } from "../slack/api";
 import { ApiError, jsonBody } from "./http";
 import { commitConfig } from "./github";
-import type { ConfigResponse, ConfigSaveResponse, SlackMeta, TestDmSettings } from "./types";
+import type { ConfigResponse, ConfigSaveResponse, SlackMeta, StaffSlackSettings, TestDmSettings } from "./types";
+import { linkStaffSlack, linkStaffSlackMany, listStaffSlackLinks, staffSlackAccounts, unlinkStaffSlack } from "../auth/staffSlack";
 import { getTestRecipient, sendTestDms, setTestRecipient, SLACK_USER_ID } from "../slack/testDm";
 
 export const configRoutes = new Hono<AppEnv>();
@@ -137,4 +138,82 @@ configRoutes.get("/slack/meta", requireAdmin, async (c) => {
   }
   if (warnings.length) out.warning = warnings.join(" ");
   return c.json(out);
+});
+
+// Settings → Dashboard access → "Staff Slack accounts": which Slack account each mentor/admin gets
+// DMs at (src/auth/staffSlack.ts). Kept in D1 only, like the access lists.
+
+/**
+ * Staff the dashboard knows: the admin and mentor lists, everyone with a link, and people signed in
+ * with Google in the last 14 days (members of an access group aren't listed anywhere else). Two or
+ * three D1 queries; never calls Google.
+ */
+async function staffSlackSettings(env: AppEnv["Bindings"]): Promise<StaffSlackSettings> {
+  const cfg = await getConfig(env);
+  const links = await listStaffSlackLinks(env);
+  const sessions = await env.DB.prepare("SELECT DISTINCT lower(subject) AS email FROM sessions WHERE kind = 'google' AND expires_at > ?1 LIMIT 300")
+    .bind(Date.now())
+    .all<{ email: string }>();
+  const emails = [
+    ...new Set(
+      [...cfg.access.admins, ...cfg.access.viewers, ...links.map((l) => l.email), ...sessions.results.map((r) => r.email)]
+        .map((e) => e.trim().toLowerCase())
+        .filter((e) => e.includes("@")),
+    ),
+  ].sort();
+  const accounts = await staffSlackAccounts(env, emails);
+  const linkOf = new Map(links.map((l) => [l.email, l]));
+  return {
+    staff: emails.map((email) => ({
+      email,
+      slack: accounts.get(email) ?? null,
+      linkedBy: linkOf.get(email)?.linked_by ?? null,
+      linkedAt: linkOf.get(email)?.linked_at ?? null,
+    })),
+  };
+}
+
+configRoutes.get("/config/staff-slack", requireAdmin, async (c) => c.json(await staffSlackSettings(c.env)));
+
+configRoutes.put("/config/staff-slack", requireAdmin, async (c) => {
+  const { email, userId } = await jsonBody(
+    c,
+    z.object({
+      email: z.string().trim().toLowerCase().email().max(200),
+      userId: z.string().trim().toUpperCase().regex(SLACK_USER_ID, "That isn't a Slack member id (it looks like U012AB3CD).").nullable(),
+    }),
+  );
+  const admin = c.get("user")!.email;
+  if (userId) {
+    const { replaced } = await linkStaffSlack(c.env, email, userId, "admin", admin);
+    await audit(c.env, admin, "staff_slack_link", { method: "admin", email, movedFromOther: replaced !== null });
+  } else if (await unlinkStaffSlack(c.env, email)) {
+    await audit(c.env, admin, "staff_slack_unlink", { by: "admin", email });
+  }
+  return c.json(await staffSlackSettings(c.env));
+});
+
+/**
+ * Bulk links (Settings → Staff Slack accounts → "Link many"): one "email, member id" per line, all
+ * set as admin links in one D1 batch. Lines that don't parse are returned, not saved.
+ */
+configRoutes.post("/config/staff-slack/bulk", requireAdmin, async (c) => {
+  const { text } = await jsonBody(c, z.object({ text: z.string().max(50_000) }));
+  const admin = c.get("user")!.email;
+  const good: { email: string; userId: string }[] = [];
+  const bad: string[] = [];
+  const emailOk = z.string().email();
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) continue;
+    const parts = line.split(/[\s,;\t]+/).filter(Boolean);
+    const email = parts.find((p) => p.includes("@"))?.toLowerCase();
+    const userId = parts.find((p) => SLACK_USER_ID.test(p.toUpperCase()))?.toUpperCase();
+    if (email && userId && emailOk.safeParse(email).success) good.push({ email, userId });
+    else bad.push(line.slice(0, 200));
+  }
+  if (good.length > 200) throw new ApiError(400, "too_many", "Link at most 200 people at a time.");
+  await linkStaffSlackMany(c.env, good, admin);
+  if (good.length) await audit(c.env, admin, "staff_slack_link_bulk", { count: good.length });
+  return c.json({ ...(await staffSlackSettings(c.env)), linked: good.length, skipped: bad });
 });

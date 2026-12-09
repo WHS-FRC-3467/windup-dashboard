@@ -16,6 +16,7 @@ import type { Block } from "../../slack/api";
 import { esc } from "../../slack/blocks";
 import { queueDms } from "../../slack/outbox";
 import { ownsRow, type Actor } from "./db";
+import { staffSlackIds } from "../../auth/staffSlack";
 
 /** Whether Purchases may message people (purchases.send_messages). */
 export async function messagingOn(env: Env): Promise<boolean> {
@@ -91,10 +92,10 @@ interface NewsRow extends NewsItem {
 /**
  * Tell the requesters of these items what happened to them: one DM per person, listing their items.
  * Skips the person who did it (an admin deciding their own request), past orders, withdrawn
- * requests and requesters with no Slack account. A request made with Google sign-in reaches the
- * one roster account with that email. Never throws; returns how many DMs were queued.
+ * requests and requesters with no Slack account. A request made with Google sign-in reaches that
+ * person's linked Slack account, or the one roster account with that email. Never throws; returns how many DMs were queued.
  *
- * Cost while messages are on: one read of the items, one roster lookup when a requester signed in
+ * Cost while messages are on: one read of the items, one or two lookups when a requester signed in
  * with Google, one batch to queue. While off: nothing after the config check.
  */
 export async function notifyRequesters(env: Env, actor: Actor, itemIds: string[], news: RequesterNews): Promise<number> {
@@ -111,15 +112,10 @@ export async function notifyRequesters(env: Env, actor: Actor, itemIds: string[]
     const rows = results.filter((r) => !ownsRow(actor, r.requester_kind, r.requester_id));
     if (!rows.length) return 0;
 
-    // Requests made with Google sign-in: the roster account with that email, when there is exactly one.
-    const emails = [...new Set(rows.filter((r) => r.requester_kind === "google").map((r) => r.requester_id.toLowerCase()))];
-    const slackOf = new Map<string, string | null>();
-    if (emails.length) {
-      const found = await env.DB.prepare("SELECT user_id, lower(email) AS email FROM slack_users WHERE deleted = 0 AND is_bot = 0 AND lower(email) IN (SELECT value FROM json_each(?1))")
-        .bind(JSON.stringify(emails))
-        .all<{ user_id: string; email: string }>();
-      for (const u of found.results) slackOf.set(u.email, slackOf.has(u.email) ? null : u.user_id);
-    }
+    // Requests made with Google sign-in: the requester's linked Slack account, or the one roster
+    // account with that email (src/auth/staffSlack.ts).
+    const emails = rows.filter((r) => r.requester_kind === "google").map((r) => r.requester_id);
+    const slackOf = emails.length ? await staffSlackIds(env, emails) : new Map<string, string>();
 
     const perUser = new Map<string, NewsRow[]>();
     for (const r of rows) {

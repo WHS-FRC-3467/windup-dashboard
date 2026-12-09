@@ -53,6 +53,16 @@ export function slackSignInUrl(): string {
   return `/auth/slack/login?redirect=${encodeURIComponent(location.pathname + location.search)}`;
 }
 
+/** Staff: connect your Slack account (Sign in with Slack while signed in with Google), so the dashboard can DM you. */
+export function slackLinkUrl(): string {
+  return `/auth/slack/link?redirect=${encodeURIComponent(location.pathname + location.search)}`;
+}
+
+/** Staff: disconnect your linked Slack account. */
+export async function unlinkSlack(): Promise<void> {
+  await api("/auth/slack/unlink", { method: "POST", body: {} });
+}
+
 export async function signOut(): Promise<void> {
   try {
     await fetch("/auth/logout", { method: "POST", credentials: "same-origin" });

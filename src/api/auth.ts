@@ -4,15 +4,18 @@
  *   GET  /auth/google/login?redirect=/path
  *   GET  /auth/google/callback
  *   POST /auth/logout
+ *   GET  /auth/slack/link?redirect=/path   staff: connect your Slack account (Sign in with Slack)
+ *   POST /auth/slack/unlink                staff: disconnect it
  */
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import type { AppEnv, Env } from "../env";
 import { getConfig } from "../config/load";
 import { resolveRole } from "../auth/roles";
-import { audit, consumeOAuthState, createOAuthState, createSession, destroySession, safeRedirect } from "../auth/session";
+import { audit, consumeOAuthState, createOAuthState, createSession, destroySession, getSession, safeRedirect, type OAuthState } from "../auth/session";
+import { linkStaffSlack, staffSlackFor, unlinkStaffSlack } from "../auth/staffSlack";
 import { base64urlDecodeToString, randomId } from "../lib/crypto";
 import { sameOriginOnly } from "./http";
-import { slackAuthorizeUrl } from "../checkin/slackOidc";
+import { slackAuthorizeUrl, type SlackIdentity } from "../checkin/slackOidc";
 
 export const authRoutes = new Hono<AppEnv>();
 
@@ -159,4 +162,60 @@ authRoutes.post("/logout", sameOriginOnly, async (c) => {
   await destroySession(c, "google");
   await destroySession(c, "slack");
   return c.json({ ok: true });
+});
+
+// ---------------------------------------------------------------------------
+// Staff: connect your Slack account (src/auth/staffSlack.ts)
+// ---------------------------------------------------------------------------
+
+/** OAuth state kind of the "Connect Slack" flow. It shares Slack's one registered callback with check-in. */
+export const SLACK_LINK_STATE = "slack_link";
+
+/** The signed-in staff member (Google session on the access list), or null. */
+async function signedInStaff(c: Context<AppEnv>): Promise<{ email: string } | null> {
+  const s = await getSession(c, "google");
+  if (!s) return null;
+  const role = await resolveRole(c.env, await getConfig(c.env), s.subject);
+  return role ? { email: s.subject.toLowerCase() } : null;
+}
+
+/**
+ * Start "Connect Slack": Sign in with Slack while signed in with Google. The state remembers who
+ * started it, and the callback only links for that same Google session, so a callback link opened
+ * in someone else's browser can't attach the wrong Slack account to them.
+ */
+authRoutes.get("/slack/link", async (c) => {
+  const redirect = safeRedirect(c.req.query("redirect"));
+  const staff = await signedInStaff(c);
+  if (!staff) return c.redirect(`/auth/google/login?redirect=${encodeURIComponent(redirect)}`, 302);
+  const nonce = randomId(16);
+  const state = await createOAuthState(c.env, SLACK_LINK_STATE, redirect, nonce, staff.email);
+  return c.redirect(slackAuthorizeUrl(c.env, state, nonce), 302);
+});
+
+/** Called by the Slack callback (/checkin/auth/slack/callback) for a "Connect Slack" state. */
+export async function completeSlackLink(c: Context<AppEnv>, state: OAuthState, ident: SlackIdentity): Promise<Response> {
+  const staff = await signedInStaff(c);
+  if (!staff || !state.subject || staff.email !== state.subject.toLowerCase()) {
+    return c.html(
+      page(
+        "Slack not connected",
+        `<p>This link was started by a different dashboard sign-in, or you've been signed out since. Sign in to the dashboard, then use <strong>Connect Slack</strong> in the account menu again.</p><p><a href="/">Open the dashboard</a></p>`,
+      ),
+      403,
+    );
+  }
+  const { replaced } = await linkStaffSlack(c.env, staff.email, ident.userId, "slack_signin", staff.email);
+  await audit(c.env, staff.email, "staff_slack_link", { method: "slack_signin", movedFromOther: replaced !== null });
+  return c.redirect(safeRedirect(state.redirect), 302);
+}
+
+/** Disconnect your own link. The roster email match, if any, applies again. */
+authRoutes.post("/slack/unlink", sameOriginOnly, async (c) => {
+  const staff = await signedInStaff(c);
+  if (!staff) return c.json({ error: "unauthenticated" }, 401);
+  const removed = await unlinkStaffSlack(c.env, staff.email);
+  if (removed) await audit(c.env, staff.email, "staff_slack_unlink", { by: "self" });
+  const now = await staffSlackFor(c.env, staff.email);
+  return c.json({ ok: true, slack: now });
 });

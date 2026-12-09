@@ -162,24 +162,39 @@ export async function audit(env: Env, actor: string, action: string, detail?: un
 }
 
 /** Create a one-time OAuth state value. */
-export async function createOAuthState(env: Env, kind: string, redirect: string | null, nonce: string | null = null): Promise<string> {
+export async function createOAuthState(
+  env: Env,
+  kind: string,
+  redirect: string | null,
+  nonce: string | null = null,
+  subject: string | null = null,
+): Promise<string> {
   const state = randomId(24);
-  await env.DB.prepare("INSERT INTO oauth_states (state, kind, redirect, nonce, expires_at) VALUES (?1, ?2, ?3, ?4, ?5)")
-    .bind(state, kind, redirect, nonce, Date.now() + 10 * 60_000)
+  await env.DB.prepare("INSERT INTO oauth_states (state, kind, redirect, nonce, expires_at, subject) VALUES (?1, ?2, ?3, ?4, ?5, ?6)")
+    .bind(state, kind, redirect, nonce, Date.now() + 10 * 60_000, subject)
     .run();
   return state;
 }
 
-/** Consume (delete) an OAuth state; returns it if valid. */
-export async function consumeOAuthState(env: Env, state: string, kind: string): Promise<{ redirect: string | null; nonce: string | null } | null> {
+export interface OAuthState {
+  kind: string;
+  redirect: string | null;
+  nonce: string | null;
+  /** Who started the flow, for flows tied to a signed-in person ("Connect Slack"). */
+  subject: string | null;
+}
+
+/** Consume (delete) an OAuth state; returns it if valid and of one of these kinds. */
+export async function consumeOAuthState(env: Env, state: string, kind: string | string[]): Promise<OAuthState | null> {
+  const kinds = Array.isArray(kind) ? kind : [kind];
   // One statement, so two requests can't both use the same state. A state presented with the
   // wrong kind is still used up, as before.
-  const rows = await env.DB.prepare("DELETE FROM oauth_states WHERE state = ?1 RETURNING kind, redirect, nonce, expires_at")
+  const rows = await env.DB.prepare("DELETE FROM oauth_states WHERE state = ?1 RETURNING kind, redirect, nonce, expires_at, subject")
     .bind(state)
-    .all<{ kind: string; redirect: string | null; nonce: string | null; expires_at: number }>();
-  const row = rows.results?.find((r) => r.kind === kind);
+    .all<{ kind: string; redirect: string | null; nonce: string | null; expires_at: number; subject: string | null }>();
+  const row = rows.results?.find((r) => kinds.includes(r.kind));
   if (!row || row.expires_at < Date.now()) return null;
-  return { redirect: row.redirect, nonce: row.nonce };
+  return { kind: row.kind, redirect: row.redirect, nonce: row.nonce, subject: row.subject ?? null };
 }
 
 /**

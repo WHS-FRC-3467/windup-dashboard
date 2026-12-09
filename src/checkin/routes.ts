@@ -28,6 +28,7 @@ import { checkinWindow, ensureSlackUser, recordCheckin } from "./record";
 import { attendFromCheckin, runAfterResponse } from "./attend";
 import { esc, LOGOUT_FORM, messagePage, page } from "./html";
 import { exchangeSlackCode, slackAuthorizeUrl, SlackSignInError } from "./slackOidc";
+import { completeSlackLink, SLACK_LINK_STATE } from "../api/auth";
 
 /** Display heartbeat: a display row stays live this long after the last start/token call. */
 export const QR_DISPLAY_TTL_MS = 90_000;
@@ -176,11 +177,14 @@ checkinRoutes.get("/auth/slack/callback", async (c) => {
   const code = c.req.query("code");
   const stateParam = c.req.query("state");
   if (err) {
+    const st = stateParam ? await consumeOAuthState(c.env, stateParam, ["slack", SLACK_LINK_STATE]) : null;
+    if (st?.kind === SLACK_LINK_STATE) return c.redirect(safeRedirect(st.redirect), 302);
     return htmlResp(c, messagePage("⚠️", "Slack sign-in was cancelled", ["Scan the code on screen to try again."]), 400);
   }
   if (!code || !stateParam) return htmlResp(c, messagePage("⚠️", "Sign-in failed", ["Missing sign-in details. Scan the code again."]), 400);
-  const state = await consumeOAuthState(c.env, stateParam, "slack");
+  const state = await consumeOAuthState(c.env, stateParam, ["slack", SLACK_LINK_STATE]);
   if (!state) return htmlResp(c, messagePage("⏱️", "Sign-in expired", ["That sign-in link expired. Scan the code on screen again."]), 400);
+  const linking = state.kind === SLACK_LINK_STATE;
   let ident;
   try {
     ident = await exchangeSlackCode(c.env, code, state.nonce);
@@ -192,11 +196,21 @@ checkinRoutes.get("/auth/slack/callback", async (c) => {
       messagePage(
         "⚠️",
         "Sign-in failed",
-        [wrongTeam ? "Sign in with the team's Slack workspace, then scan the code again." : "Something went wrong signing in with Slack. Scan the code again."],
+        [
+          linking
+            ? wrongTeam
+              ? "Use the team's Slack workspace, then try Connect Slack again."
+              : "Something went wrong connecting Slack. Try Connect Slack again from the account menu."
+            : wrongTeam
+              ? "Sign in with the team's Slack workspace, then scan the code again."
+              : "Something went wrong signing in with Slack. Scan the code again.",
+        ],
       ),
       wrongTeam ? 403 : 400,
     );
   }
+  // A mentor connecting their Slack account (account menu → Connect Slack): link it, no student session.
+  if (linking) return completeSlackLink(c, state, ident);
   await createSession(c, "slack", ident.userId, ident.name);
   return c.redirect(safeRedirect(state.redirect, "/checkin/complete"), 302);
 });
