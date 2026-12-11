@@ -165,6 +165,7 @@ All need Purchases switched on. Read tools: any staff member. Write tools: admin
 | `purchases_search_parts` | `vendorKey`, `query` | Live part search. **Goes through `vendorFetch()`** with its rate limits and cache | `searchVendor` |
 | `purchases_place_cart_order` | `orderId`, `vendorOrderNo`, `orderedOn`, totals, `quantities?` | Email confirms an order placed **from one of our carts**. Lines whose quantity on the confirmation differs from the cart are set to it. The placed order always waits under Needs review (the dashboard's Mark ordered doesn't flag it) | `placeOrder` |
 | `purchases_update_order_quantities` | `orderId`, `quantities` | Email confirms an order already marked ordered (e.g. on the dashboard) with different quantities: set them to what was ordered; the order waits under Needs review | `setOrderQuantities` |
+| `purchases_update_order_details` | `orderId`, `vendorOrderNo?`, `subtotalCents?`, `shippingCents?`, `taxCents?`, `totalCents?` | Confirmation or receipt for an order already in Windup shows a different (or missing) order number or amounts: set them to what it says. Nothing is cleared; a duplicate order number is refused; the order waits under Needs review | `correctOrderFromConfirmation` → `editOrder` |
 | `purchases_create_request` | write | A part request (vendor parts found with `purchases_search_parts`, or any store by link), tagged; waits under Approvals. The same parts from the same person within a day are not requested twice | `createRequest` |
 | `purchases_record_order` | `PastOrderInput` (+ `sourceRef`) | Email is an order **not placed through Windup** | `createPastOrder` |
 | `purchases_add_tracking` | `orderId`, `trackingNo`, `carrier?` | Shipping email → tracking (17TRACK polls it after) | `addShipment` |
@@ -257,6 +258,7 @@ A mentor asks Claude (or uses the plugin's skill):
 2. For each confirmation: `purchases_find_orders` by order number.
    - Found → skip, or only add what's missing (tracking, invoice). If its quantities differ from the
      confirmation → `purchases_update_order_quantities`.
+     If its order number, shipping, tax or total differ (or are missing) → `purchases_update_order_details`.
    - Matches an open cart (`purchases_open_carts`: same vendor, same parts) → `purchases_place_cart_order`,
      with `quantities` for lines the confirmation orders a different number of.
    - Otherwise → `purchases_record_order` with `sourceRef`.

@@ -11,7 +11,7 @@ import { ApiError } from "../../api/http";
 import { isoDate } from "../../lib/time";
 import { defineTool, type McpTool, type McpToolContext } from "../../mcp/types";
 import { findOrders, getOrderDto, getRequestDto, listOrders, listRequestRows, listTags, localDateMs, requestDtos, type Actor, type ShipmentRow } from "./db";
-import { addShipment, createRequest, placeImportedOrder, recordImportedOrder, setOrderQuantities } from "./ops";
+import { addShipment, correctOrderFromConfirmation, createRequest, placeImportedOrder, recordImportedOrder, setOrderQuantities } from "./ops";
 import { attachOrderFile, receiptsEnabled } from "./files";
 import { refreshShipments } from "./tracking";
 import { spendingFor } from "./spending";
@@ -303,6 +303,30 @@ const updateQuantities = defineTool({
   },
 });
 
+const updateDetails = defineTool({
+  name: "purchases_update_order_details",
+  title: "Correct an order's number and amounts",
+  description:
+    "An order already in Windup (found with purchases_find_orders) has a different order number, subtotal, shipping, tax or total than the vendor's confirmation, receipt or invoice, or is missing them: " +
+    "set them to what the document says. Pass only the values printed on it; values left out stay as they are, and nothing can be cleared. " +
+    "When subtotal, shipping or tax change and no total is passed, the total becomes their sum. The order then waits under Needs review for a mentor to check. " +
+    "Refused if another order of the vendor already has that order number. For an open cart use purchases_place_cart_order instead; for quantities use purchases_update_order_quantities.",
+  input: z.object({
+    orderId: OrderId,
+    vendorOrderNo: z.string().min(1).max(80).optional().describe("The vendor's order number, as printed on the confirmation or receipt."),
+    subtotalCents: Cents.optional().describe("Items subtotal (merchandise) in integer cents."),
+    shippingCents: Cents.optional().describe("Shipping in integer cents."),
+    taxCents: Cents.optional().describe("Tax in integer cents."),
+    totalCents: Cents.optional().describe("Order total in integer cents, as printed."),
+  }),
+  access: "write",
+  async run(ctx, { orderId, ...rest }) {
+    if (Object.values(rest).every((v) => v === undefined)) throw new ApiError(400, "bad_request", "Pass at least one of vendorOrderNo, subtotalCents, shippingCents, taxCents or totalCents.");
+    const changed = await correctOrderFromConfirmation(ctx.env, ctx.cfg, mcpActor(ctx), orderId, rest);
+    return { changed, order: orderSummary(ctx, await orderOr404(ctx, orderId)) };
+  },
+});
+
 const RequestItemZ = z.object({
   vendorKey: z.string().max(40).optional().describe('Vendor key from purchases_list_vendors (e.g. "wcp"). Leave out for any other store and set storeName.'),
   storeName: z.string().max(60).optional().describe('Store name for parts not from a listed vendor, e.g. "Amazon" or "Home Depot".'),
@@ -467,6 +491,7 @@ export const purchasesMcpTools: McpTool[] = [
   searchParts,
   placeCartOrder,
   updateQuantities,
+  updateDetails,
   createRequestTool,
   recordOrder,
   addTracking,
