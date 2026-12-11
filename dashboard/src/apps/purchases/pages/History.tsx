@@ -1,10 +1,10 @@
 import { useId, useState } from "react";
-import { useNavigate } from "react-router";
+import { Link, useNavigate } from "react-router";
 import type { OrderDto, PastOrderInput, PastOrderLine, PurchasesMeta } from "../../../../../src/apps/purchases/types";
 import { api, errorMessage } from "../../../api";
 import { Badge, ErrorBox, Loading, PageHeader, useApi, useFlash } from "../../../components";
 import { fmtDate } from "../../../format";
-import { centsToInput, emptyDraft, itemsAsNew, loadDraft, lineTotal, money, parseDollars, parsePastedCsv, plural, saveDraft, todayIso } from "../logic";
+import { centsToInput, emptyDraft, itemsArrived, itemsAsNew, itemsToCome, loadDraft, lineTotal, money, parseDollars, parsePastedCsv, partlyReceived, plural, saveDraft, todayIso } from "../logic";
 import { OrderItemsTable, OrderMetaBar } from "../OrderDetails";
 import { AccountSelect, API, FileLinks, MoneyField, OrderStatusBadge, ShipmentBadge, TagPicker, type TagValue, WithMeta } from "../shared";
 
@@ -34,7 +34,10 @@ export function PurchaseHistoryPage() {
               </button>
             )}
           </PageHeader>
-          <p className="muted small">Orders that were received or cancelled. Orders entered by hand are marked <Badge tone="info">Recorded</Badge>.</p>
+          <p className="muted small">
+            Orders that were received or cancelled. When part of an order has arrived, that part is here, marked <Badge tone="warn">Partly received</Badge>, and the rest is on Tracking. Orders entered by
+            hand are marked <Badge tone="info">Recorded</Badge>.
+          </p>
           {flash.node}
           {recording && (
             <PastOrderForm
@@ -109,6 +112,12 @@ function HistoryRow({
   const [open, setOpen] = useState(false);
   const navigate = useNavigate();
   const when = o.placedAt ?? o.createdAt;
+  // Partly received: History shows only what arrived; the rest is still on Tracking.
+  const partial = partlyReceived(o);
+  const arrived = partial ? itemsArrived(o.items) : null;
+  const toCome = partial ? itemsToCome(o.items) : [];
+  const shown = arrived ?? o.items;
+  const lastIn = arrived ? Math.max(...arrived.map((i) => i.receivedAt ?? 0)) || null : o.receivedAt;
 
   const del = async () => {
     if (!confirm(`Delete this recorded ${o.vendorName} order (${money(o.totalCents ?? o.estimatedCents)})? This can't be undone.`)) return;
@@ -139,15 +148,15 @@ function HistoryRow({
           {o.vendorOrderNo && <span className="muted small block">#{o.vendorOrderNo}</span>}
         </td>
         <td data-label="Items">
-          {plural(o.items.length, "item")}
-          <span className="muted small block">{o.items.slice(0, 3).map((i) => i.name).join(", ")}{o.items.length > 3 ? "…" : ""}</span>
+          {arrived ? `${arrived.length} of ${plural(arrived.length + toCome.filter((i) => i.receivedQty === 0).length, "item")}` : plural(o.items.length, "item")}
+          <span className="muted small block">{shown.slice(0, 3).map((i) => i.name).join(", ")}{shown.length > 3 ? "…" : ""}</span>
         </td>
         <td data-label="Total" className="num">
           {money(o.totalCents ?? o.estimatedCents)}
         </td>
         <td data-label="Status">
           <span className="badges">
-            <OrderStatusBadge status={o.status} />
+            {partial ? <Badge tone="warn">Partly received</Badge> : <OrderStatusBadge status={o.status} />}
             {o.origin === "past_order" && <Badge tone="info">Recorded</Badge>}
           </span>
         </td>
@@ -179,7 +188,7 @@ function HistoryRow({
                 </div>
                 <div>
                   <dt>Received</dt>
-                  <dd>{o.receivedAt ? fmtDate(o.receivedAt) : "—"}</dd>
+                  <dd>{lastIn ? fmtDate(lastIn) : "—"}</dd>
                 </div>
               </dl>
               {o.notes && (
@@ -189,11 +198,21 @@ function HistoryRow({
                 </div>
               )}
               <OrderMetaBar o={o} meta={meta} onChange={onChange} onRemoved={onDeleted} flash={flash} />
+              {partial && (
+                <p className="note small" role="note">
+                  {plural(toCome.length, "item")} still to come: {toCome.map((i) => `${i.toCome} × ${i.name}`).join(", ")}. {toCome.length === 1 ? "It's" : "They're"} on{" "}
+                  <Link to="/purchases/tracking">Tracking</Link> until {toCome.length === 1 ? "it arrives" : "they arrive"}.
+                </p>
+              )}
               <details className="pu-collapse">
                 <summary>
-                  <span className="pu-sub-h">Items</span> <span className="muted small">{plural(o.items.length, "item")}</span>
+                  <span className="pu-sub-h">{arrived ? "Items received" : "Items"}</span> <span className="muted small">{plural(shown.length, "item")}</span>
                 </summary>
-                <OrderItemsTable o={o} meta={meta} onChange={onChange} flash={flash} />
+                {arrived ? (
+                  <OrderItemsTable o={{ ...o, items: arrived }} meta={meta} onChange={onChange} flash={flash} ofQty={Object.fromEntries(arrived.map((i) => [i.id, i.orderedQty]))} />
+                ) : (
+                  <OrderItemsTable o={o} meta={meta} onChange={onChange} flash={flash} />
+                )}
               </details>
               {o.shipments.length > 0 && (
                 <>

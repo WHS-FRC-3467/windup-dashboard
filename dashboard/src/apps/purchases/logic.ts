@@ -171,6 +171,47 @@ export function receivedEdits(items: Array<{ id: string; qty: number; receivedQt
   return { ok: bad.size === 0, bad, items: out };
 }
 
+/**
+ * "Arrived now" counts typed on Tracking (id → text), added to what was already received.
+ * Each must be a whole number from 0 to what is still to come; returns the new received
+ * totals the receive endpoint takes.
+ */
+export function arrivedEdits(items: Array<{ id: string; qty: number; receivedQty: number }>, typed: Record<string, string>): { ok: boolean; bad: Set<string>; items: Array<{ id: string; qty: number }> } {
+  const out: Array<{ id: string; qty: number }> = [];
+  const bad = new Set<string>();
+  for (const i of items) {
+    const v = typed[i.id];
+    if (v === undefined || !v.trim()) continue;
+    const n = parseQty(v, 0, Math.max(0, i.qty - i.receivedQty));
+    if (n === null) bad.add(i.id);
+    else if (n > 0) out.push({ id: i.id, qty: i.receivedQty + n });
+  }
+  return { ok: bad.size === 0, bad, items: out };
+}
+
+type SplitItem = { status: string; qty: number; receivedQty: number; unitPriceCents: number; lineCents: number };
+const liveItem = (i: { status: string }) => i.status === "ordered" || i.status === "received";
+
+/** An order's lines still on the way, with how many of each are still to come. */
+export function itemsToCome<T extends SplitItem>(items: T[]): Array<T & { toCome: number }> {
+  return items.filter((i) => liveItem(i) && i.receivedQty < i.qty).map((i) => ({ ...i, toCome: i.qty - i.receivedQty }));
+}
+
+/**
+ * The part of an order that has arrived, for History: lines with anything received, their
+ * quantity cut to what was received (and the line total with it). `orderedQty` keeps the
+ * quantity ordered so a partly received line can say "4 of 10".
+ */
+export function itemsArrived<T extends SplitItem>(items: T[]): Array<T & { orderedQty: number }> {
+  return items
+    .filter((i) => liveItem(i) && i.receivedQty > 0)
+    .map((i) => ({ ...i, orderedQty: i.qty, qty: i.receivedQty, lineCents: i.unitPriceCents * i.receivedQty }));
+}
+
+/** A placed order with some, not all, of its items received. */
+export const partlyReceived = (o: { status: string; items: SplitItem[] }) =>
+  o.status === "ordered" && o.items.some((i) => liveItem(i) && i.receivedQty > 0) && itemsToCome(o.items).length > 0;
+
 export const draftIsEmpty = (d: RequestDraft) => !d.items.length && !d.title.trim() && !d.reason.trim() && !d.tagIds.length && !d.newTags.length && !d.neededBy;
 
 export function draftToRequest(d: RequestDraft): NewRequest {
