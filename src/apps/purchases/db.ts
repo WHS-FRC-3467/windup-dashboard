@@ -9,6 +9,7 @@ import { randomId } from "../../lib/crypto";
 import { MAX_TRACKING_FAILURES } from "./tracking";
 import type {
   BoardItem,
+  BoardOrder,
   FileDto,
   ItemDto,
   ItemStatus,
@@ -734,7 +735,11 @@ export async function boardItems(env: Env): Promise<BoardItem[]> {
     const column: BoardItem["column"] =
       i.status === "pending" ? "requested" : i.status === "in_cart" ? "in_cart" : i.status === "received" ? "received" : os.some((s) => s.status !== "unknown") ? "shipped" : "ordered";
     const r = reqs.get(i.request_id);
-    return { ...dto, requesterName: r?.requester_name ?? null, requestTitle: r?.title ?? null, tags: tags.get(i.request_id) ?? [], column };
+    const o = i.order_id ? orders.get(i.order_id) : undefined;
+    const order: BoardOrder | null = o
+      ? { id: o.id, status: o.status, origin: o.origin, vendorOrderNo: o.vendor_order_no, placedAt: o.placed_at, totalCents: o.total_cents, needsReview: !!o.needs_review }
+      : null;
+    return { ...dto, requesterName: r?.requester_name ?? null, requestTitle: r?.title ?? null, tags: tags.get(i.request_id) ?? [], column, order };
   });
 }
 

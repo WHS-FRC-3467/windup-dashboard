@@ -9,7 +9,9 @@ import { useId, useState } from "react";
 import type { OrderDto, PurchasesMeta, TagDto } from "../../../../src/apps/purchases/types";
 import { api, errorMessage } from "../../api";
 import { Badge } from "../../components";
-import { AccountSelect, API, RequestTags, TagList, TagPicker, type TagValue } from "./shared";
+import { money } from "./logic";
+import { CancelLineButton, canCancelLine, OrderAdminActions } from "./OrderAdmin";
+import { AccountSelect, API, ItemName, RequestTags, TagList, TagPicker, type TagValue } from "./shared";
 
 type Flash = (tone: "good" | "bad" | "warn", text: string) => void;
 
@@ -163,6 +165,84 @@ function RecordedOrderDetails({ o, meta, onChange, flash }: { o: OrderDto; meta:
           Edit for &amp; tags
         </button>
       )}
+    </div>
+  );
+}
+
+/**
+ * The bar above an order's items: spending account, who it's for, tags, and the admin
+ * actions (Edit order…, Undo Mark ordered), on one wrapping row instead of a stack.
+ */
+export function OrderMetaBar(props: { o: OrderDto; meta: PurchasesMeta; onChange: (o: OrderDto) => void; onRemoved: () => void; flash: Flash }) {
+  return (
+    <div className="pu-order-meta">
+      <OrderDetails o={props.o} meta={props.meta} onChange={props.onChange} flash={props.flash} />
+      <OrderAdminActions {...props} />
+    </div>
+  );
+}
+
+const sameTags = (a: TagDto[], b: TagDto[]) => a.length === b.length && a.every((t) => b.some((x) => x.id === t.id));
+
+/**
+ * An order's lines as a table. "For" and "Tags" get a column only when they differ between
+ * lines; when every line has the same ones they are already in the bar above (OrderMetaBar).
+ */
+export function OrderItemsTable({ o, meta, onChange, flash }: { o: OrderDto; meta: PurchasesMeta; onChange: (o: OrderDto) => void; flash: Flash }) {
+  const showFor = orderFor(o).length > 1;
+  const showTags = o.items.some((i) => !sameTags(i.tags, o.items[0].tags));
+  const canCancel = meta.canApprove && o.items.some((i) => canCancelLine(o, i));
+  return (
+    <div className="table-wrap">
+      <table className="table pu-table pu-lines-ro">
+        <thead>
+          <tr>
+            <th scope="col">Part</th>
+            {showFor && <th scope="col">For</th>}
+            <th scope="col" className="num">
+              Qty
+            </th>
+            <th scope="col" className="num">
+              Each
+            </th>
+            <th scope="col" className="num">
+              Total
+            </th>
+            {showTags && <th scope="col">Tags</th>}
+            {canCancel && (
+              <th scope="col">
+                <span className="sr-only">Actions</span>
+              </th>
+            )}
+          </tr>
+        </thead>
+        <tbody>
+          {o.items.map((i) => (
+            <tr key={i.id} className={i.status === "cancelled" ? "row-muted" : undefined}>
+              <td data-label="Part">
+                <ItemName i={i} showVendor={false} />
+                {i.status === "cancelled" && <Badge tone="bad">Cancelled</Badge>}
+              </td>
+              {showFor && <td data-label="For">{i.requesterName ?? "—"}</td>}
+              <td data-label="Qty" className="num">
+                {i.qty}
+              </td>
+              <td data-label="Each" className="num nowrap">
+                {money(i.unitPriceCents)}
+              </td>
+              <td data-label="Total" className="num nowrap">
+                {money(i.lineCents)}
+              </td>
+              {showTags && (
+                <td data-label="Tags">
+                  <TagList tags={i.tags} />
+                </td>
+              )}
+              {canCancel && <td>{canCancelLine(o, i) && <CancelLineButton o={o} i={i} onChange={onChange} flash={flash} />}</td>}
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }
