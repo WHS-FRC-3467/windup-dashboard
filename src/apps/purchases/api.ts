@@ -75,7 +75,7 @@ import {
 } from "./ops";
 import { lookupUrl, productFor, searchVendor, vendorList } from "./vendors/index";
 import { vendorByKey } from "./vendors/sites";
-import { spendingFor } from "./spending";
+import { accountSpending, spendingFor } from "./spending";
 import { attachOrderFile, readUpload, receiptsEnabled, uploadReceipt } from "./files";
 import { refreshShipments, trackingAuto } from "./tracking";
 import { messagingOn, notifyRequesters } from "./notify";
@@ -284,7 +284,7 @@ purchasesApi.post("/reimbursements/:id/receipt", async (c) => {
 // Staff routes
 // ---------------------------------------------------------------------------
 
-for (const p of ["/requests", "/board", "/orders", "/orders/*", "/spending", "/spending.csv", "/reimbursements"]) {
+for (const p of ["/requests", "/board", "/orders", "/orders/*", "/spending", "/spending/*", "/spending.csv", "/reimbursements"]) {
   purchasesApi.on("GET", p, staffOnly);
 }
 
@@ -333,6 +333,12 @@ purchasesApi.get("/orders/:id/export.csv", async (c) => {
 purchasesApi.get("/spending", async (c) => {
   const { lines: _lines, ...dto } = await spendingFor(c.env, c.get("cfg"));
   return c.json(dto);
+});
+
+purchasesApi.get("/spending/accounts/:key", async (c) => {
+  const d = await accountSpending(c.env, c.get("cfg"), c.req.param("key"));
+  if (!d) throw notFound("No such account this season.");
+  return c.json(d);
 });
 
 purchasesApi.get("/spending.csv", async (c) => {

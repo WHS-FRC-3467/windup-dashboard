@@ -9,6 +9,7 @@ import { useId, useState } from "react";
 import type { OrderDto, PurchasesMeta, TagDto } from "../../../../src/apps/purchases/types";
 import { api, errorMessage } from "../../api";
 import { Badge } from "../../components";
+import { fmtDate } from "../../format";
 import { money } from "./logic";
 import { CancelLineButton, canCancelLine, OrderAdminActions } from "./OrderAdmin";
 import { AccountSelect, API, ItemName, RequestTags, TagList, TagPicker, type TagValue } from "./shared";
@@ -245,5 +246,37 @@ export function OrderItemsTable({ o, meta, onChange, flash, ofQty }: { o: OrderD
         </tbody>
       </table>
     </div>
+  );
+}
+
+/** A placed order's amounts, who ordered it and when it arrived (History and Spending → By account). */
+export function OrderFacts({ o, receivedAt = o.receivedAt }: { o: OrderDto; receivedAt?: number | null }) {
+  return (
+    <dl className="pu-facts">
+      <div>
+        <dt>Subtotal</dt>
+        <dd>{money(o.subtotalCents ?? o.estimatedCents)}</dd>
+      </div>
+      <div>
+        <dt>Shipping</dt>
+        <dd>{money(o.shippingCents)}</dd>
+      </div>
+      <div>
+        <dt>Tax</dt>
+        <dd>{money(o.taxCents)}</dd>
+      </div>
+      <div>
+        <dt>Total</dt>
+        <dd className="pu-money">{money(o.totalCents ?? o.estimatedCents)}</dd>
+      </div>
+      <div>
+        <dt>Ordered by</dt>
+        <dd>{o.placedBy ?? "—"}</dd>
+      </div>
+      <div>
+        <dt>Received</dt>
+        <dd>{receivedAt ? fmtDate(receivedAt) : "—"}</dd>
+      </div>
+    </dl>
   );
 }

@@ -3195,3 +3195,41 @@ input[type="color"] {
   gap: 0.35rem;
   justify-content: flex-end;
 }
+/* Spending → By account: an account row opens to its orders and reimbursements. */
+.pu-disclose {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  font-weight: 600;
+  text-decoration: none;
+}
+/* The underline goes on the name only: on the button it would turn with the arrow. */
+.pu-disclose > span {
+  text-decoration: underline;
+}
+.pu-disclose::before {
+  content: "\25B8";
+  display: inline-block;
+  text-decoration: none;
+  color: var(--accent);
+  transition: transform 0.15s;
+}
+.pu-disclose[aria-expanded="true"]::before {
+  transform: rotate(90deg);
+}
+.pu-accounts tr.pu-open > td {
+  background: var(--surface-2);
+}
+.pu-acct-detail {
+  padding: 4px 4px 10px 20px;
+  border-left: 3px solid var(--accent);
+}
+.pu-acct-detail > p {
+  margin: 0 0 8px;
+}
+.pu-acct-orders {
+  background: var(--surface);
+}
+.pu-acct-empty {
+  margin: 4px 0 4px 20px;
+}
