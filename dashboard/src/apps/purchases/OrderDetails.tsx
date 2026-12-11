@@ -188,7 +188,7 @@ const sameTags = (a: TagDto[], b: TagDto[]) => a.length === b.length && a.every(
  * An order's lines as a table. "For" and "Tags" get a column only when they differ between
  * lines; when every line has the same ones they are already in the bar above (OrderMetaBar).
  */
-export function OrderItemsTable({ o, meta, onChange, flash }: { o: OrderDto; meta: PurchasesMeta; onChange: (o: OrderDto) => void; flash: Flash }) {
+export function OrderItemsTable({ o, meta, onChange, flash, ofQty }: { o: OrderDto; meta: PurchasesMeta; onChange: (o: OrderDto) => void; flash: Flash; /** Item id → quantity ordered, for lines shown with only part of it (History, partial receipt). */ ofQty?: Record<string, number> }) {
   const showFor = orderFor(o).length > 1;
   const showTags = o.items.some((i) => !sameTags(i.tags, o.items[0].tags));
   const canCancel = meta.canApprove && o.items.some((i) => canCancelLine(o, i));
@@ -224,8 +224,9 @@ export function OrderItemsTable({ o, meta, onChange, flash }: { o: OrderDto; met
                 {i.status === "cancelled" && <Badge tone="bad">Cancelled</Badge>}
               </td>
               {showFor && <td data-label="For">{i.requesterName ?? "—"}</td>}
-              <td data-label="Qty" className="num">
+              <td data-label="Qty" className="num nowrap">
                 {i.qty}
+                {ofQty?.[i.id] !== undefined && ofQty[i.id] !== i.qty && <span className="muted small"> of {ofQty[i.id]}</span>}
               </td>
               <td data-label="Each" className="num nowrap">
                 {money(i.unitPriceCents)}

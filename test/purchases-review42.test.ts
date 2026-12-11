@@ -16,7 +16,7 @@ import { seasonFor, type Actor } from "../src/apps/purchases/db";
 import { getConfig } from "../src/config/load";
 import { DateTime } from "luxon";
 import { parseConfigYaml } from "../src/config/schema";
-import { draftKey, emptyDraft, LEGACY_DRAFT_KEY, loadDraft, parseQty, pendingQtyEdits, receivedEdits, saveDraft } from "../dashboard/src/apps/purchases/logic";
+import { arrivedEdits, draftKey, emptyDraft, itemsArrived, itemsToCome, LEGACY_DRAFT_KEY, loadDraft, parseQty, partlyReceived, pendingQtyEdits, receivedEdits, saveDraft } from "../dashboard/src/apps/purchases/logic";
 
 const ADMIN = testConfig().access.admins[0];
 const VIEWER = testConfig().access.viewers[0];
@@ -274,6 +274,21 @@ describe("dashboard helpers (#42)", () => {
     expect([...r.bad]).toEqual(["a"]);
     expect(r.items).toEqual([{ id: "b", qty: 2 }]);
     expect(receivedEdits([{ id: "a", qty: 5, receivedQty: 0 }], { a: "9" }).ok).toBe(false);
+  });
+
+  it("splits a partly received order: what arrived for History, the rest for Tracking", () => {
+    // "Arrived now" adds to what was already received, up to what is still to come.
+    const a = arrivedEdits([{ id: "a", qty: 10, receivedQty: 4 }, { id: "b", qty: 2, receivedQty: 0 }, { id: "c", qty: 3, receivedQty: 0 }], { a: "6", b: "", c: "0" });
+    expect(a).toMatchObject({ ok: true, items: [{ id: "a", qty: 10 }] });
+    expect(arrivedEdits([{ id: "a", qty: 10, receivedQty: 4 }], { a: "7" }).ok).toBe(false);
+
+    const line = (id: string, qty: number, receivedQty: number, status = "ordered") => ({ id, status, qty, receivedQty, unitPriceCents: 100, lineCents: qty * 100 });
+    const items = [line("a", 10, 4), line("b", 2, 2, "received"), line("c", 3, 0), line("d", 1, 0, "cancelled")];
+    expect(itemsToCome(items).map((i) => [i.id, i.toCome])).toEqual([["a", 6], ["c", 3]]);
+    expect(itemsArrived(items).map((i) => [i.id, i.qty, i.orderedQty, i.lineCents])).toEqual([["a", 4, 10, 400], ["b", 2, 2, 200]]);
+    expect(partlyReceived({ status: "ordered", items })).toBe(true);
+    expect(partlyReceived({ status: "ordered", items: [line("c", 3, 0)] })).toBe(false);
+    expect(partlyReceived({ status: "received", items: [line("b", 2, 2, "received")] })).toBe(false);
   });
 
   it("keeps the request draft per person and drops the old shared one", () => {

@@ -3187,3 +3187,11 @@ input[type="color"] {
 .pu-asked {
   font-weight: 400;
 }
+
+/* Tracking: "Arrived now" input with its "All N" fill button (partial receipt). */
+.pu-arrive {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  justify-content: flex-end;
+}

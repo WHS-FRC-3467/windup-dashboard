@@ -3,7 +3,7 @@ import type { OrderDto, PurchasesMeta, ShipmentDto, ShipmentStatus } from "../..
 import { api, errorMessage } from "../../../api";
 import { Badge, ErrorBox, Loading, PageHeader, useApi, useFlash } from "../../../components";
 import { fmtDate, relative } from "../../../format";
-import { money, plural, receivedEdits } from "../logic";
+import { arrivedEdits, itemsToCome, money, partlyReceived, plural, receivedEdits } from "../logic";
 import { NeedsReview } from "../NeedsReview";
 import { orderFor, OrderMetaBar } from "../OrderDetails";
 import { CancelLineButton, canCancelLine } from "../OrderAdmin";
@@ -31,7 +31,7 @@ export function PurchaseTrackingPage() {
         {(meta) => (
           <>
             <p className="muted small">
-              Orders placed and not fully received yet.{" "}
+              Orders placed and not fully received yet. When only part of an order arrives, receive what came: it moves to History and the rest stays here.{" "}
               {meta.trackingAuto ? "Tracking numbers update on their own every couple of hours." : "Automatic tracking is off (no 17TRACK key), so set each shipment's status by hand."}
             </p>
             {flash.node}
@@ -98,12 +98,13 @@ export function OrderCard({ o, meta, onChange, onRemoved, flash }: { o: OrderDto
           </h2>
           <p className="muted small">
             {o.placedAt ? `Ordered ${fmtDate(o.placedAt)}` : "Not placed"}
-            {o.placedBy ? ` by ${o.placedBy}` : ""} · {plural(o.items.length, "item")} · total <span className="pu-money">{money(o.totalCents ?? o.estimatedCents)}</span>
+            {o.placedBy ? ` by ${o.placedBy}` : ""} · {plural(o.items.length, "item")}
+            {partlyReceived(o) ? ` (${itemsToCome(o.items).length} still to come)` : ""} · total <span className="pu-money">{money(o.totalCents ?? o.estimatedCents)}</span>
           </p>
         </div>
         <span className="badges">
           {o.origin === "past_order" && <Badge tone="info">Recorded</Badge>}
-          <OrderStatusBadge status={o.status} />
+          {partlyReceived(o) ? <Badge tone="warn">Partly received</Badge> : <OrderStatusBadge status={o.status} />}
         </span>
       </div>
       <OrderMetaBar o={o} meta={meta} onChange={onChange} onRemoved={onRemoved} flash={flash} />
@@ -311,20 +312,155 @@ function ReceivePanel({
   onChange: (o: OrderDto) => void;
   flash: Flash;
 }) {
-  const [counts, setCounts] = useState<Record<string, string>>({});
+  const uid = useId();
+  const [arrived, setArrived] = useState<Record<string, string>>({});
   const [editingQty, setEditingQty] = useState(false);
   const id = encodeURIComponent(o.id);
-  const live = o.items.filter((i) => i.status !== "cancelled" && i.status !== "withdrawn" && i.status !== "denied");
-  const allIn = live.every((i) => i.receivedQty >= i.qty);
-  // Only whole numbers from 0 to the ordered quantity are sent; anything else blocks Save.
-  const edits = receivedEdits(live, counts);
-  const changed = edits.items;
+  const toCome = itemsToCome(o.items);
+  const got = o.items.filter((i) => (i.status === "ordered" || i.status === "received") && i.receivedQty > 0);
+  // Only whole numbers from 0 to what is still to come are sent; anything else blocks Receive.
+  const edits = arrivedEdits(toCome, arrived);
   // One person for the whole order: it's in the bar above, so no "For" column.
   const showFor = orderFor(o).length > 1;
+  const units = edits.items.reduce((n, ch) => n + ch.qty - (toCome.find((i) => i.id === ch.id)?.receivedQty ?? 0), 0);
 
   return (
     <>
-      <h3>Items</h3>
+      <h3 id={`${uid}-h`}>
+        Still to come <span className="muted small">{toCome.length ? plural(toCome.length, "item") : "nothing"}</span>
+      </h3>
+      {toCome.length === 0 ? (
+        <p className="muted small">Everything on this order has arrived. It's in History now.</p>
+      ) : (
+        <div className="table-wrap">
+          <table className="table pu-table" aria-labelledby={`${uid}-h`}>
+            <thead>
+              <tr>
+                <th scope="col">Part</th>
+                {showFor && <th scope="col">For</th>}
+                <th scope="col" className="num">
+                  Ordered
+                </th>
+                <th scope="col" className="num">
+                  Received
+                </th>
+                <th scope="col" className="num">
+                  {admin ? "Arrived now" : "Still to come"}
+                </th>
+                {admin && (
+                  <th scope="col">
+                    <span className="sr-only">Actions</span>
+                  </th>
+                )}
+              </tr>
+            </thead>
+            <tbody>
+              {toCome.map((i) => (
+                <tr key={i.id}>
+                  <td data-label="Part">
+                    <ItemName i={i} showVendor={false} />
+                  </td>
+                  {showFor && <td data-label="For">{i.requesterName ?? "—"}</td>}
+                  <td data-label="Ordered" className="num">
+                    {i.qty}
+                    <AskedFor i={i} />
+                  </td>
+                  <td data-label="Received" className="num">
+                    {i.receivedQty > 0 ? i.receivedQty : <span className="muted">0</span>}
+                  </td>
+                  <td data-label={admin ? "Arrived now" : "Still to come"} className="num">
+                    {admin ? (
+                      <span className="pu-arrive">
+                        <input
+                          type="number"
+                          className="pu-qty"
+                          min={0}
+                          max={i.toCome}
+                          step={1}
+                          placeholder="0"
+                          aria-label={`How many ${i.name} arrived now, of ${i.toCome} still to come`}
+                          value={arrived[i.id] ?? ""}
+                          aria-invalid={edits.bad.has(i.id) || undefined}
+                          onChange={(e) => setArrived({ ...arrived, [i.id]: e.target.value })}
+                        />
+                        <button type="button" className="btn btn-xs btn-ghost" disabled={busy} onClick={() => setArrived({ ...arrived, [i.id]: String(i.toCome) })}>
+                          All {i.toCome}
+                        </button>
+                      </span>
+                    ) : (
+                      i.toCome
+                    )}
+                  </td>
+                  {admin && <td>{canCancelLine(o, i) && <CancelLineButton o={o} i={i} onChange={onChange} flash={flash} />}</td>}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {admin && editingQty && <ChangeQuantities o={o} busy={busy} call={call} onClose={() => setEditingQty(false)} />}
+      {admin && !editingQty && (
+        <div className="btn-row">
+          {toCome.length > 0 && (
+            <button
+              type="button"
+              className="btn btn-small btn-primary"
+              disabled={busy || !edits.ok || edits.items.length === 0}
+              onClick={async () => {
+                const rest = toCome.length - edits.items.filter((ch) => ch.qty >= (toCome.find((i) => i.id === ch.id)?.qty ?? 0)).length;
+                const msg = rest > 0 ? `Received. ${plural(rest, "item")} still to come stay${rest === 1 ? "s" : ""} here; what arrived is in History.` : "Received. The whole order is in History now.";
+                if (await call(`${API}/orders/${id}/receive`, "POST", { items: edits.items }, msg)) setArrived({});
+              }}
+            >
+              {units > 0 ? `Receive ${plural(units, "part")}` : "Receive"}
+            </button>
+          )}
+          {toCome.length > 0 && (
+            <button
+              type="button"
+              className="btn btn-small"
+              disabled={busy}
+              onClick={async () => {
+                if (confirm(got.length ? "Mark everything still to come received?" : "Mark every item in this order received?") && (await call(`${API}/orders/${id}/receive`, "POST", { all: true }, "Whole order received."))) setArrived({});
+              }}
+            >
+              {got.length ? "Received the rest" : "Received all"}
+            </button>
+          )}
+          {!edits.ok && <span className="small tr-warn-text">Type how many arrived: a whole number, no more than what's still to come.</span>}
+          <button type="button" className="btn btn-small btn-ghost" disabled={busy} onClick={() => setEditingQty(true)}>
+            Change quantities…
+          </button>
+        </div>
+      )}
+      {got.length > 0 && <AlreadyReceived o={o} items={got} admin={admin} busy={busy} call={call} showFor={showFor} />}
+    </>
+  );
+}
+
+/** Lines (or parts of lines) that already arrived: also listed in History. Admins can correct a count. */
+function AlreadyReceived({
+  o,
+  items,
+  admin,
+  busy,
+  call,
+  showFor,
+}: {
+  o: OrderDto;
+  items: OrderDto["items"];
+  admin: boolean;
+  busy: boolean;
+  call: (path: string, method: string, body: unknown, ok: string) => Promise<boolean>;
+  showFor: boolean;
+}) {
+  const [counts, setCounts] = useState<Record<string, string>>({});
+  const edits = receivedEdits(items, counts);
+  return (
+    <details className="pu-collapse">
+      <summary>
+        <span className="pu-sub-h">Already received</span> <span className="muted small">{plural(items.length, "item")}, also in History</span>
+      </summary>
       <div className="table-wrap">
         <table className="table pu-table">
           <thead>
@@ -332,30 +468,19 @@ function ReceivePanel({
               <th scope="col">Part</th>
               {showFor && <th scope="col">For</th>}
               <th scope="col" className="num">
-                Ordered
-              </th>
-              <th scope="col" className="num">
                 Received
               </th>
-              {admin && (
-                <th scope="col">
-                  <span className="sr-only">Actions</span>
-                </th>
-              )}
+              <th scope="col">When</th>
             </tr>
           </thead>
           <tbody>
-            {live.map((i) => (
-              <tr key={i.id} className={i.receivedQty >= i.qty ? "row-muted" : undefined}>
+            {items.map((i) => (
+              <tr key={i.id} className="row-muted">
                 <td data-label="Part">
                   <ItemName i={i} showVendor={false} />
                 </td>
                 {showFor && <td data-label="For">{i.requesterName ?? "—"}</td>}
-                <td data-label="Ordered" className="num">
-                  {i.qty}
-                  <AskedFor i={i} />
-                </td>
-                <td data-label="Received" className="num">
+                <td data-label="Received" className="num nowrap">
                   {admin ? (
                     <input
                       type="number"
@@ -369,46 +494,34 @@ function ReceivePanel({
                       onChange={(e) => setCounts({ ...counts, [i.id]: e.target.value })}
                     />
                   ) : (
-                    `${i.receivedQty}/${i.qty}`
-                  )}
+                    i.receivedQty
+                  )}{" "}
+                  <span className="muted small">of {i.qty}</span>
                 </td>
-                {admin && <td>{canCancelLine(o, i) && <CancelLineButton o={o} i={i} onChange={onChange} flash={flash} />}</td>}
+                <td data-label="When" className="nowrap">
+                  {i.receivedAt ? fmtDate(i.receivedAt) : "—"}
+                </td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-      {admin && editingQty && <ChangeQuantities o={o} busy={busy} call={call} onClose={() => setEditingQty(false)} />}
-      {admin && !editingQty && (
+      {admin && (
         <div className="btn-row">
           <button
             type="button"
             className="btn btn-small"
-            disabled={busy || !edits.ok || changed.length === 0}
+            disabled={busy || !edits.ok || edits.items.length === 0}
             onClick={async () => {
-              if (await call(`${API}/orders/${id}/receive`, "POST", { items: changed }, "Received quantities saved.")) setCounts({});
+              if (await call(`${API}/orders/${encodeURIComponent(o.id)}/receive`, "POST", { items: edits.items }, "Received counts corrected.")) setCounts({});
             }}
           >
-            Save received
+            Save corrections
           </button>
           {!edits.ok && <span className="small tr-warn-text">Received counts must be whole numbers from 0 to the ordered quantity.</span>}
-          {!allIn && (
-            <button
-              type="button"
-              className="btn btn-small btn-primary"
-              disabled={busy}
-              onClick={async () => {
-                if (confirm("Mark every item in this order received?") && (await call(`${API}/orders/${id}/receive`, "POST", { all: true }, "Whole order received."))) setCounts({});
-              }}
-            >
-              Received all
-            </button>
-          )}
-          <button type="button" className="btn btn-small btn-ghost" disabled={busy} onClick={() => setEditingQty(true)}>
-            Change quantities…
-          </button>
+          <span className="muted small">Lower a count if something was marked received by mistake; it goes back to Still to come.</span>
         </div>
       )}
-    </>
+    </details>
   );
 }

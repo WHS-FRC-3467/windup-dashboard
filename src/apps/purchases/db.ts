@@ -586,7 +586,12 @@ export async function listOrders(env: Env, view: OrderView): Promise<OrderDto[]>
         ? "SELECT * FROM purchase_orders WHERE status = 'ordered' ORDER BY placed_at DESC"
         : view === "review"
           ? "SELECT * FROM purchase_orders WHERE needs_review = 1 ORDER BY created_at DESC LIMIT 200"
-          : "SELECT * FROM purchase_orders WHERE status IN ('received', 'cancelled') ORDER BY COALESCE(received_at, placed_at, updated_at) DESC LIMIT 500";
+          : // Finished orders, plus placed orders with something already received (partial receipt):
+            // those show in both History (what arrived) and Tracking (what is still on the way).
+            `SELECT o.* FROM purchase_orders o
+              WHERE o.status IN ('received', 'cancelled')
+                 OR (o.status = 'ordered' AND EXISTS (SELECT 1 FROM purchase_items i WHERE i.order_id = o.id AND i.received_qty > 0 AND i.status IN ('ordered', 'received')))
+              ORDER BY COALESCE(o.received_at, (SELECT MAX(i.received_at) FROM purchase_items i WHERE i.order_id = o.id), o.placed_at, o.updated_at) DESC LIMIT 500`;
   const { results } = await env.DB.prepare(sql).all<OrderRow>();
   return orderDtos(env, results);
 }

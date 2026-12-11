@@ -472,9 +472,13 @@ describe("purchases API", () => {
     const part = (await call("POST", `/orders/${cart.id}/receive`, admin, { items: [{ id: r1.items[0].id, qty: 1 }] })).data;
     expect(part.status).toBe("ordered");
     expect(part.items.find((i: any) => i.id === r1.items[0].id).receivedQty).toBe(1);
+    // Partly received: in History (what arrived) and still in Tracking (what hasn't).
+    expect((await call("GET", "/orders?view=history", viewer)).data.map((o: any) => o.id)).toEqual([cart.id]);
+    expect((await call("GET", "/orders?view=open", viewer)).data.map((o: any) => o.id)).toEqual([cart.id]);
     const done = (await call("POST", `/orders/${cart.id}/receive`, admin, { all: true })).data;
     expect(done.status).toBe("received");
     expect((await call("GET", "/orders?view=history", viewer)).data).toHaveLength(1);
+    expect((await call("GET", "/orders?view=open", viewer)).data).toEqual([]);
     expect((await call("GET", `/requests/${r1.id}`, student)).data.status).toBe("received");
   });
 
