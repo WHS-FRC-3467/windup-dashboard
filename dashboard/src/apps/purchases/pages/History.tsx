@@ -5,9 +5,8 @@ import { api, errorMessage } from "../../../api";
 import { Badge, ErrorBox, Loading, PageHeader, useApi, useFlash } from "../../../components";
 import { fmtDate } from "../../../format";
 import { centsToInput, emptyDraft, itemsAsNew, loadDraft, lineTotal, money, parseDollars, parsePastedCsv, plural, saveDraft, todayIso } from "../logic";
-import { OrderDetails } from "../OrderDetails";
-import { CancelLineButton, canCancelLine, OrderAdminActions } from "../OrderAdmin";
-import { AccountSelect, API, FileLinks, ItemName, MoneyField, OrderStatusBadge, ShipmentBadge, TagList, TagPicker, type TagValue, WithMeta } from "../shared";
+import { OrderItemsTable, OrderMetaBar } from "../OrderDetails";
+import { AccountSelect, API, FileLinks, MoneyField, OrderStatusBadge, ShipmentBadge, TagPicker, type TagValue, WithMeta } from "../shared";
 
 /** Finished orders, searchable; admins record orders placed outside the app. */
 export function PurchaseHistoryPage() {
@@ -156,62 +155,69 @@ function HistoryRow({
       {open && (
         <tr className="pu-detail-row">
           <td colSpan={5}>
-            <dl className="facts">
-              <div>
-                <dt>Subtotal / shipping / tax</dt>
-                <dd>
-                  {money(o.subtotalCents)} / {money(o.shippingCents)} / {money(o.taxCents)}
-                </dd>
-              </div>
-              <div>
-                <dt>Ordered by</dt>
-                <dd>{o.placedBy ?? "—"}</dd>
-              </div>
-              <div>
-                <dt>Received</dt>
-                <dd>{o.receivedAt ? fmtDate(o.receivedAt) : "—"}</dd>
-              </div>
-              {o.notes && (
+            <div className="pu-hist-detail">
+              <dl className="pu-facts">
                 <div>
-                  <dt>Notes</dt>
-                  <dd>{o.notes}</dd>
+                  <dt>Subtotal</dt>
+                  <dd>{money(o.subtotalCents ?? o.estimatedCents)}</dd>
+                </div>
+                <div>
+                  <dt>Shipping</dt>
+                  <dd>{money(o.shippingCents)}</dd>
+                </div>
+                <div>
+                  <dt>Tax</dt>
+                  <dd>{money(o.taxCents)}</dd>
+                </div>
+                <div>
+                  <dt>Total</dt>
+                  <dd className="pu-money">{money(o.totalCents ?? o.estimatedCents)}</dd>
+                </div>
+                <div>
+                  <dt>Ordered by</dt>
+                  <dd>{o.placedBy ?? "—"}</dd>
+                </div>
+                <div>
+                  <dt>Received</dt>
+                  <dd>{o.receivedAt ? fmtDate(o.receivedAt) : "—"}</dd>
+                </div>
+              </dl>
+              {o.notes && (
+                <div className="pu-notes">
+                  <h3 className="pu-sub-h">Notes</h3>
+                  <p>{o.notes}</p>
                 </div>
               )}
-            </dl>
-            <OrderDetails o={o} meta={meta} onChange={onChange} flash={flash} />
-            <OrderAdminActions o={o} meta={meta} onChange={onChange} onRemoved={onDeleted} flash={flash} />
-            <ul className="pu-plain-list">
-              {o.items.map((i) => (
-                <li key={i.id}>
-                  <ItemName i={i} showVendor={false} />
-                  <span className="small">
-                    {i.qty} × {money(i.unitPriceCents)} = {money(i.lineCents)}
-                    {i.requesterName ? ` · ${i.requesterName}` : ""}
-                  </span>
-                  <TagList tags={i.tags} />
-                  {meta.canApprove && canCancelLine(o, i) && <CancelLineButton o={o} i={i} onChange={onChange} flash={flash} />}
-                </li>
-              ))}
-            </ul>
-            {o.shipments.length > 0 && (
-              <p className="small">
-                {o.shipments.map((s) => (
-                  <span key={s.id} className="block">
-                    <span className="mono">{s.trackingNo}</span> <ShipmentBadge status={s.status} />
-                  </span>
-                ))}
-              </p>
-            )}
-            <FileLinks files={o.files} />
-            <div className="btn-row">
-              <button type="button" className="btn btn-small" onClick={reorder}>
-                Reorder (copy into a new request)
-              </button>
-              {meta.canApprove && o.origin === "past_order" && (
-                <button type="button" className="btn btn-small btn-danger-outline" onClick={del}>
-                  Delete
-                </button>
+              <OrderMetaBar o={o} meta={meta} onChange={onChange} onRemoved={onDeleted} flash={flash} />
+              <details className="pu-collapse">
+                <summary>
+                  <span className="pu-sub-h">Items</span> <span className="muted small">{plural(o.items.length, "item")}</span>
+                </summary>
+                <OrderItemsTable o={o} meta={meta} onChange={onChange} flash={flash} />
+              </details>
+              {o.shipments.length > 0 && (
+                <>
+                  <h3 className="pu-sub-h">Shipments</h3>
+                  <ul className="pu-plain-list small">
+                    {o.shipments.map((s) => (
+                      <li key={s.id}>
+                        <span className="mono">{s.trackingNo}</span> <ShipmentBadge status={s.status} />
+                      </li>
+                    ))}
+                  </ul>
+                </>
               )}
+              <FileLinks files={o.files} />
+              <div className="btn-row pu-hist-actions">
+                <button type="button" className="btn btn-small" onClick={reorder}>
+                  Reorder (copy into a new request)
+                </button>
+                {meta.canApprove && o.origin === "past_order" && (
+                  <button type="button" className="btn btn-small btn-danger-outline" onClick={del}>
+                    Delete
+                  </button>
+                )}
+              </div>
             </div>
           </td>
         </tr>

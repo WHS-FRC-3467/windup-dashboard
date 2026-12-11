@@ -2651,13 +2651,95 @@ input[type="color"] {
   display: grid;
   gap: 8px;
 }
+.pu-col-count {
+  display: inline-block;
+  min-width: 1.6em;
+  padding: 0 6px;
+  margin-left: 4px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--fg);
+  font-size: 0.78rem;
+  font-style: normal;
+  font-weight: 700;
+  text-align: center;
+  vertical-align: 2px;
+}
+/* Board cards: one per order, cart or waiting request (Board.tsx) */
 .pu-board-card {
   background: var(--bg);
   border: 1px solid var(--border);
+  border-left: 3px solid var(--border);
   border-radius: 8px;
-  padding: 8px;
+  padding: 10px 12px;
   display: grid;
-  gap: 4px;
+  gap: 6px;
+}
+.pu-board-order {
+  border-left-color: var(--accent);
+}
+.pu-board-cart {
+  border-left-color: var(--info);
+}
+.pu-bc-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+}
+.pu-bc-title {
+  font-weight: 700;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pu-bc-total {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.pu-bc-sub,
+.pu-bc-line,
+.pu-bc-preview {
+  margin: 0;
+  font-size: 0.85rem;
+}
+.pu-bc-sub,
+.pu-bc-preview {
+  color: var(--muted);
+}
+.pu-bc-sub {
+  margin-top: -4px;
+  font-variant-numeric: tabular-nums;
+}
+.pu-bc-preview {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.pu-bc-toggle {
+  justify-self: start;
+}
+.pu-bc-items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 3px;
+  font-size: 0.85rem;
+}
+.pu-bc-items li {
+  display: flex;
+  gap: 6px;
+}
+.pu-bc-qty {
+  flex: none;
+  min-width: 2.2em;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.pu-board-card .pu-tags {
+  margin-top: 0;
 }
 .pu-click {
   cursor: pointer;
@@ -2813,6 +2895,123 @@ input[type="color"] {
   body.pu-print-one a {
     color: #000 !important;
   }
+}
+
+/* Purchases: an order's account, who it's for, tags and admin actions on one bar (OrderMetaBar) */
+.pu-order-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 24px;
+  margin: 12px 0 16px;
+  padding: 10px 14px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.pu-order-meta .pu-order-details,
+.pu-order-meta .pu-order-requests {
+  margin: 0;
+}
+.pu-order-meta .pu-order-requests {
+  flex-basis: 100%;
+  order: 1;
+}
+.pu-order-meta .inline-field {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+.pu-order-meta .pu-tags {
+  margin-top: 0;
+  vertical-align: middle;
+}
+.pu-order-meta > .btn-row {
+  margin-left: auto;
+}
+/* History: an opened order */
+.pu-hist-detail {
+  padding: 6px 4px 10px;
+}
+.pu-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 36px;
+  margin: 0 0 12px;
+}
+.pu-facts dt {
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.pu-facts dd {
+  margin: 2px 0 0;
+  font-variant-numeric: tabular-nums;
+}
+.pu-notes {
+  max-width: 80ch;
+  margin: 0 0 4px;
+}
+.pu-notes p {
+  margin: 0;
+  padding: 8px 12px;
+  border-left: 3px solid var(--border);
+  background: var(--surface);
+  border-radius: 0 6px 6px 0;
+  font-size: 0.9rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+.pu-sub-h {
+  margin: 14px 0 6px;
+  font-size: 0.95rem;
+}
+/* A collapsible section (History: an order's items), closed until opened. */
+.pu-collapse {
+  margin: 14px 0 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.pu-collapse > summary {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 8px 12px;
+  cursor: pointer;
+  list-style: none;
+}
+.pu-collapse > summary::-webkit-details-marker {
+  display: none;
+}
+.pu-collapse > summary::before {
+  content: "\25B8";
+  color: var(--accent);
+  transition: transform 0.15s;
+}
+.pu-collapse[open] > summary::before {
+  transform: rotate(90deg);
+}
+.pu-collapse > summary:hover .pu-sub-h,
+.pu-collapse > summary:focus-visible .pu-sub-h {
+  text-decoration: underline;
+}
+.pu-collapse > summary .pu-sub-h {
+  margin: 0;
+  font-family: var(--font);
+  font-weight: 900;
+  font-style: italic;
+  color: var(--heading);
+}
+.pu-collapse > .table-wrap {
+  margin: 0 12px 12px;
+}
+.pu-lines-ro td {
+  vertical-align: top;
+}
+.pu-hist-actions {
+  margin-top: 12px;
 }
 
 /* Purchases: who an order is for and its tags (OrderDetails.tsx, RequestTags in shared.tsx) */

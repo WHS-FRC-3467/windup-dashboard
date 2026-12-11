@@ -5,8 +5,8 @@ import { Badge, ErrorBox, Loading, PageHeader, useApi, useFlash } from "../../..
 import { fmtDate, relative } from "../../../format";
 import { money, plural, receivedEdits } from "../logic";
 import { NeedsReview } from "../NeedsReview";
-import { OrderDetails } from "../OrderDetails";
-import { CancelLineButton, canCancelLine, OrderAdminActions } from "../OrderAdmin";
+import { orderFor, OrderMetaBar } from "../OrderDetails";
+import { CancelLineButton, canCancelLine } from "../OrderAdmin";
 import { API, AskedFor, ExtLink, FileLinks, ItemName, OrderStatusBadge, SHIP_LABEL, ShipmentBadge, TrackingSwitch, UploadButton, uploadFile, WithMeta } from "../shared";
 import { QtyInputs, qtyChanges } from "../QtyInputs";
 
@@ -106,8 +106,7 @@ export function OrderCard({ o, meta, onChange, onRemoved, flash }: { o: OrderDto
           <OrderStatusBadge status={o.status} />
         </span>
       </div>
-      <OrderDetails o={o} meta={meta} onChange={onChange} flash={flash} />
-      <OrderAdminActions o={o} meta={meta} onChange={onChange} onRemoved={onRemoved} flash={flash} />
+      <OrderMetaBar o={o} meta={meta} onChange={onChange} onRemoved={onRemoved} flash={flash} />
 
       <h3>Shipments</h3>
       {o.shipments.length === 0 && <p className="muted small">No tracking numbers yet.</p>}
@@ -320,6 +319,8 @@ function ReceivePanel({
   // Only whole numbers from 0 to the ordered quantity are sent; anything else blocks Save.
   const edits = receivedEdits(live, counts);
   const changed = edits.items;
+  // One person for the whole order: it's in the bar above, so no "For" column.
+  const showFor = orderFor(o).length > 1;
 
   return (
     <>
@@ -329,7 +330,7 @@ function ReceivePanel({
           <thead>
             <tr>
               <th scope="col">Part</th>
-              <th scope="col">For</th>
+              {showFor && <th scope="col">For</th>}
               <th scope="col" className="num">
                 Ordered
               </th>
@@ -349,7 +350,7 @@ function ReceivePanel({
                 <td data-label="Part">
                   <ItemName i={i} showVendor={false} />
                 </td>
-                <td data-label="For">{i.requesterName ?? "—"}</td>
+                {showFor && <td data-label="For">{i.requesterName ?? "—"}</td>}
                 <td data-label="Ordered" className="num">
                   {i.qty}
                   <AskedFor i={i} />

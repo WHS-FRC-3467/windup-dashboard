@@ -388,6 +388,20 @@ export interface BoardItem extends ItemDto {
   tags: TagDto[];
   /** Kanban column. */
   column: "requested" | "in_cart" | "ordered" | "shipped" | "received";
+  /** The cart or order the item is in (the Board shows one card per order); null while it awaits approval. */
+  order: BoardOrder | null;
+}
+
+/** What a Board card shows about an order or cart. */
+export interface BoardOrder {
+  id: string;
+  status: OrderStatus;
+  origin: "cart" | "past_order";
+  vendorOrderNo: string | null;
+  placedAt: number | null;
+  /** Recorded total, else the sum of item estimates. */
+  totalCents: number | null;
+  needsReview: boolean;
 }
 
 export interface SpendingRow {

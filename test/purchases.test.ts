@@ -464,7 +464,10 @@ describe("purchases API", () => {
     await call("PATCH", `/shipments/${withShip.shipments[0].id}`, admin, { status: "in_transit" });
     const mine = (await call("GET", "/my/requests", student)).data;
     expect(mine[0].items[0].shipping).toBe("in_transit");
-    expect((await call("GET", "/board", viewer)).data.filter((b: any) => b.column === "shipped")).toHaveLength(2);
+    const shipped = (await call("GET", "/board", viewer)).data.filter((b: any) => b.column === "shipped");
+    expect(shipped).toHaveLength(2);
+    // The Board groups items into one card per order, so each item carries its order.
+    for (const b of shipped) expect(b.order).toMatchObject({ id: cart.id, status: "ordered", origin: "cart" });
 
     const part = (await call("POST", `/orders/${cart.id}/receive`, admin, { items: [{ id: r1.items[0].id, qty: 1 }] })).data;
     expect(part.status).toBe("ordered");
