@@ -1,9 +1,11 @@
+import { Fragment, useState } from "react";
 import { Link } from "react-router";
-import type { SpendingDto, SpendingRow } from "../../../../../src/apps/purchases/types";
-import { ErrorBox, Loading, PageHeader, useApi } from "../../../components";
+import type { AccountSpendingDto, OrderDto, PurchasesMeta, ReimbursementDto, SpendingDto, SpendingRow } from "../../../../../src/apps/purchases/types";
+import { Badge, ErrorBox, Loading, PageHeader, useApi, useFlash } from "../../../components";
 import { fmtDate } from "../../../format";
-import { money, plural } from "../logic";
-import { API, WithMeta } from "../shared";
+import { money, partlyReceived, plural } from "../logic";
+import { OrderFacts, OrderItemsTable, OrderMetaBar } from "../OrderDetails";
+import { API, FileLinks, OrderStatusBadge, ReimbursementBadge, WithMeta } from "../shared";
 
 /** Season budget and where the money went. Mentors only. */
 export function PurchaseSpendingPage() {
@@ -11,7 +13,7 @@ export function PurchaseSpendingPage() {
     <WithMeta>
       {(meta) =>
         meta.canSeeSpending ? (
-          <SpendingBody />
+          <SpendingBody meta={meta} />
         ) : (
           <>
             <PageHeader title="Spending" />
@@ -23,8 +25,9 @@ export function PurchaseSpendingPage() {
   );
 }
 
-function SpendingBody() {
+function SpendingBody({ meta }: { meta: PurchasesMeta }) {
   const { data, error, loading, reload } = useApi<SpendingDto>(`${API}/spending`);
+  const flash = useFlash();
   return (
     <>
       <PageHeader title="Spending">
@@ -32,6 +35,7 @@ function SpendingBody() {
           Download CSV
         </a>
       </PageHeader>
+      {flash.node}
       {error && <ErrorBox message={error} onRetry={reload} />}
       {loading && !data ? (
         <Loading />
@@ -44,9 +48,9 @@ function SpendingBody() {
           <h2>By account</h2>
           <p className="muted small">
             Money spent from each financial account: placed orders (with shipping and tax) and paid reimbursements. Each one counts once, so these rows add up to Spent. The account is picked
-            when an order is marked ordered; change it on the order under Tracking or History.
+            when an order is marked ordered; change it on the order under Tracking or History, or here. Click an account to see its orders and reimbursements.
           </p>
-          <AccountTable rows={data.byAccount ?? []} spentCents={data.spentCents} />
+          <AccountTable rows={data.byAccount ?? []} spentCents={data.spentCents} meta={meta} flash={flash.show} onChanged={reload} />
           <h2>By tag</h2>
           <p className="muted small">A request with two tags counts toward both, so these rows can add up to more than the total. Shipping and tax are split across each order's items.</p>
           <RowsTable rows={data.byTag} first="Tag" />
@@ -164,13 +168,17 @@ function RowsTable({ rows, first }: { rows: SpendingRow[]; first: string }) {
   );
 }
 
-/** Spent per financial account, with each account's share of everything spent. */
-function AccountTable({ rows, spentCents }: { rows: SpendingRow[]; spentCents: number }) {
+type Flash = (tone: "good" | "bad" | "warn", text: string) => void;
+
+/** Spent per financial account, with each account's share of everything spent. Click a row to see what makes it up. */
+function AccountTable({ rows, spentCents, meta, flash, onChanged }: { rows: SpendingRow[]; spentCents: number; meta: PurchasesMeta; flash: Flash; onChanged: () => void }) {
+  const [open, setOpen] = useState<string | null>(null);
   if (!rows.length) return <p className="muted">No accounts are set up. An admin can add them in Settings → Windup Purchases → Spending accounts.</p>;
   const max = Math.max(1, ...rows.map((r) => r.spentCents));
+  const toggle = (key: string) => setOpen(open === key ? null : key);
   return (
     <div className="table-wrap">
-      <table className="table pu-table">
+      <table className="table pu-table pu-accounts">
         <thead>
           <tr>
             <th scope="col">Account</th>
@@ -187,24 +195,35 @@ function AccountTable({ rows, spentCents }: { rows: SpendingRow[]; spentCents: n
         </thead>
         <tbody>
           {rows.map((r) => (
-            <tr key={r.key} className={r.key === "none" ? "pu-row-flag" : undefined}>
-              <td data-label="Account">
-                {r.label}
-                {r.key === "none" && <span className="muted small block">Orders and reimbursements with no account picked yet</span>}
-              </td>
-              <td data-label="Spent" className="num">
-                {money(r.spentCents)}
-                {(r.awaitingReviewCents ?? 0) > 0 && <span className="muted small block">incl. {money(r.awaitingReviewCents!)} awaiting review</span>}
-              </td>
-              <td data-label="Share" className="num">
-                {spentCents > 0 ? `${Math.round((r.spentCents / spentCents) * 100)}%` : "—"}
-              </td>
-              <td className="pu-barcol" aria-hidden="true">
-                <span className="pu-minibar">
-                  <span className="pu-budget-spent" style={{ width: `${(r.spentCents / max) * 100}%` }} />
-                </span>
-              </td>
-            </tr>
+            <Fragment key={r.key}>
+              <tr className={`pu-click${r.key === "none" ? " pu-row-flag" : ""}${open === r.key ? " pu-open" : ""}`} onClick={() => toggle(r.key)}>
+                <td data-label="Account">
+                  <button type="button" className="btn-link pu-disclose" aria-expanded={open === r.key} onClick={(e) => (e.stopPropagation(), toggle(r.key))}>
+                    <span>{r.label}</span>
+                  </button>
+                  {r.key === "none" && <span className="muted small block">Orders and reimbursements with no account picked yet</span>}
+                </td>
+                <td data-label="Spent" className="num">
+                  {money(r.spentCents)}
+                  {(r.awaitingReviewCents ?? 0) > 0 && <span className="muted small block">incl. {money(r.awaitingReviewCents!)} awaiting review</span>}
+                </td>
+                <td data-label="Share" className="num">
+                  {spentCents > 0 ? `${Math.round((r.spentCents / spentCents) * 100)}%` : "—"}
+                </td>
+                <td className="pu-barcol" aria-hidden="true">
+                  <span className="pu-minibar">
+                    <span className="pu-budget-spent" style={{ width: `${(r.spentCents / max) * 100}%` }} />
+                  </span>
+                </td>
+              </tr>
+              {open === r.key && (
+                <tr className="pu-detail-row">
+                  <td colSpan={4}>
+                    <AccountDetail accountKey={r.key} label={r.label} meta={meta} flash={flash} onChanged={onChanged} />
+                  </td>
+                </tr>
+              )}
+            </Fragment>
           ))}
         </tbody>
         <tfoot>
@@ -217,6 +236,148 @@ function AccountTable({ rows, spentCents }: { rows: SpendingRow[]; spentCents: n
         </tfoot>
       </table>
     </div>
+  );
+}
+
+/** One account's orders and paid reimbursements this season, newest first; each order opens like on History. */
+function AccountDetail({ accountKey, label, meta, flash, onChanged }: { accountKey: string; label: string; meta: PurchasesMeta; flash: Flash; onChanged: () => void }) {
+  const { data, error, loading, reload } = useApi<AccountSpendingDto>(`${API}/spending/accounts/${encodeURIComponent(accountKey)}`);
+  // An edit can move an order to another account or change its amounts: reload this list and the totals.
+  const changed = () => {
+    reload();
+    onChanged();
+  };
+  if (error) return <ErrorBox message={error} onRetry={reload} />;
+  if (loading && !data) return <Loading />;
+  if (!data) return null;
+  const n = data.orders.length + data.reimbursements.length;
+  if (!n) return <p className="muted pu-acct-empty">Nothing was spent from {label} this season.</p>;
+  return (
+    <div className="pu-acct-detail">
+      <p className="muted small">
+        {[data.orders.length && plural(data.orders.length, "order"), data.reimbursements.length && plural(data.reimbursements.length, "paid reimbursement")].filter(Boolean).join(" and ")} this season,{" "}
+        adding up to {money(data.spentCents)}.
+      </p>
+      <table className="table pu-table pu-acct-orders">
+        <thead>
+          <tr>
+            <th scope="col">Date</th>
+            <th scope="col">Store</th>
+            <th scope="col">Items</th>
+            <th scope="col" className="num">
+              Amount
+            </th>
+            <th scope="col">Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          {data.orders.map((o) => (
+            <AccountOrderRow key={o.id} o={o} meta={meta} flash={flash} onChanged={changed} />
+          ))}
+          {data.reimbursements.map((r) => (
+            <ReimbursementRow key={r.id} r={r} />
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function AccountOrderRow({ o, meta, flash, onChanged }: { o: OrderDto & { spentCents: number }; meta: PurchasesMeta; flash: Flash; onChanged: () => void }) {
+  const [open, setOpen] = useState(false);
+  const live = o.items.filter((i) => i.status === "ordered" || i.status === "received");
+  return (
+    <>
+      <tr className="pu-click" onClick={() => setOpen(!open)}>
+        <td data-label="Date" className="nowrap">
+          {fmtDate(o.placedAt ?? o.createdAt)}
+        </td>
+        <td data-label="Store">
+          <button type="button" className="btn-link" aria-expanded={open} onClick={(e) => (e.stopPropagation(), setOpen(!open))}>
+            {o.vendorName}
+          </button>
+          {o.vendorOrderNo && <span className="muted small block">#{o.vendorOrderNo}</span>}
+        </td>
+        <td data-label="Items">
+          {plural(live.length, "item")}
+          <span className="muted small block">
+            {live
+              .slice(0, 3)
+              .map((i) => i.name)
+              .join(", ")}
+            {live.length > 3 ? "…" : ""}
+          </span>
+        </td>
+        <td data-label="Amount" className="num">
+          {money(o.spentCents)}
+        </td>
+        <td data-label="Status">
+          <span className="badges">
+            {partlyReceived(o) ? <Badge tone="warn">Partly received</Badge> : <OrderStatusBadge status={o.status} />}
+            {o.needsReview && <Badge tone="warn">Needs review</Badge>}
+            {o.origin === "past_order" && <Badge tone="info">Recorded</Badge>}
+          </span>
+        </td>
+      </tr>
+      {open && (
+        <tr className="pu-detail-row">
+          <td colSpan={5}>
+            <div className="pu-hist-detail">
+              <OrderFacts o={o} />
+              {o.notes && (
+                <div className="pu-notes">
+                  <h3 className="pu-sub-h">Notes</h3>
+                  <p>{o.notes}</p>
+                </div>
+              )}
+              <OrderMetaBar o={o} meta={meta} onChange={onChanged} onRemoved={onChanged} flash={flash} />
+              <details className="pu-collapse">
+                <summary>
+                  <span className="pu-sub-h">Items</span> <span className="muted small">{plural(o.items.length, "item")}</span>
+                </summary>
+                <OrderItemsTable o={o} meta={meta} onChange={onChanged} flash={flash} />
+              </details>
+              <FileLinks files={o.files} />
+              <p className="small muted">
+                {o.status === "ordered" ? (
+                  <>
+                    Still on the way: track it on <Link to="/purchases/tracking">Tracking</Link>.
+                  </>
+                ) : (
+                  <>
+                    Also on <Link to="/purchases/history">History</Link>.
+                  </>
+                )}
+              </p>
+            </div>
+          </td>
+        </tr>
+      )}
+    </>
+  );
+}
+
+function ReimbursementRow({ r }: { r: ReimbursementDto & { spentCents: number } }) {
+  return (
+    <tr>
+      <td data-label="Date" className="nowrap">
+        {fmtDate(Date.parse(`${r.paidOn ?? r.purchasedOn}T12:00:00Z`))}
+      </td>
+      <td data-label="Store">
+        {r.store}
+        <span className="muted small block">Reimbursement to {r.submitter.name ?? "—"}</span>
+      </td>
+      <td data-label="Items">
+        {r.description}
+        {r.paidRef && <span className="muted small block">Ref {r.paidRef}</span>}
+      </td>
+      <td data-label="Amount" className="num">
+        {money(r.spentCents)}
+      </td>
+      <td data-label="Status">
+        <ReimbursementBadge status={r.status} />
+      </td>
+    </tr>
   );
 }
 

@@ -24,6 +24,7 @@
  *   staff   GET    /orders/:id                   -> OrderDto
  *   staff   GET    /orders/:id/export.csv        -> text/csv
  *   staff   GET    /spending                     -> SpendingDto
+ *   staff   GET    /spending/accounts/:key       -> AccountSpendingDto (a By account row's orders and reimbursements; key from SpendingDto.byAccount)
  *   staff   GET    /spending.csv                 -> text/csv (every order line + reimbursement this season)
  *   staff   GET    /reimbursements               -> ReimbursementDto[]
  *   admin   POST   /requests/:id/decide  {decision, note?}            -> RequestDto (all pending items)
@@ -412,6 +413,14 @@ export interface SpendingRow {
   pendingCents: number;
   /** byAccount only: the part of spentCents from orders still under Needs review. */
   awaitingReviewCents?: number;
+}
+
+/** GET /spending/accounts/:key: one By account row and what makes it up this season. */
+export interface AccountSpendingDto extends SpendingRow {
+  /** Placed orders paid from the account; spentCents = what the order adds to the row (its actual total). */
+  orders: Array<OrderDto & { spentCents: number }>;
+  /** Paid reimbursements paid from the account. */
+  reimbursements: Array<ReimbursementDto & { spentCents: number }>;
 }
 
 export interface SpendingDto {

@@ -450,7 +450,7 @@ const fileDto = (f: FileRow): FileDto => ({ id: f.id, driveFileId: f.drive_file_
 // Loaders
 // ---------------------------------------------------------------------------
 
-async function rowsIn<T>(env: Env, sql: (ph: string) => string, ids: string[]): Promise<T[]> {
+export async function rowsIn<T>(env: Env, sql: (ph: string) => string, ids: string[]): Promise<T[]> {
   const out: T[] = [];
   for (const chunk of chunks([...new Set(ids)], 80)) {
     const { results } = await env.DB.prepare(sql(placeholders(chunk.length)))

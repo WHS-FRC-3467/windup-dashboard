@@ -5,7 +5,7 @@ import { api, errorMessage } from "../../../api";
 import { Badge, ErrorBox, Loading, PageHeader, useApi, useFlash } from "../../../components";
 import { fmtDate } from "../../../format";
 import { centsToInput, emptyDraft, itemsArrived, itemsAsNew, itemsToCome, loadDraft, lineTotal, money, parseDollars, parsePastedCsv, partlyReceived, plural, saveDraft, todayIso } from "../logic";
-import { OrderItemsTable, OrderMetaBar } from "../OrderDetails";
+import { OrderFacts, OrderItemsTable, OrderMetaBar } from "../OrderDetails";
 import { AccountSelect, API, FileLinks, MoneyField, OrderStatusBadge, ShipmentBadge, TagPicker, type TagValue, WithMeta } from "../shared";
 
 /** Finished orders, searchable; admins record orders placed outside the app. */
@@ -165,32 +165,7 @@ function HistoryRow({
         <tr className="pu-detail-row">
           <td colSpan={5}>
             <div className="pu-hist-detail">
-              <dl className="pu-facts">
-                <div>
-                  <dt>Subtotal</dt>
-                  <dd>{money(o.subtotalCents ?? o.estimatedCents)}</dd>
-                </div>
-                <div>
-                  <dt>Shipping</dt>
-                  <dd>{money(o.shippingCents)}</dd>
-                </div>
-                <div>
-                  <dt>Tax</dt>
-                  <dd>{money(o.taxCents)}</dd>
-                </div>
-                <div>
-                  <dt>Total</dt>
-                  <dd className="pu-money">{money(o.totalCents ?? o.estimatedCents)}</dd>
-                </div>
-                <div>
-                  <dt>Ordered by</dt>
-                  <dd>{o.placedBy ?? "—"}</dd>
-                </div>
-                <div>
-                  <dt>Received</dt>
-                  <dd>{lastIn ? fmtDate(lastIn) : "—"}</dd>
-                </div>
-              </dl>
+              <OrderFacts o={o} receivedAt={lastIn} />
               {o.notes && (
                 <div className="pu-notes">
                   <h3 className="pu-sub-h">Notes</h3>

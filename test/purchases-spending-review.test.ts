@@ -130,4 +130,36 @@ describe("spending: the part awaiting review (#40)", () => {
     expect(out).toMatchObject({ awaitingReviewCents: 2000, awaitingReviewOrders: 1, spentCents: 2000 });
     expect(out).not.toHaveProperty("lines");
   });
+
+  it("an account row opens to its orders and reimbursements, which add up to the row (#account drill-down)", async () => {
+    const a = (await past("Home Depot", "2026-11-16", "WHS", 1000, { shippingCents: 794, taxCents: 600 })).data;
+    const b = (await past("Amazon", "2026-12-01", "whs", 300)).data; // old spelling lands on WHS
+    await past("Lowes", "2026-11-20", "FIRST", 700);
+    await past("Lowes", "2025-11-16", "WHS", 5000); // last season: not listed
+    await flag(b.id);
+    const rid = (await call("POST", "/reimbursements", admin, { store: "Staples", purchasedOn: "2026-11-30", amountCents: 1250, description: "Poster board" })).data.id;
+    await call("POST", `/reimbursements/${rid}/decide`, admin, { decision: "approve" });
+    expect((await call("POST", `/reimbursements/${rid}/paid`, admin, { paid_on: "2026-12-02", account: "WHS" })).status).toBe(200);
+
+    const page = (await call("GET", "/spending", viewer)).data;
+    const whs = page.byAccount.find((r: any) => r.label === "WHS");
+    const res = await call("GET", `/spending/accounts/${encodeURIComponent(whs.key)}`, viewer);
+    expect(res.status).toBe(200);
+    expect(res.data).toMatchObject({ key: whs.key, label: "WHS", spentCents: whs.spentCents });
+    // Newest first; each carries what it adds to the row, and together they make the row's Spent.
+    expect(res.data.orders.map((o: any) => [o.id, o.spentCents, o.needsReview])).toEqual([
+      [b.id, 600, true],
+      [a.id, 3394, false],
+    ]);
+    expect(res.data.reimbursements.map((r: any) => [r.id, r.spentCents])).toEqual([[rid, 1250]]);
+    const sum = [...res.data.orders, ...res.data.reimbursements].reduce((n: number, x: any) => n + x.spentCents, 0);
+    expect(sum).toBe(whs.spentCents);
+
+    // "No account" only exists when something has no account; an unknown key is a 404 too.
+    const empty = await call("GET", "/spending/accounts/none", viewer);
+    expect(empty.status).toBe(404);
+    const first = page.byAccount.find((r: any) => r.label === "FIRST");
+    expect((await call("GET", `/spending/accounts/${encodeURIComponent(first.key)}`, viewer)).data.orders).toHaveLength(1);
+    expect((await call("GET", "/spending/accounts/account%3Anope", viewer)).status).toBe(404);
+  });
 });

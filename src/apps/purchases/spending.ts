@@ -11,11 +11,22 @@
 import { DateTime } from "luxon";
 import type { Env } from "../../env";
 import type { AppConfig } from "../../config/schema";
-import type { SpendingDto, SpendingRow } from "./types";
-import { seasonFor, type ItemRow, type OrderRow, type ReimbursementRow } from "./db";
+import type { AccountSpendingDto, SpendingDto, SpendingRow } from "./types";
+import { orderDtos, reimbursementDtos, rowsIn, seasonFor, type ItemRow, type OrderRow, type ReimbursementRow } from "./db";
 
 const UNTAGGED = "Untagged";
 const NO_ACCOUNT = "No account";
+
+/**
+ * The By account row an order or reimbursement lands on: an account in Settings, matched without
+ * case so an old spelling still lands on the current one; "none" when no account is set.
+ */
+export function accountKeyOf(cfg: AppConfig, account: string | null | undefined): { key: string; label: string } {
+  const name = account?.trim() || null;
+  if (!name) return { key: "none", label: NO_ACCOUNT };
+  const label = cfg.purchases.accounts.find((a) => a.toLowerCase() === name.toLowerCase()) ?? name;
+  return { key: `account:${label.toLowerCase()}`, label };
+}
 
 /** Actual total of a placed order. */
 export function orderActual(o: Pick<OrderRow, "total_cents" | "subtotal_cents" | "shipping_cents" | "tax_cents">, estimate: number): number {
@@ -90,12 +101,7 @@ export async function spendingFor(env: Env, cfg: AppConfig, now = Date.now()): P
   const byVendor = new Rows();
   const byAccount = new Rows();
   /** Accounts in Settings, by lowercase name: an old spelling in a row still lands on the current one. */
-  const known = new Map(cfg.purchases.accounts.map((a) => [a.toLowerCase(), a]));
-  const accountOf = (account: string | null | undefined) => {
-    const name = account?.trim() || null;
-    const label = name ? (known.get(name.toLowerCase()) ?? name) : NO_ACCOUNT;
-    return { key: name ? `account:${label.toLowerCase()}` : "none", label };
-  };
+  const accountOf = (account: string | null | undefined) => accountKeyOf(cfg, account);
   const spentFrom = (account: string | null | undefined, cents: number) => {
     const a = accountOf(account);
     byAccount.add(a.key, a.label, "spentCents", cents);
@@ -138,14 +144,14 @@ export async function spendingFor(env: Env, cfg: AppConfig, now = Date.now()): P
       // No ordered or received items to split over: the page counts the whole total (Untagged),
       // so the CSV gets one line for the order itself and adds up to the same amount.
       credit([], o.vendor_key, o.vendor_name, "spentCents", actual);
-      lines.push({ kind: "order", date: o.placed_at!, vendor: o.vendor_name, orderNo: o.vendor_order_no, sku: null, name: "Order total (no ordered items)", qty: 0, cents: actual, tags: [], account: o.account ?? null, status: lineStatus(o.status) });
+      lines.push({ kind: "order", ref: o.id, date: o.placed_at!, vendor: o.vendor_name, orderNo: o.vendor_order_no, sku: null, name: "Order total (no ordered items)", qty: 0, cents: actual, tags: [], account: o.account ?? null, status: lineStatus(o.status) });
       continue;
     }
     const parts = allocate(actual, its.map((i) => i.unit_price_cents * i.qty));
     its.forEach((i, k) => {
       const tags = tagsOf.get(i.request_id) ?? [];
       credit(tags, o.vendor_key, o.vendor_name, "spentCents", parts[k]);
-      lines.push({ kind: "order", date: o.placed_at!, vendor: o.vendor_name, orderNo: o.vendor_order_no, sku: i.sku, name: i.name, qty: i.qty, cents: parts[k], tags, account: o.account ?? null, status: lineStatus(i.status) });
+      lines.push({ kind: "order", ref: o.id, date: o.placed_at!, vendor: o.vendor_name, orderNo: o.vendor_order_no, sku: i.sku, name: i.name, qty: i.qty, cents: parts[k], tags, account: o.account ?? null, status: lineStatus(i.status) });
     });
   }
 
@@ -168,7 +174,7 @@ export async function spendingFor(env: Env, cfg: AppConfig, now = Date.now()): P
       const paidOn = r.paid_on ?? r.purchased_on;
       const month = paidOn.slice(0, 7);
       byMonth.set(month, (byMonth.get(month) ?? 0) + r.amount_cents);
-      lines.push({ kind: "reimbursement", date: Date.parse(`${paidOn}T12:00:00Z`), vendor: r.store, orderNo: r.paid_ref, sku: null, name: r.description, qty: 1, cents: r.amount_cents, tags: rTagsOf.get(r.id) ?? [], account: r.account ?? null, status: r.status });
+      lines.push({ kind: "reimbursement", ref: r.id, date: Date.parse(`${paidOn}T12:00:00Z`), vendor: r.store, orderNo: r.paid_ref, sku: null, name: r.description, qty: 1, cents: r.amount_cents, tags: rTagsOf.get(r.id) ?? [], account: r.account ?? null, status: r.status });
     } else if (bucket === "committedCents") committed += r.amount_cents;
     else pending += r.amount_cents;
     credit(rTagsOf.get(r.id) ?? [], `reimb:${r.store.toLowerCase()}`, `${r.store} (reimbursed)`, bucket, r.amount_cents);
@@ -211,6 +217,8 @@ function accountRows(cfg: AppConfig, rows: SpendingRow[]): SpendingRow[] {
 
 export interface SpendLine {
   kind: "order" | "reimbursement";
+  /** The order's or reimbursement's id. */
+  ref: string;
   date: number;
   vendor: string;
   orderNo: string | null;
@@ -223,4 +231,31 @@ export interface SpendLine {
   account: string | null;
   /** Item (or order) status; " (awaiting review)" is added while the order is under Needs review. */
   status: string;
+}
+
+/**
+ * What makes up one By account row (GET /spending/accounts/:key): this season's placed orders and
+ * paid reimbursements on that account, each with the amount it adds to the row, newest first.
+ * Built from the same lines as the row itself, so the amounts always add up to its Spent.
+ */
+export async function accountSpending(env: Env, cfg: AppConfig, key: string, now = Date.now()): Promise<AccountSpendingDto | null> {
+  const s = await spendingFor(env, cfg, now);
+  const row = s.byAccount.find((r) => r.key === key);
+  if (!row) return null;
+  const orderCents = new Map<string, number>();
+  const reimbCents = new Map<string, number>();
+  for (const l of s.lines) {
+    if (accountKeyOf(cfg, l.account).key !== key) continue;
+    const m = l.kind === "order" ? orderCents : reimbCents;
+    m.set(l.ref, (m.get(l.ref) ?? 0) + l.cents);
+  }
+  const orders = (await rowsIn<OrderRow>(env, (ph) => `SELECT * FROM purchase_orders WHERE id IN (${ph})`, [...orderCents.keys()])).sort((a, b) => (b.placed_at ?? 0) - (a.placed_at ?? 0));
+  const reimbs = (await rowsIn<ReimbursementRow>(env, (ph) => `SELECT * FROM purchase_reimbursements WHERE id IN (${ph})`, [...reimbCents.keys()])).sort((a, b) =>
+    (b.paid_on ?? b.purchased_on).localeCompare(a.paid_on ?? a.purchased_on),
+  );
+  return {
+    ...row,
+    orders: (await orderDtos(env, orders)).map((o) => ({ ...o, spentCents: orderCents.get(o.id) ?? 0 })),
+    reimbursements: (await reimbursementDtos(env, reimbs)).map((r) => ({ ...r, spentCents: reimbCents.get(r.id) ?? 0 })),
+  };
 }
