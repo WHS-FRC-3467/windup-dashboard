@@ -282,6 +282,10 @@ and `npm run build`; these are exactly what the deploy workflow runs.
 - **Dashboard style** follows team3467.org: dark only, gold `#FFC000` accent, headings
   Roboto 900 italic in `#FFD700`. Reuse the CSS variables in `styles.css`; keep body text at
   ≥ 4.5:1 contrast and the QR code black-on-white.
+- **Phones**: phone-width rules (≤ 640 px) live in `dashboard/src/mobile.css`, loaded after `styles.css`.
+  A wide table gets class `table-stack` and a `data-label` on each `<td>` (`stack-title` on the row's name
+  cell) so it becomes one card per row on phones; purchases tables use `pu-table` the same way. Fields are
+  16 px on phones (no iPhone zoom) and buttons at least 40 px tall. Check a UI change at 390 px wide too.
 
 ## Testing patterns
 

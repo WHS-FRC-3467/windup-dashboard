@@ -71,7 +71,7 @@ export function EventsPage() {
         <div className="empty">No {when} events{type ? " of this type" : ""}.</div>
       ) : (
         <div className="table-wrap">
-          <table className="table table-click">
+          <table className="table table-click table-stack">
             <thead>
               <tr>
                 <th scope="col">When</th>
@@ -97,21 +97,21 @@ export function EventsPage() {
             <tbody>
               {events.map((e) => (
                 <tr key={e.id} onClick={() => navigate(`/attendance/events/${e.id}`)} className={e.status === "cancelled" ? "row-cancelled" : undefined}>
-                  <td className="nowrap">{fmtWhen(e.startAt, e.endAt, e.allDay)}</td>
-                  <td>
+                  <td className="nowrap" data-label="When">{fmtWhen(e.startAt, e.endAt, e.allDay)}</td>
+                  <td className="stack-title" data-label="Event">
                     <Link to={`/attendance/events/${e.id}`} onClick={(ev) => ev.stopPropagation()}>
                       {e.title}
                     </Link>
                   </td>
-                  <td>{e.typeName}</td>
-                  <td>
+                  <td data-label="Type">{e.typeName}</td>
+                  <td data-label="Status">
                     <EventStatusBadges e={e} />
                   </td>
-                  <td className="num">{e.counts.attending}</td>
-                  <td className="num">{e.counts.notAttending}</td>
-                  <td className="num">{e.counts.noResponse}</td>
-                  <td className="num">{e.counts.checkedIn}</td>
-                  <td className="num">{e.counts.slipsMissing === null ? <span className="muted">—</span> : e.counts.slipsMissing}</td>
+                  <td data-label="Attending" className="num">{e.counts.attending}</td>
+                  <td data-label="Not attending" className="num">{e.counts.notAttending}</td>
+                  <td data-label="No response" className="num">{e.counts.noResponse}</td>
+                  <td data-label="Checked in" className="num">{e.counts.checkedIn}</td>
+                  <td data-label="Slips missing" className="num">{e.counts.slipsMissing === null ? <span className="muted">—</span> : e.counts.slipsMissing}</td>
                 </tr>
               ))}
             </tbody>

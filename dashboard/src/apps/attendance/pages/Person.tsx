@@ -44,7 +44,7 @@ export function PersonPage() {
         <div className="empty">No events yet.</div>
       ) : (
         <div className="table-wrap">
-          <table className="table">
+          <table className="table table-stack">
             <thead>
               <tr>
                 <th scope="col">Event</th>
@@ -59,14 +59,14 @@ export function PersonPage() {
             <tbody>
               {timeline.map((t) => (
                 <tr key={t.eventId} className={t.status === "cancelled" ? "row-cancelled" : undefined}>
-                  <td>
+                  <td className="stack-title" data-label="Event">
                     <Link to={`/attendance/events/${encodeURIComponent(t.eventId)}`}>{t.title}</Link>
                     <span className="muted small block">
                       {fmtWhen(t.startAt, t.endAt, t.allDay)} · {t.typeName}
                       {t.status === "cancelled" && " · cancelled"}
                     </span>
                   </td>
-                  <td>
+                  <td data-label="RSVP">
                     {t.rsvp === "attending" ? (
                       <Badge tone="good">Attending</Badge>
                     ) : t.rsvp === "not_attending" ? (
@@ -81,7 +81,7 @@ export function PersonPage() {
                       </Link>
                     )}
                   </td>
-                  <td>
+                  <td data-label="Check-in">
                     {t.checkin ? (
                       <span className="badges">
                         <Badge tone="good">✔ {fmtTime(t.checkin.at)}</Badge>
@@ -99,7 +99,7 @@ export function PersonPage() {
                       <span className="muted">—</span>
                     )}
                   </td>
-                  <td>
+                  <td data-label="Slip">
                     {!t.slipRequired ? (
                       <span className="muted">—</span>
                     ) : t.slip ? (
@@ -117,7 +117,7 @@ export function PersonPage() {
                       <span className="muted">—</span>
                     )}
                   </td>
-                  <td className="num">{t.hours ? hrs(t.hours) : ""}</td>
+                  <td data-label="Hours" className="num">{t.hours ? hrs(t.hours) : ""}</td>
                 </tr>
               ))}
             </tbody>
