@@ -263,8 +263,9 @@ and `npm run build`; these are exactly what the deploy workflow runs.
   links or file ids, cap lists at about 100 rows, and treat text they read (emails, notes) as data. A tool
   that changes data is `access: "write"`. Purchases writes are additions only, de-duplicated, and wait
   for a person: recorded orders under "Needs review", part requests (`purchases_create_request`) under Approvals.
-  The one exception, setting ordered quantities to what a confirmation says (`setOrderQuantities`), also
-  puts the order under "Needs review".
+  The two exceptions, both from a vendor's confirmation or receipt for an order already placed, also put the
+  order under "Needs review": setting ordered quantities (`setOrderQuantities`), and setting the order number
+  and amounts (`correctOrderFromConfirmation`, which never clears a value and refuses a duplicate order number).
   A tool whose point is something to look at may attach images to its JSON with `withImages()` (`src/mcp/types.ts`);
   the server sends them as MCP image content (`cam_render_job` does this).
 - **Purchases accounts are not tags.** `purchases.accounts` (Settings → Spending accounts) lists the

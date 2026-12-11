@@ -771,7 +771,7 @@ export interface OrderEdit {
  * total is given (or the total is given as null), it becomes subtotal + shipping + tax. A null
  * subtotal is the items' estimate. A total given as a number always wins.
  */
-export async function editOrder(env: Env, cfg: AppConfig, actor: Actor, orderId: string, input: PlaceOrder): Promise<OrderEdit> {
+export async function editOrder(env: Env, cfg: AppConfig, actor: Actor, orderId: string, input: PlaceOrder, opts: { needsReview?: boolean } = {}): Promise<OrderEdit> {
   const o = await getOrderRow(env, orderId);
   if (!o) throw notFound("Order not found.");
   const m = orderMoney(input);
@@ -803,12 +803,64 @@ export async function editOrder(env: Env, cfg: AppConfig, actor: Actor, orderId:
   if (input.account !== undefined) add("account", resolveAccount(cfg, input.account, { keep: o.account }));
   if (!set.length) return { totalBefore: null, totalAfter: null };
   add("updated_at", Date.now());
+  if (opts.needsReview && o.status !== "cart") set.push("needs_review = 1");
   await env.DB.prepare(`UPDATE purchase_orders SET ${set.join(", ")} WHERE id = ?1`)
     .bind(orderId, ...vals)
     .run();
   const edit: OrderEdit = moneyGiven ? { totalBefore: o.total_cents, totalAfter } : { totalBefore: null, totalAfter: null };
   await logPurchase(env, actorLabel(actor), "order", orderId, "edited", { ...input, ...(moneyGiven ? edit : {}) });
   return edit;
+}
+
+/** One order field a confirmation corrected. */
+export interface OrderCorrection {
+  field: "vendorOrderNo" | "subtotalCents" | "shippingCents" | "taxCents" | "totalCents";
+  from: string | number | null;
+  to: string | number | null;
+}
+
+/**
+ * Set a placed order's order number and amounts to what the vendor's confirmation or receipt says
+ * (the Claude connector, e.g. a mentor marked the cart ordered before the receipt came). Only
+ * values that are given and differ are written, nothing is ever cleared, and an order number
+ * another order of the vendor already has is refused. A change puts the order under Needs review
+ * so a person checks it. The total follows the amounts as in editOrder. Not for carts (they are
+ * placed with placeImportedOrder) or cancelled orders.
+ */
+export async function correctOrderFromConfirmation(
+  env: Env,
+  cfg: AppConfig,
+  actor: Actor,
+  orderId: string,
+  input: Pick<PlaceOrder, "vendorOrderNo" | "subtotalCents" | "shippingCents" | "taxCents" | "totalCents">,
+): Promise<OrderCorrection[]> {
+  const o = await getOrderRow(env, orderId);
+  if (!o) throw notFound("Order not found.");
+  if (o.status === "cart") throw new ApiError(409, "conflict", "This is an open cart: it gets its order number and amounts when it's marked ordered.");
+  if (o.status === "cancelled") throw new ApiError(409, "conflict", "This order was cancelled.");
+  const edit: PlaceOrder = {};
+  const orderNo = clip(input.vendorOrderNo, 80);
+  if (orderNo && orderNo !== o.vendor_order_no) {
+    const dup = await findDuplicateOrder(env, { vendorKey: o.vendor_key, vendorOrderNo: orderNo, excludeId: orderId });
+    if (dup) throw new ApiError(409, "duplicate", `${o.vendor_name} order ${orderNo} is already recorded (order ${dup.id}).`);
+    edit.vendorOrderNo = orderNo;
+  }
+  const m = orderMoney(input);
+  if (m.subtotal !== null && m.subtotal !== o.subtotal_cents) edit.subtotalCents = m.subtotal;
+  if (m.shipping !== null && m.shipping !== o.shipping_cents) edit.shippingCents = m.shipping;
+  if (m.tax !== null && m.tax !== o.tax_cents) edit.taxCents = m.tax;
+  const moneyChanged = edit.subtotalCents !== undefined || edit.shippingCents !== undefined || edit.taxCents !== undefined;
+  // A stated total wins; it is also sent along with changed amounts so editOrder doesn't re-add them.
+  if (m.total !== null && (m.total !== o.total_cents || moneyChanged)) edit.totalCents = m.total;
+  if (!Object.keys(edit).length) return [];
+  const r = await editOrder(env, cfg, actor, orderId, edit, { needsReview: true });
+  const out: OrderCorrection[] = [];
+  if (edit.vendorOrderNo !== undefined) out.push({ field: "vendorOrderNo", from: o.vendor_order_no, to: orderNo });
+  if (edit.subtotalCents !== undefined) out.push({ field: "subtotalCents", from: o.subtotal_cents, to: m.subtotal });
+  if (edit.shippingCents !== undefined) out.push({ field: "shippingCents", from: o.shipping_cents, to: m.shipping });
+  if (edit.taxCents !== undefined) out.push({ field: "taxCents", from: o.tax_cents, to: m.tax });
+  if (r.totalAfter !== r.totalBefore) out.push({ field: "totalCents", from: r.totalBefore, to: r.totalAfter });
+  return out;
 }
 
 /** What undoPlaceOrder did: the open cart the parts are in now, and whether that was another cart. */

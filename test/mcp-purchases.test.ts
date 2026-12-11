@@ -97,6 +97,7 @@ describe("purchases MCP tools", () => {
       "purchases_create_request",
       "purchases_place_cart_order",
       "purchases_record_order",
+      "purchases_update_order_details",
       "purchases_update_order_quantities",
     ]);
     expect(purchasesApp.mcpTools).toBe(purchasesMcpTools);
@@ -290,6 +291,47 @@ describe("purchases MCP tools", () => {
     const log = await env.DB.prepare("SELECT actor FROM purchase_log WHERE entity_id = ?1 AND action = 'quantities_changed'").bind(cart.id).first();
     expect(log.actor).toBe("Ada via Claude");
     await expect(run("purchases_update_order_quantities", { orderId: cart.id, quantities: [{ itemId, qty: 0 }] })).rejects.toThrow();
+  });
+
+  it("update_order_details sets a placed order's number and amounts from the receipt and asks for a review", async () => {
+    const reqId = await createRequest(env, cfg, human, { items: [{ vendorKey: "other", storeName: "McMaster-Carr", source: "manual", name: "Press-fit nuts", unitPriceCents: 5344, qty: 1 }] }, { verifyPrices: false });
+    await decideRequest(env, human, reqId, "approve");
+    const cart = (await run("purchases_open_carts", {})).carts[0];
+    // A cart gets these when it is marked ordered.
+    await expect(run("purchases_update_order_details", { orderId: cart.id, vendorOrderNo: "1206X" })).rejects.toThrow(/open cart/);
+
+    // A mentor marked it ordered with no order number and no shipping.
+    await placeOrder(env, cfg, human, cart.id, {});
+    expect((await run("purchases_get_order", { orderId: cart.id })).needsReview).toBe(false);
+    await expect(run("purchases_update_order_details", { orderId: cart.id })).rejects.toThrow(/at least one/);
+
+    const r = await run("purchases_update_order_details", { orderId: cart.id, vendorOrderNo: "1206X", subtotalCents: 5344, shippingCents: 1286, totalCents: 6630 });
+    expect(r.changed).toEqual([
+      { field: "vendorOrderNo", from: null, to: "1206X" },
+      { field: "shippingCents", from: null, to: 1286 },
+      { field: "totalCents", from: 5344, to: 6630 },
+    ]);
+    expect(r.order).toMatchObject({ vendorOrderNo: "1206X", subtotalCents: 5344, shippingCents: 1286, totalCents: 6630, needsReview: true, status: "ordered" });
+    const log = await env.DB.prepare("SELECT actor FROM purchase_log WHERE entity_id = ?1 AND action = 'edited'").bind(cart.id).first();
+    expect(log.actor).toBe("Ada via Claude");
+
+    // The same values again change nothing; a reviewed order stays reviewed.
+    await env.DB.prepare("UPDATE purchase_orders SET needs_review = 0 WHERE id = ?1").bind(cart.id).run();
+    const again = await run("purchases_update_order_details", { orderId: cart.id, vendorOrderNo: "1206X", shippingCents: 1286, totalCents: 6630 });
+    expect(again.changed).toEqual([]);
+    expect(again.order.needsReview).toBe(false);
+
+    // Shipping alone: the total follows subtotal + shipping + tax.
+    const ship = await run("purchases_update_order_details", { orderId: cart.id, shippingCents: 1000 });
+    expect(ship.order).toMatchObject({ shippingCents: 1000, totalCents: 6344, needsReview: true });
+
+    // Another order of the same store already has that number.
+    const other = await run("purchases_record_order", { storeName: "McMaster-Carr", vendorOrderNo: "TAKEN-1", orderedOn: "2026-11-01", lines: [{ name: "Tape", qty: 1, unitPriceCents: 500 }], received: false });
+    expect(other.duplicate).toBe(false);
+    await expect(run("purchases_update_order_details", { orderId: cart.id, vendorOrderNo: "taken-1" })).rejects.toThrow(/already recorded/);
+    // Nothing can be cleared, and amounts are whole cents.
+    expect(() => tool("purchases_update_order_details").input.parse({ orderId: cart.id, vendorOrderNo: null })).toThrow();
+    expect(() => tool("purchases_update_order_details").input.parse({ orderId: cart.id, totalCents: 12.5 })).toThrow();
   });
 
   it("search_parts goes through the vendor fetcher to the vendor's host only", async () => {
