@@ -379,7 +379,7 @@ export function EventDetailPage() {
             <p className="muted small">Nobody.</p>
           ) : (
             <div className="table-wrap">
-              <table className="table">
+              <table className="table table-stack">
                 <thead>
                   <tr>
                     <th scope="col">Name</th>
@@ -443,7 +443,7 @@ function PersonRow(props: {
   const cancelled = ev.status === "cancelled";
   return (
     <tr>
-      <td>
+      <td className="stack-title" data-label="Name">
         <span className="person">
           <Avatar src={p.avatar} name={p.name} />
           <span>
@@ -453,7 +453,7 @@ function PersonRow(props: {
           </span>
         </span>
       </td>
-      <td>
+      <td data-label="Responded">
         {p.respondedAt ? fmtDateTime(p.respondedAt) : <span className="muted">—</span>}
         {p.changes > 1 && (
           <Link className="small block" to={`/attendance/activity?event=${encodeURIComponent(ev.id)}&user=${encodeURIComponent(p.userId)}`}>
@@ -461,7 +461,7 @@ function PersonRow(props: {
           </Link>
         )}
       </td>
-      <td>
+      <td data-label="Check-in">
         {p.checkin ? (
           <span className="badges">
             <Badge tone="good" title={p.checkin.byEmail ? `Manual check-in by ${p.checkin.byEmail}` : undefined}>
@@ -483,7 +483,7 @@ function PersonRow(props: {
           <span className="muted">—</span>
         )}
       </td>
-      <td>
+      <td data-label="Productivity">
         {np ? (
           <span className="badges">
             <Badge tone="bad" title={`No hours for this event${np.by ? `. Marked by ${np.by}` : ""}${np.at ? ` · ${fmtDateTime(np.at)}` : ""}`}>
@@ -504,7 +504,7 @@ function PersonRow(props: {
         )}
       </td>
       {ev.slipRequired && (
-        <td>
+        <td data-label="Permission slip">
           <SlipCell {...props} />
         </td>
       )}

@@ -1,0 +1,233 @@
+/* Phones and small tablets. Loaded after styles.css (main.tsx), so these rules win.
+   Kept in their own file so responsive tweaks don't collide with page work in styles.css. */
+
+/* An absolutely placed .sr-only label inside a scrolling table must stay inside it;
+   without a positioned ancestor it escapes and widens the whole page on phones. */
+.table-wrap {
+  position: relative;
+}
+.sr-only {
+  margin: -1px;
+  padding: 0;
+  border: 0;
+}
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+/* Touch screens and phones: controls big enough to hit with a finger (about 40 px or more). */
+@media (pointer: coarse), (max-width: 640px) {
+  .btn-small {
+    min-height: 40px;
+  }
+  .btn-xs {
+    min-height: 36px;
+    padding: 4px 12px;
+  }
+  .segmented button {
+    min-height: 40px;
+  }
+  .btn-link.small,
+  .btn-link {
+    padding: 6px 0;
+  }
+  .sort-btn {
+    padding: 8px 0;
+  }
+  input[type="checkbox"],
+  input[type="radio"] {
+    width: 20px;
+    height: 20px;
+  }
+  .mainnav a,
+  .nav-more > summary {
+    padding: 10px 12px;
+  }
+}
+
+@media (max-width: 640px) {
+  /* Use the whole width: less side padding around the page and inside cards. */
+  .topbar-inner {
+    padding: 8px 12px;
+    gap: 8px 10px;
+  }
+  .container {
+    padding: 12px 12px 40px;
+  }
+  .card {
+    padding: 14px;
+  }
+  h1 {
+    font-size: 1.4rem;
+  }
+  .page-header h2 {
+    font-size: 1.35rem;
+  }
+
+  /* 16 px text in fields stops iPhones zooming the page when a field is tapped. */
+  input[type="text"],
+  input[type="search"],
+  input[type="date"],
+  input[type="number"],
+  input[type="email"],
+  input[type="url"],
+  input[type="tel"],
+  input[type="password"],
+  input:not([type]),
+  select,
+  textarea {
+    font-size: 16px;
+    min-height: 40px;
+  }
+
+  /* Filter rows: each field takes a fair share of the row, and wraps to full width. */
+  .toolbar {
+    gap: 10px;
+  }
+  .toolbar > .inline-field,
+  .inline-fieldset > .inline-field {
+    flex: 1 1 150px;
+    min-width: 0;
+  }
+  .toolbar > .inline-field > input,
+  .toolbar > .inline-field > select,
+  .inline-fieldset > .inline-field > input,
+  .inline-fieldset > .inline-field > select {
+    width: 100%;
+  }
+
+  /* Page title on its own line when its buttons don't fit beside it. */
+  .page-header {
+    gap: 10px;
+  }
+  .page-actions .btn,
+  .page-header > .btn {
+    flex: 0 1 auto;
+  }
+
+  /* Tables marked .table-stack become one card per row: the row's title first, then
+     each cell with its column name (data-label) in front. */
+  .table-wrap:has(> .table-stack) {
+    background: transparent;
+    border: none;
+    overflow: visible;
+  }
+  .table-stack,
+  .table-stack tbody {
+    display: block;
+    width: 100%;
+  }
+  .table-stack thead {
+    display: none;
+  }
+  .table-stack tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 14px;
+    padding: 12px 14px;
+    margin-bottom: 10px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+  }
+  .table-stack td,
+  .table-stack th {
+    display: block;
+    flex: 1 1 100%;
+    padding: 0;
+    border: none;
+    text-align: left;
+  }
+  .table-stack tbody tr:last-child td {
+    border-bottom: none;
+  }
+  /* Column name on the left, value on the right. */
+  .table-stack td[data-label] {
+    position: relative;
+    padding-left: 7.5rem;
+    min-height: 1.5em;
+  }
+  .table-stack td[data-label]::before {
+    content: attr(data-label);
+    position: absolute;
+    left: 0;
+    top: 0.15em;
+    width: 7rem;
+    font-size: 0.72rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: var(--muted);
+  }
+  .table-stack td.stack-title {
+    order: -1;
+    padding-left: 0;
+    padding-bottom: 4px;
+    font-size: 1.05rem;
+    font-weight: 700;
+  }
+  .table-stack td.stack-title::before {
+    content: none;
+  }
+  /* Numbers sit side by side as small labelled figures. */
+  .table-stack td.num {
+    flex: 0 0 auto;
+    padding: 6px 0 0;
+    min-width: 4.5rem;
+    text-align: left;
+    white-space: nowrap;
+    font-size: 1.05rem;
+    font-weight: 700;
+  }
+  .table-stack td.num::before {
+    position: static;
+    display: block;
+    width: auto;
+  }
+  .table-stack td.nowrap {
+    white-space: normal;
+  }
+  .table-stack td:empty {
+    display: none;
+  }
+  .table-click.table-stack tbody tr:hover {
+    background: var(--surface);
+  }
+  .table-click.table-stack tbody tr:active {
+    border-color: var(--accent);
+  }
+  .table-stack .row-cancelled,
+  .table-stack tr.row-cancelled {
+    opacity: 0.75;
+  }
+
+  /* Settings: the sticky save bar stays one compact row instead of covering the page. */
+  .save-bar {
+    padding: 10px 12px;
+  }
+  .save-bar > p,
+  .save-bar .ok-text {
+    margin: 0 0 6px;
+    font-size: 0.85rem;
+  }
+  .save-bar .row-gap {
+    flex-wrap: nowrap;
+  }
+  .save-bar .row-gap .btn {
+    padding: 5px 12px;
+    flex: 1 1 auto;
+  }
+
+  /* Menus that open from the top bar fit the screen. */
+  .app-switcher-menu,
+  .account-menu-panel {
+    max-width: calc(100vw - 24px);
+  }
+
+  /* Wide tables that stay tables (settings lists) scroll sideways inside their box. */
+  .table-wrap {
+    -webkit-overflow-scrolling: touch;
+  }
+}
