@@ -47,18 +47,20 @@ export function isPublicUrl(u: URL): boolean {
   return true;
 }
 
+const NAMED_ENTITIES: Record<string, string> = { amp: "&", quot: '"', apos: "'", lt: "<", gt: ">" };
+
+/** Decode HTML entities in one pass, so "&amp;lt;" becomes "&lt;", not "<". */
 const decode = (s: string) =>
   s
-    .replace(/&amp;/g, "&")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;|&apos;/g, "'")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
+    .replace(/&(?:#(\d+)|(amp|quot|apos|lt|gt));/g, (_, n: string | undefined, name: string | undefined) =>
+      n !== undefined ? String.fromCharCode(Number(n)) : NAMED_ENTITIES[name!],
+    )
     .trim();
 
+const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 function meta(html: string, prop: string): string | null {
-  const re = new RegExp(`<meta[^>]+(?:property|name)=["']${prop.replace(/[.:]/g, "\\$&")}["'][^>]*>`, "i");
+  const re = new RegExp(`<meta[^>]+(?:property|name)=["']${escapeRegExp(prop)}["'][^>]*>`, "i");
   const tag = re.exec(html)?.[0];
   const content = tag ? /content=["']([^"']*)["']/i.exec(tag)?.[1] : null;
   return content ? decode(content) : null;
