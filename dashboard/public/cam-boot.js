@@ -72,7 +72,9 @@
             method: "POST",
             credentials: "same-origin",
             headers: { "content-type": "application/json" },
-            body: JSON.stringify({ input: prep.j.input, result: result }),
+            // engineVersion: the bundle this tab's engine was loaded from. The server refuses a
+            // result from any but the current one (a tab left open across an engine update).
+            body: JSON.stringify({ input: prep.j.input, result: result, engineVersion: boot.version }),
           });
         });
       })

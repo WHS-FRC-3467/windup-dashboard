@@ -84,7 +84,10 @@ How a job is made:
 
 **What the server checks, and what it cannot.** A result must have the generator's shape, one
 or two programs with the roles the job asked for, plain ASCII G-code that ends with `M30`, and
-sane sizes (at most 2 MB a program); anything else is refused and nothing is stored. The server cannot confirm that a
+sane sizes (at most 2 MB a program); anything else is refused and nothing is stored. The page also
+sends the version of the engine bundle it ran; a result from any version but the published one (a
+page left open across an update) is refused with `engine_changed` and the person is asked to
+reload. The version is stored with the job (`settings.engine_version`). The server cannot confirm that a
 program is what the generator makes from the stored DXF, because it does not run the
 generator. Jobs made this way are stored with `engine = "browser"` and say so on the job page.
 Every route is staff-only, so this trusts mentors' own computers, not the public. Results

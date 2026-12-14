@@ -44,7 +44,7 @@ function JobView({ id, meta }: { id: string; meta: CamMeta }) {
         const prep = await api<{ input: unknown; request: unknown }>(`${API}/jobs/${encodeURIComponent(job!.id)}/prepare`, { method: "POST" });
         const result = await callEngine<{ ok: boolean; error?: string }>(meta.engine, "generate", prep.request);
         if (!result.ok) throw new Error(result.error ?? "Generation failed.");
-        out = await api<JobResult>(`${API}/jobs/store`, { method: "POST", body: { input: prep.input, result } });
+        out = await api<JobResult>(`${API}/jobs/store`, { method: "POST", body: { input: prep.input, result, engineVersion: meta.engine.version } });
       } else {
         out = await api<JobResult>(`${API}/jobs/${encodeURIComponent(job!.id)}/regenerate`, { method: "POST" });
       }

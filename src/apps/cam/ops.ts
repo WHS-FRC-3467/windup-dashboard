@@ -661,15 +661,35 @@ export async function runJob(env: Env, cfg: AppConfig, who: Who, input: JobInput
  * request prepareJob gave it. The result is checked for shape, size and that it answers this
  * request; it is never accepted while the windup-cam service is available.
  */
-export async function storeBrowserJob(env: Env, cfg: AppConfig, who: Who, input: JobInput, result: unknown): Promise<JobResult> {
+/**
+ * `engineVersion`: the version of the engine bundle the browser generated with, as the page it
+ * loaded told it. It must be the bundle published now: a tab left open across an engine update
+ * still runs the old generator (a fix in the new one would be missing from its programs), so
+ * its result is refused and the person reloads. The version is kept with the job.
+ */
+export async function storeBrowserJob(env: Env, cfg: AppConfig, who: Who, input: JobInput, result: unknown, engineVersion?: unknown): Promise<JobResult> {
   if (camMode(env) === "none") throw notSetUp(env);
   if (camMode(env) !== "browser") throw new ApiError(409, "not_browser_mode", "This dashboard generates on the server; programs computed in a browser are not accepted.");
+  const manifest = await engineManifest(env);
+  if (!manifest) throw notSetUp(env);
+  if (typeof engineVersion !== "string" || engineVersion !== manifest.version) {
+    throw new ApiError(409, "engine_changed", "Windup CAM was updated after this page was opened, so this program was made by an old version and was not saved. Reload the page and generate again.");
+  }
   const prepared = await prepareJob(env, cfg, who, input, "web");
   const out = checkBrowserResult(result, prepared.request);
-  return persistJob(env, cfg, who, "web", "browser", prepared, out);
+  return persistJob(env, cfg, who, "web", "browser", prepared, out, manifest.version);
 }
 
-async function persistJob(env: Env, cfg: AppConfig, who: Who, source: JobSource, engine: "worker" | "browser", prepared: PreparedJob, out: WorkerGenerate): Promise<JobResult> {
+async function persistJob(
+  env: Env,
+  cfg: AppConfig,
+  who: Who,
+  source: JobSource,
+  engine: "worker" | "browser",
+  prepared: PreparedJob,
+  out: WorkerGenerate,
+  engineVersion?: string,
+): Promise<JobResult> {
   const { name, resolved } = prepared;
   const request = prepared.request;
 
@@ -690,7 +710,7 @@ async function persistJob(env: Env, cfg: AppConfig, who: Who, source: JobSource,
   const jobId = newId("cj");
   const now = Date.now();
   const { config_yaml: _yaml, parts: _parts, user_name: _user, header_note: _note, ...stored } = request;
-  const settings = { ...stored, resolved: out.settings };
+  const settings = { ...stored, resolved: out.settings, ...(engineVersion ? { engine_version: engineVersion } : {}) };
   const stmts: D1PreparedStatement[] = [
     env.DB.prepare(
       `INSERT INTO cam_jobs (id, name, mode, machine_id, machine_name, material, output_units, split, skim, settings, warnings, cycle_time_seconds, stock_width, stock_height, source, created_by, created_by_name, created_at, engine)

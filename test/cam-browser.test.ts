@@ -187,7 +187,7 @@ describe("Windup CAM: browser mode", () => {
       expect((await call("GET", "/api/cam/jobs", admin)).data).toEqual([]); // nothing stored yet
 
       const result = await compute(prep.data.request);
-      const stored = await call("POST", "/cam/x/store-job", viewer, { input: prep.data.input, result });
+      const stored = await call("POST", "/cam/x/store-job", viewer, { input: prep.data.input, result, engineVersion: VERSION });
       expect(stored.status).toBe(200);
       expect(stored.data).toMatchObject({ success: true, output_units: "mm", cycle_time: "2m 0s" });
       expect(stored.data.gcode).toBe(result.programs[0].gcode);
@@ -204,7 +204,7 @@ describe("Windup CAM: browser mode", () => {
 
     it("a split job stores both programs and offers the zip", async () => {
       const prep = await call("POST", "/cam/x/prepare/job", admin, jobForm({ ...SPEC, split: true, skim: { enabled: true, depth: 0.004, position: "first" } }));
-      const stored = await call("POST", "/cam/x/store-job", admin, { input: prep.data.input, result: await compute(prep.data.request) });
+      const stored = await call("POST", "/cam/x/store-job", admin, { input: prep.data.input, result: await compute(prep.data.request), engineVersion: VERSION });
       expect(stored.data.split).toBe(true);
       expect(stored.data.programs.map((p: any) => p.role)).toEqual(["interior", "exterior"]);
       expect(stored.data.filename).toBe(`zip-${stored.data.job_id}`);
@@ -217,7 +217,7 @@ describe("Windup CAM: browser mode", () => {
       expect(plain.data.request.tabs).toBeUndefined();
       expect(plain.data.request.cutouts).toBeUndefined();
 
-      const stored = await call("POST", "/cam/x/store-job", admin, { input: prep.data.input, result: await compute(prep.data.request) });
+      const stored = await call("POST", "/cam/x/store-job", admin, { input: prep.data.input, result: await compute(prep.data.request), engineVersion: VERSION });
       const again = await call("POST", `/api/cam/jobs/${stored.data.job_id}/prepare`, admin);
       expect(again.data.request).toMatchObject({ tabs: false, cutouts: "clear" });
     });
@@ -225,7 +225,7 @@ describe("Windup CAM: browser mode", () => {
     it("prepares and stores through /api/cam too, and regenerates a stored job", async () => {
       const prep = await call("POST", "/api/cam/jobs/prepare", viewer, { name: "plate", material: "aluminum", thickness: "6.35mm", parts: [{ name: "plate", dxf: DXF }] });
       expect(prep.status).toBe(200);
-      const first = await call("POST", "/api/cam/jobs/store", viewer, { input: prep.data.input, result: await compute(prep.data.request) });
+      const first = await call("POST", "/api/cam/jobs/store", viewer, { input: prep.data.input, result: await compute(prep.data.request), engineVersion: VERSION });
       expect(first.status).toBe(201);
       expect(first.data.job.engine).toBe("browser");
 
@@ -233,7 +233,7 @@ describe("Windup CAM: browser mode", () => {
       expect(again.data.input.parts[0].partId).toBe(first.data.job.parts[0].partId);
       expect(again.data.request.parts[0].dxf).toBe(DXF); // read back from the store
       expect(again.data.request.user_name).toBe("Ada Admin");
-      const second = await call("POST", "/api/cam/jobs/store", admin, { input: again.data.input, result: await compute(again.data.request) });
+      const second = await call("POST", "/api/cam/jobs/store", admin, { input: again.data.input, result: await compute(again.data.request), engineVersion: VERSION });
       expect(second.status).toBe(201);
       expect(second.data.job.id).not.toBe(first.data.job.id);
       expect((await call("GET", "/api/cam/parts", admin)).data).toHaveLength(1);
@@ -241,7 +241,7 @@ describe("Windup CAM: browser mode", () => {
 
     it("hands the browser the render request for a stored job", async () => {
       const prep = await call("POST", "/api/cam/jobs/prepare", viewer, { parts: [{ name: "plate", dxf: DXF }] });
-      const job = (await call("POST", "/api/cam/jobs/store", viewer, { input: prep.data.input, result: await compute(prep.data.request) })).data.job;
+      const job = (await call("POST", "/api/cam/jobs/store", viewer, { input: prep.data.input, result: await compute(prep.data.request), engineVersion: VERSION })).data.job;
       const r = await call("GET", `/api/cam/jobs/${job.id}/render-request?views=diff,nonsense&program=all`, viewer);
       expect(r.status).toBe(200);
       expect(r.data.request.views).toEqual(["diff"]);
@@ -253,7 +253,7 @@ describe("Windup CAM: browser mode", () => {
 
     it("needs a staff session and the same origin", async () => {
       const prep = await call("POST", "/cam/x/prepare/job", viewer, jobForm(SPEC));
-      const body = { input: prep.data.input, result: await compute(prep.data.request) };
+      const body = { input: prep.data.input, result: await compute(prep.data.request), engineVersion: VERSION };
       for (const cookie of [null, student]) {
         expect((await call("POST", "/cam/x/store-job", cookie, body)).status).toBe(401);
         expect((await call("POST", "/api/cam/jobs/store", cookie, body)).status).toBe(401);
@@ -267,7 +267,7 @@ describe("Windup CAM: browser mode", () => {
   describe("what the browser sends back is checked", () => {
     let prep: any;
     let good: any;
-    const store = (result: unknown, input = prep.input) => call("POST", "/api/cam/jobs/store", admin, { input, result });
+    const store = (result: unknown, input = prep.input, engineVersion: string | undefined = VERSION) => call("POST", "/api/cam/jobs/store", admin, { input, result, engineVersion });
     beforeEach(async () => {
       prep = (await call("POST", "/api/cam/jobs/prepare", admin, { name: "plate", parts: [{ name: "plate", dxf: DXF }] })).data;
       good = await compute(prep.request);
@@ -316,6 +316,23 @@ describe("Windup CAM: browser mode", () => {
       expect((await store(good, splitPrep.input)).data.message).toMatch(/does not match the job/);
       expect((await store({ ...good, mode: "tube" })).data.message).toMatch(/does not match the job/);
       expect((await store({ ...good, parts: [good.parts[0], { ...good.parts[0], index: 1 }] })).data.message).toMatch(/more parts/);
+    });
+
+    it("refuses a result from an engine version that is no longer the published one", async () => {
+      // A tab opened before the engine was updated, and a page too old to say its version.
+      for (const version of ["0ldversion00", undefined]) {
+        const r = version ? await store(good, prep.input, version) : await call("POST", "/api/cam/jobs/store", admin, { input: prep.input, result: good });
+        expect(r.status).toBe(409);
+        expect(r.data.error).toBe("engine_changed");
+        expect(r.data.message).toMatch(/Reload the page/);
+      }
+      const old = await call("POST", "/cam/x/store-job", admin, { input: prep.input, result: good, engineVersion: "0ldversion00" });
+      expect(old.status).toBe(409);
+      expect(old.data).toMatchObject({ success: false });
+      expect((await call("GET", "/api/cam/jobs", admin)).data).toEqual([]);
+      // The current version is stored with the job.
+      const job = (await store(good)).data.job;
+      expect(job.settings.engine_version).toBe(VERSION);
     });
 
     it("the job itself is validated like any other", async () => {
@@ -377,7 +394,7 @@ describe("Windup CAM: browser mode", () => {
       expect((await run("cam_list_machines")).machines[0]).toMatchObject({ id: "omio_x8", outputUnits: "mm" });
 
       const prep = await call("POST", "/api/cam/jobs/prepare", viewer, { parts: [{ name: "plate", dxf: DXF }] });
-      const job = (await call("POST", "/api/cam/jobs/store", viewer, { input: prep.data.input, result: await compute(prep.data.request) })).data.job;
+      const job = (await call("POST", "/api/cam/jobs/store", viewer, { input: prep.data.input, result: await compute(prep.data.request), engineVersion: VERSION })).data.job;
       expect((await run("cam_list_jobs")).jobs[0].name).toBe("plate");
       expect((await run("cam_get_job", { jobId: job.id, includeGcode: true })).gcode[0].text).toContain("M30");
 
