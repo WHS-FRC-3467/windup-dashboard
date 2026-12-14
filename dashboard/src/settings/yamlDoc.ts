@@ -24,8 +24,27 @@ const isEmpty = (v: unknown) => v === undefined || v === null || v === "" || (Ar
 const scalarArray = (v: unknown) => Array.isArray(v) && v.every((x) => x === null || typeof x !== "object");
 const smallObjArray = (v: unknown) => Array.isArray(v) && v.every((x) => x && typeof x === "object" && Object.keys(x).length <= 2);
 
+/**
+ * Lists whose default in the config schema is not empty (src/config/schema.ts). Deleting the key
+ * would bring the default back, so an emptied list is written as `[]`: clearing "Slip reminders"
+ * must stop the reminders, not restore the two default ones.
+ */
+const KEEP_EMPTY: Path[] = [
+  ["event_types", "*", "permission_slip", "reminders"],
+  ["purchases", "accounts"],
+  ["purchases", "tags"],
+  ["purchases", "other_stores"],
+];
+const keepsEmpty = (path: Path) => KEEP_EMPTY.some((k) => k.length === path.length && k.every((seg, i) => seg === "*" || seg === path[i]));
+
 /** Set (or, for empty values, delete) a value at path, keeping the existing collection style. */
 export function setPath(doc: Document, path: Path, value: unknown): void {
+  if (Array.isArray(value) && value.length === 0 && keepsEmpty(path)) {
+    const node = doc.createNode([]) as any;
+    node.flow = true;
+    doc.setIn(path, node);
+    return;
+  }
   if (isEmpty(value)) {
     if (doc.hasIn(path)) doc.deleteIn(path);
     return;

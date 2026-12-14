@@ -22,6 +22,7 @@ import {
   type SessionRow,
 } from "../auth/session";
 import { randomId } from "../lib/crypto";
+import { sameOriginOnly } from "../api/http";
 import { formatShort } from "../lib/time";
 import { SCAN_COOKIE, TICKET_TTL_MS, makeQrToken, makeScanTicket, verifyQrToken, verifyScanTicket, type ScanTicket } from "./qr";
 import { checkinWindow, ensureSlackUser, recordCheckin } from "./record";
@@ -216,7 +217,7 @@ checkinRoutes.get("/auth/slack/callback", async (c) => {
 });
 
 /** POST /checkin/auth/logout */
-checkinRoutes.post("/auth/logout", async (c) => {
+checkinRoutes.post("/auth/logout", sameOriginOnly, async (c) => {
   await destroySession(c, "slack");
   return htmlResp(c, messagePage("👋", "Signed out", ["Scan the code on screen to sign in as yourself."]));
 });
@@ -234,6 +235,7 @@ checkinRoutes.post("/auth/logout", async (c) => {
  *             window: {opensAt, closesAt, lateAfter}, checkedInCount }
  */
 export const qrApiRoutes = new Hono<AppEnv>();
+qrApiRoutes.use("*", sameOriginOnly);
 qrApiRoutes.use("*", requireAdmin);
 
 async function displayResponse(c: Context<AppEnv>, isStart: boolean) {

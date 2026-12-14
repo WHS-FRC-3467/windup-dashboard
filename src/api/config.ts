@@ -101,7 +101,12 @@ configRoutes.post("/config", requireAdmin, async (c) => {
   }
 
   // People lists (emails) go to the private store; only the rest is stored and committed.
-  const { version, publicYaml } = await saveActiveConfig(c.env, yaml, user.email);
+  // The write re-checks the version, so two admins saving at the same moment can't both win.
+  const saved = await saveActiveConfig(c.env, yaml, user.email, { baseVersion });
+  if ("conflict" in saved) {
+    throw new ApiError(409, "conflict", "Someone else saved first; reload to see their changes, then make yours again.", { currentVersion: saved.currentVersion });
+  }
+  const { version, publicYaml } = saved;
   await audit(c.env, user.email, "config_save", { version, baseVersion });
 
   const commit = await commitConfig(c.env, cur.yaml, publicYaml, user.email);

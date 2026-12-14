@@ -62,6 +62,49 @@ describe("config loading", () => {
     expect((await getConfig(env)).timezone).toBe("America/Chicago");
   });
 
+  it("a deploy of an earlier dashboard save does not undo the save made after it", async () => {
+    const bundled = readFileSync(join(__dirname, "..", "config", "config.yaml"), "utf8");
+    const later = bundled.replace("timezone: America/New_York", "timezone: America/Chicago");
+    // Save A is what this deploy bundles; save B came a minute later and is the active config.
+    const setup = async (savedAgoMs: number) => {
+      const env = makeEnv();
+      clearConfigCache();
+      await getConfig(env);
+      const now = Date.now();
+      await env.DB.batch([
+        env.DB.prepare("INSERT INTO config_history (yaml, version, source, updated_by, updated_at) VALUES (?1, 2, 'dashboard', 'someone', ?2)").bind(bundled, now - savedAgoMs - 60_000),
+        env.DB.prepare("INSERT INTO config_history (yaml, version, source, updated_by, updated_at) VALUES (?1, 3, 'dashboard', 'someone', ?2)").bind(later, now - savedAgoMs),
+        env.DB.prepare("UPDATE config SET yaml = ?1, version = 3, updated_by = 'someone', updated_at = ?2, repo_hash = 'hash-before-save-a' WHERE id = 1").bind(later, now - savedAgoMs),
+      ]);
+      clearConfigCache();
+      return env;
+    };
+    const env = await setup(2 * 60_000);
+    expect((await getConfig(env)).timezone).toBe("America/Chicago");
+    const row = (await env.DB.prepare("SELECT version, repo_hash FROM config WHERE id = 1").first()) as any;
+    expect(row.version).toBe(3);
+    expect(row.repo_hash).not.toBe("hash-before-save-a"); // recorded, so it is not looked at again
+
+    // Hours later the same text in the repo is a deliberate revert, and the repo wins as before.
+    const env2 = await setup(3 * 3_600_000);
+    expect((await getConfig(env2)).timezone).toBe("America/New_York");
+    clearConfigCache();
+  });
+
+  it("refuses a save whose base version is no longer current, and writes nothing", async () => {
+    const env = makeEnv();
+    clearConfigCache();
+    await getConfig(env);
+    const bundled = readFileSync(join(__dirname, "..", "config", "config.yaml"), "utf8");
+    const first = await saveActiveConfig(env, bundled.replace("timezone: America/New_York", "timezone: America/Chicago"), "first-admin", { baseVersion: 1 });
+    expect(first).toMatchObject({ version: 2 });
+    const second = await saveActiveConfig(env, bundled.replace("timezone: America/New_York", "timezone: America/Denver"), "second-admin", { baseVersion: 1 });
+    expect(second).toEqual({ conflict: true, currentVersion: 2 });
+    expect((await getConfig(env)).timezone).toBe("America/Chicago");
+    expect(((await env.DB.prepare("SELECT COUNT(*) AS n FROM config_history WHERE source = 'dashboard'").first()) as any).n).toBe(1);
+    clearConfigCache();
+  });
+
   it("keeps the repo copy free of personal emails", () => {
     const bundled = readFileSync(join(__dirname, "..", "config", "config.yaml"), "utf8");
     // Calendar ids and calendar_edits.act_as (a shared team account, not a person) are fine.
