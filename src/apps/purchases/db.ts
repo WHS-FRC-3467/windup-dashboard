@@ -284,9 +284,12 @@ export async function ensureTag(env: Env, name: string, createdBy: string): Prom
 /** Tag ids from picked ids (must exist) plus new names (created). De-duplicated, at most 10. */
 export async function resolveTagIds(env: Env, createdBy: string, tagIds: number[] = [], newTags: string[] = []): Promise<number[]> {
   const ids = new Set<number>();
-  for (const id of tagIds.slice(0, 20)) {
-    const r = await env.DB.prepare("SELECT id FROM purchase_tags WHERE id = ?1").bind(id).first<{ id: number }>();
-    if (r) ids.add(r.id);
+  const picked = tagIds.slice(0, 20);
+  if (picked.length) {
+    // One read for all of them (each D1 call counts toward the request's 50 subrequests).
+    const { results } = await env.DB.prepare("SELECT id FROM purchase_tags WHERE id IN (SELECT value FROM json_each(?1))").bind(JSON.stringify(picked)).all<{ id: number }>();
+    const found = new Set(results.map((r) => r.id));
+    for (const id of picked) if (found.has(id)) ids.add(id);
   }
   for (const n of newTags.slice(0, 10)) {
     const t = await ensureTag(env, n, createdBy);

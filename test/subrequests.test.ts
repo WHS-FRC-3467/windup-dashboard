@@ -427,6 +427,22 @@ describe("Purchases cron jobs", () => {
     expect(left).toEqual(["backing-off.test", "used-recently.test", "used-today.test"]);
   });
 
+  it("a short wait that times out does not lock the vendor; a patient one does", async () => {
+    const env = makeEnv();
+    const cfg = testConfig();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw Object.assign(new Error("timed out"), { name: "TimeoutError" });
+      }),
+    );
+    const until = async () => ((await env.DB.prepare("SELECT breaker_until FROM purchase_fetch_guard WHERE host = 'wcproducts.com'").first()) as any)?.breaker_until ?? 0;
+    await expect(vendorFetch(env, cfg, "https://wcproducts.com/a", { expect: "json", timeoutMs: 2500 })).rejects.toThrow(/timeout/);
+    expect(await until()).toBe(0);
+    await expect(vendorFetch(env, cfg, "https://wcproducts.com/b", { expect: "json" })).rejects.toThrow(/timeout/);
+    expect(await until()).toBeGreaterThan(Date.now());
+  });
+
   it("a fetch resets the breaker level only when there is one to reset", async () => {
     const env = makeEnv();
     vi.stubGlobal("fetch", vi.fn(async () => json({ ok: true })));

@@ -151,7 +151,7 @@ function ApprovalCard({ r, meta, onChange, flash }: { r: RequestDto; meta: Purch
             onClick={() =>
               run(
                 `${API}/requests/${encodeURIComponent(r.id)}/decide`,
-                edits.items.length ? { decision: "approve", items: edits.items } : { decision: "approve" },
+                { decision: "approve", seen: pending.map((i) => i.id), ...(edits.items.length ? { items: edits.items } : {}) },
                 "Approved all items.",
               )
             }
