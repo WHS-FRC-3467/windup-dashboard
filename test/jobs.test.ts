@@ -21,7 +21,8 @@ vi.mock("../src/slips/index", () => ({
 import { publishEvent, refreshEventMessage, announceCancellation } from "../src/slack/publish";
 import { runRsvpReminders, refreshRoster } from "../src/slack/jobs";
 import { runSlipReminders } from "../src/slips/index";
-import { syncCalendars } from "../src/jobs/sync";
+import { syncCalendars, MAX_CANCEL_PER_TICK } from "../src/jobs/sync";
+import { SlackApiError } from "../src/slack/api";
 import { publishDueEvents } from "../src/jobs/publish";
 import { runScheduledJobs, refreshLockedPosts } from "../src/jobs/index";
 import { previewMatches } from "../src/jobs/preview";
@@ -123,6 +124,46 @@ describe("calendar sync", () => {
     expect((await row(env, "m1")).status).toBe("cancelled");
     expect(announceCancellation).toHaveBeenCalledTimes(1);
     expect(announceCancellation).toHaveBeenCalledWith(env, id);
+  });
+
+  it("an event that has started is never cancelled or deleted by the calendar", async () => {
+    // Yesterday's published meeting and an unpublished one, both deleted from the calendar afterwards.
+    await insertEvent(env, { gcal_event_id: "past1", start_at: t("2026-11-03T23:00:00Z"), end_at: t("2026-11-04T01:00:00Z"), published_at: 1 });
+    await insertEvent(env, { gcal_event_id: "past2", start_at: t("2026-11-04T15:00:00Z"), end_at: t("2026-11-04T19:00:00Z") });
+    calendarItems = [
+      { id: "past1", status: "cancelled" },
+      { id: "past2", status: "cancelled" },
+    ];
+    const s = await syncCalendars(env, cfg, NOW);
+    expect(s).toMatchObject({ cancelled: 0, deleted: 0 });
+    expect((await row(env, "past1")).status).toBe("scheduled");
+    expect(await row(env, "past2")).not.toBeNull();
+    expect(announceCancellation).not.toHaveBeenCalled();
+  });
+
+  it("a cancellation whose announcement fails is tried again on the next tick", async () => {
+    await insertEvent(env, { gcal_event_id: "m1", start_at: t("2026-11-10T23:00:00Z"), end_at: t("2026-11-11T01:00:00Z"), published_at: 1 });
+    calendarItems = [{ id: "m1", status: "cancelled" }];
+    vi.mocked(announceCancellation).mockRejectedValueOnce(new Error("too many subrequests"));
+    const s1 = await syncCalendars(env, cfg, NOW);
+    expect(s1.cancelled).toBe(0);
+    expect((await row(env, "m1")).status).toBe("scheduled");
+    const s2 = await syncCalendars(env, cfg, NOW);
+    expect(s2.cancelled).toBe(1);
+    expect((await row(env, "m1")).status).toBe("cancelled");
+    expect(announceCancellation).toHaveBeenCalledTimes(2);
+  });
+
+  it("cancels at most MAX_CANCEL_PER_TICK published events a tick and the rest on the next", async () => {
+    const n = MAX_CANCEL_PER_TICK + 2;
+    for (let i = 0; i < n; i++) {
+      await insertEvent(env, { gcal_event_id: `c${i}`, start_at: t("2026-11-10T23:00:00Z") + i * 86_400_000, end_at: t("2026-11-11T01:00:00Z") + i * 86_400_000, published_at: 1 });
+    }
+    calendarItems = Array.from({ length: n }, (_, i) => ({ id: `c${i}`, status: "cancelled" }));
+    expect((await syncCalendars(env, cfg, NOW)).cancelled).toBe(MAX_CANCEL_PER_TICK);
+    expect((await syncCalendars(env, cfg, NOW)).cancelled).toBe(2);
+    expect(announceCancellation).toHaveBeenCalledTimes(n);
+    expect((await syncCalendars(env, cfg, NOW)).cancelled).toBe(0);
   });
 
   it("cancelled unpublished event row is deleted", async () => {
@@ -260,6 +301,23 @@ describe("publish step", () => {
     await publishDueEvents(env, cfg, at("2026-11-08T23:10:00Z"));
     expect(await published()).toEqual(["bad", "good"]);
     expect(await env.DB.prepare("SELECT 1 AS x FROM job_runs WHERE job='weekly:meeting' AND run_key='2026-11-08'").first()).not.toBeNull();
+  });
+
+  it("a type whose channel is gone fails once a tick and does not hold back other types", async () => {
+    const r = parseConfigYaml(TEST_CONFIG_YAML);
+    if (!r.ok) throw new Error(r.errors.join());
+    const other = r.config.event_types.find((x) => x.id !== "meeting" && x.publish.mode === "lead_time")!;
+    for (let i = 0; i < 5; i++) await meetingAt(`m${i}`, `2026-11-1${i}T23:00:00Z`);
+    const soon = t("2026-11-12T14:00:00Z");
+    const good = await insertEvent(env, { gcal_event_id: "other", type_id: other.id, start_at: soon, end_at: soon + 7_200_000 });
+    const ok = vi.mocked(publishEvent).getMockImplementation()!;
+    vi.mocked(publishEvent).mockImplementation(async (e: any, id: string) => {
+      if (id !== good) throw new SlackApiError("chat.postMessage", "is_archived", {});
+      return ok(e, id);
+    });
+    const s = await publishDueEvents(env, r.config, at("2026-11-08T23:05:00Z"));
+    expect(s).toMatchObject({ published: 1, failed: 1 });
+    expect(await published()).toEqual(["other"]);
   });
 
   it("weekly: a run missed by more than a day still posts events that haven't started", async () => {

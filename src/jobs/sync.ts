@@ -19,6 +19,10 @@
  *    Events of a type starting on a blacked-out local date: unpublished ->
  *    not inserted / row deleted; published -> status='cancelled', change_note=<reason>,
  *    announceCancellation once. Removing the blackout reinstates the published event.
+ *  - Events that have already started are never cancelled or deleted from here: their check-ins
+ *    and hours are history, whatever happens to the calendar entry afterwards.
+ *  - At most MAX_CANCEL_PER_TICK published events are cancelled per run (the rest on the next
+ *    ticks), and a cancellation whose announcement throws goes back to scheduled to be retried.
  *  - Events an admin cancelled on the dashboard (cancelled_by set, src/slack/cancel.ts) are
  *    skipped entirely: the calendar never reinstates or edits them until an admin reinstates.
  */
@@ -102,7 +106,20 @@ async function deleteRow(env: Env, id: string): Promise<void> {
   await env.DB.prepare("DELETE FROM events WHERE id = ?1").bind(id).run();
 }
 
+/**
+ * Cancelling a published event costs about eight subrequests (the post update, the responses,
+ * the queued DMs) and a run may make 50 in all on the free plan. The rest stay scheduled and are
+ * cancelled on the next ticks, so a blackout over many events can't cut the run off part-way.
+ */
+export const MAX_CANCEL_PER_TICK = 3;
+
+/** True if this row was left for the next tick (it stays scheduled). */
+function cancelDeferred(s: SyncSummary): boolean {
+  return s.cancelled >= MAX_CANCEL_PER_TICK;
+}
+
 async function cancelPublished(env: Env, row: EventRow, now: number, s: SyncSummary, reason?: string): Promise<void> {
+  if (cancelDeferred(s)) return;
   if (reason !== undefined) {
     await env.DB.prepare("UPDATE events SET status = 'cancelled', change_note = ?3, updated_at = ?2 WHERE id = ?1").bind(row.id, now, reason).run();
   } else {
@@ -112,7 +129,16 @@ async function cancelPublished(env: Env, row: EventRow, now: number, s: SyncSumm
   try {
     await announceCancellation(env, row.id);
   } catch (e) {
-    console.error(`announceCancellation failed for ${row.id}`, e);
+    // announceCancellation only throws before any DM is queued, so the cancellation can be
+    // tried again in full: put the row back to scheduled and let the next tick cancel it.
+    // (Left cancelled, the post would keep its buttons and nobody would ever be told.)
+    console.error(`announceCancellation failed for ${row.id}; will retry next tick`, e);
+    try {
+      await env.DB.prepare("UPDATE events SET status = 'scheduled', updated_at = ?2 WHERE id = ?1 AND status = 'cancelled' AND cancelled_by IS NULL").bind(row.id, now).run();
+      s.cancelled--;
+    } catch (e2) {
+      console.error(`could not put ${row.id} back to scheduled`, e2);
+    }
   }
 }
 
@@ -130,10 +156,14 @@ async function syncOne(
   if (row?.cancelled_by) return;
 
   const published = !!row?.published_at;
+  // An event that has started is history: people checked in and earned hours. Deleting it from
+  // the calendar afterwards, or adding a blackout over it, must not cancel it (which drops the
+  // hours and DMs everyone "cancelled") or delete it (which deletes the check-ins).
+  const started = !!row && row.start_at <= now;
 
   // Blackout entries are never events themselves; treat an existing row for one as cancelled.
   if (ev.status === "cancelled" || isBlackoutEntry(cfg, ev)) {
-    if (!row || row.status === "cancelled") return;
+    if (!row || row.status === "cancelled" || started) return;
     if (published) await cancelPublished(env, row, now, s);
     else {
       await deleteRow(env, row.id);
@@ -150,13 +180,13 @@ async function syncOne(
   const bo = effTypeId ? blackoutFor(blackouts, effTypeId, ev.start, cfg.timezone) : null;
   if (bo) {
     s.blackedOut++;
-    if (!row) return;
+    if (!row || started) return;
     if (!published) {
       await deleteRow(env, row.id);
       s.deleted++;
       return;
     }
-    if (row.status === "cancelled") return;
+    if (row.status === "cancelled" || cancelDeferred(s)) return;
     await env.DB.prepare(
       `UPDATE events SET title = ?2, description = ?3, location = ?4, start_at = ?5, end_at = ?6, all_day = ?7, html_link = ?8, updated_at = ?9 WHERE id = ?1`,
     )
@@ -181,6 +211,7 @@ async function syncOne(
 
   if (!published) {
     if (!type) {
+      if (started) return;
       await deleteRow(env, row.id);
       s.deleted++;
       return;

@@ -242,9 +242,23 @@ export async function syncTransport(env: Env, cfg: AppConfig, now: number): Prom
       continue;
     }
     const seen = new Set<string>();
+    // One read per table for the whole calendar, not one per calendar event: every D1 call
+    // counts toward the 50 subrequests a run may make, and a calendar has dozens of entries.
+    const [trackedRows, linkedRows, shuttleRows] = await Promise.all([
+      env.DB.prepare("SELECT * FROM transport_events WHERE calendar_id = ?1").bind(cal).all<TEventRow>(),
+      env.DB.prepare("SELECT id, status, gcal_event_id FROM events WHERE calendar_id = ?1").bind(cal).all<{ id: string; status: string; gcal_event_id: string }>(),
+      env.DB.prepare(
+        "SELECT DISTINCT v.tevent_id FROM transport_vehicles v JOIN transport_events t ON t.id = v.tevent_id WHERE t.calendar_id = ?1 AND v.kind = 'shuttle'",
+      )
+        .bind(cal)
+        .all<{ tevent_id: string }>(),
+    ]);
+    const trackedByGcal = new Map(trackedRows.results.map((r) => [r.gcal_event_id, r]));
+    const linkedByGcal = new Map(linkedRows.results.map((r) => [r.gcal_event_id, { id: r.id, status: r.status }]));
+    const hasShuttles = new Set(shuttleRows.results.map((r) => r.tevent_id));
     for (const ce of events) {
       if (isBlackoutEntry(cfg, ce)) continue;
-      const existing = await env.DB.prepare("SELECT * FROM transport_events WHERE calendar_id = ?1 AND gcal_event_id = ?2").bind(cal, ce.id).first<TEventRow>();
+      const existing = trackedByGcal.get(ce.id) ?? null;
       if (ce.status === "cancelled") {
         if (existing && existing.status !== "cancelled") {
           await cancelTEvent(env, cfg, existing, now);
@@ -255,9 +269,7 @@ export async function syncTransport(env: Env, cfg: AppConfig, now: number): Prom
       }
       const rule = matchRule(cfg, ce);
       if (!rule && !existing) continue;
-      const linked = await env.DB.prepare("SELECT id, status FROM events WHERE calendar_id = ?1 AND gcal_event_id = ?2")
-        .bind(cal, ce.id)
-        .first<{ id: string; status: string }>();
+      const linked = linkedByGcal.get(ce.id) ?? null;
 
       if (!existing) {
         const row = await insertTEvent(env, ce, rule!.id, linked, now);
@@ -300,7 +312,9 @@ export async function syncTransport(env: Env, cfg: AppConfig, now: number): Prom
         continue;
       }
       if (!changed) {
-        if (existing.status !== "cancelled") await syncShuttles(env, cfg, existing, now);
+        // Nothing changed: the shuttles need a look only if the rule runs one or the event has any.
+        const shuttleRule = !!ruleOf(cfg, existing)?.daily_shuttle?.enabled;
+        if (existing.status !== "cancelled" && (shuttleRule || hasShuttles.has(existing.id))) await syncShuttles(env, cfg, existing, now);
         continue;
       }
       await env.DB.prepare(

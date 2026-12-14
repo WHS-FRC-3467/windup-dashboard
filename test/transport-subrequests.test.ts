@@ -172,3 +172,48 @@ describe("Transport message jobs and the subrequest limit (#36)", () => {
     expect(two.slack + eight.slack).toBe(0);
   });
 });
+
+/** The calendar sync reads each table once per calendar, however many entries the calendar has. */
+describe("transport sync subrequests", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  async function syncCost(entries: number) {
+    const env: any = makeEnv();
+    await seedConfig(env, YAML);
+    const now = Date.now();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        json({
+          items: Array.from({ length: entries }, (_, i) => ({
+            id: `e${i}`,
+            status: "confirmed",
+            // One competition; the rest are ordinary meetings no rule matches.
+            summary: i === 0 ? "District Competition" : `Build meeting ${i}`,
+            start: { dateTime: new Date(now + 10 * DAY + i * HOUR).toISOString() },
+            end: { dateTime: new Date(now + 10 * DAY + (i + 2) * HOUR).toISOString() },
+          })),
+        }),
+      ),
+    );
+    const cfg = await getConfig(env);
+    await syncTransport(env, cfg, now);
+    const real = env.DB;
+    const c = counting(env);
+    try {
+      // A second sync with nothing changed: the steady state of every tick.
+      const s = await syncTransport(env, cfg, now);
+      expect(s).toMatchObject({ created: 0, updated: 0, cancelled: 0 });
+    } finally {
+      env.DB = real;
+    }
+    return c.d1;
+  }
+
+  it("costs the same for 60 calendar entries as for 3", async () => {
+    const small = await syncCost(3);
+    const large = await syncCost(60);
+    expect(large).toBe(small);
+    expect(large).toBeLessThanOrEqual(8);
+  });
+});
