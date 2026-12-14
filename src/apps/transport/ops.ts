@@ -166,6 +166,23 @@ const UPSERT = `ON CONFLICT (tevent_id, user_id, leg) DO UPDATE SET mode = exclu
       THEN transport_signups.waitlisted_at ELSE excluded.waitlisted_at END`;
 
 /** Set a student's answer for one leg. With `input.waitlist`, a full vehicle puts the student on its waiting list. */
+/**
+ * A student who is driving other people can't walk away from the car by changing their own
+ * ride: the car would stay open with them named as its driver and the riders still in it, and
+ * nobody would be told. They cancel or change the car first (which tells the riders). Staff may.
+ * `keepVehicleId`: the vehicle the new sign-up stays in, if any.
+ */
+async function assertNotLeavingRiders(env: Env, ev: TEventRow, userId: string, leg: Leg, actor: Actor, keepVehicleId: number | null): Promise<void> {
+  if (actor.staff) return;
+  const [vs, ss] = await Promise.all([vehiclesOf(env, ev.id), signupsOf(env, ev.id)]);
+  for (const v of vs) {
+    if (v.kind !== "car" || v.driver_user_id !== userId || v.status === "cancelled" || !legCovers(v.leg, leg) || v.id === keepVehicleId) continue;
+    if (ss.some((s) => s.vehicle_id === v.id && s.leg === leg && s.user_id !== userId)) {
+      throw new ApiError(409, "driving_riders", `People are signed up to ride in ${v.label}. Cancel or change your car first, so they are told.`);
+    }
+  }
+}
+
 export async function setSignup(
   env: Env,
   cfg: AppConfig,
@@ -207,6 +224,8 @@ export async function setSignup(
       if (mode === "student_driver" && vehicle.driver_user_id !== userId) throw new ApiError(400, "bad_request", "You can only drive your own car.");
     }
   }
+
+  await assertNotLeavingRiders(env, ev, userId, leg, actor, mode === "student_driver" ? (vehicle?.id ?? null) : null);
 
   const previous = await getSignup(env, ev.id, userId, leg);
   const keepApproval = previous && previous.mode === mode && previous.approved_at !== null;
@@ -302,6 +321,7 @@ export async function removeSignups(
 export async function clearSignup(env: Env, cfg: AppConfig, ev: TEventRow, userId: string, leg: Leg, actor: Actor, now = Date.now()): Promise<{ rows: SignupRow[]; promoted: Promoted[] }> {
   assertOpenEvent(ev);
   assertStudentMayChange(cfg, ev, actor, now);
+  await assertNotLeavingRiders(env, ev, userId, leg, actor, null);
   return removeSignups(env, ev, userId, actor, leg, now, "signup_cleared");
 }
 

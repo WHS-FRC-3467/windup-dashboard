@@ -210,7 +210,9 @@ parentPages.get("/:token", async (c) => {
   const link = await c.env.DB.prepare("SELECT * FROM parent_links WHERE token_hash = ?1").bind(hash).first<ParentLinkRow>();
   if (!link || link.revoked_at !== null) return notFoundPage();
   const ev = await getTEvent(c.env, link.tevent_id);
-  if (!ev) return notFoundPage();
+  // Transport switched off for the event: students were told it isn't being organized, so the
+  // parent page stops showing names and phone numbers too (it works again if it is switched on).
+  if (!ev || !ev.enabled) return notFoundPage();
   const cfg = await getConfig(c.env);
   const now = Date.now();
   if (now > parentLinkExpiry(cfg, ev)) return notFoundPage();
