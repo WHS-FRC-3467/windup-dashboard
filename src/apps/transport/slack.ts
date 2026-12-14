@@ -7,6 +7,7 @@ import { DateTime } from "luxon";
 import type { Env } from "../../env";
 import type { AppConfig, TransportMode } from "../../config/schema";
 import { resolveRole } from "../../auth/roles";
+import { staffEmailForSlack } from "../../auth/staffSlack";
 import { getConfig } from "../../config/load";
 import { ApiError } from "../../api/http";
 import { SlackClient, type Block } from "../../slack/api";
@@ -215,16 +216,19 @@ const offerAction =
 const chaperoneAction: SlackActionHandler = async ({ env, action, userId }) => {
   const cfg = await getConfig(env);
   const u = await slackUserRow(env, userId);
-  if (!u?.email || !(await resolveRole(env, cfg, u.email))) {
+  // The clicker's staff email by the same rules that chose who got the alert (their Connect Slack
+  // link first, then the roster email), never the Slack profile email on its own.
+  const email = await staffEmailForSlack(env, userId);
+  if (!u || !email || !(await resolveRole(env, cfg, email))) {
     await dm(env, userId, "Only mentors with dashboard access can chaperone. Ask an admin to add you.");
     return;
   }
   const v = await getVehicle(env, Number(action.value));
   const ev = v ? await getTEvent(env, v.tevent_id) : null;
   if (!v || !ev) return void (await dm(env, userId, "That bus doesn't exist any more."));
-  const profile = await env.DB.prepare("SELECT name, phone FROM mentor_profiles WHERE email = ?1").bind(u.email.toLowerCase()).first<{ name: string | null; phone: string | null }>();
+  const profile = await env.DB.prepare("SELECT name, phone FROM mentor_profiles WHERE email = ?1").bind(email).first<{ name: string | null; phone: string | null }>();
   try {
-    await addChaperone(env, cfg, v, { email: u.email, name: profile?.name ?? (u.real_name || u.display_name || u.name), phone: profile?.phone ?? null }, { id: u.email, staff: true });
+    await addChaperone(env, cfg, v, { email, name: profile?.name ?? (u.real_name || u.display_name || u.name), phone: profile?.phone ?? null }, { id: email, staff: true });
     await dm(
       env,
       userId,

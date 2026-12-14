@@ -198,7 +198,8 @@ export function vehicleDto(cfg: AppConfig, d: EventData, v: VehicleRow, viewer?:
     .filter((c) => c.vehicle_id === v.id)
     .map((c) => {
       const p = d.profiles.get(c.person.toLowerCase());
-      return { email: c.person, name: c.name ?? p?.name ?? null, phone: c.phone ?? p?.phone ?? null };
+      // Students get a chaperone's name and phone, never the email (the page falls back to "Mentor").
+      return { email: viewer ? "" : c.person, name: c.name ?? p?.name ?? (viewer ? "Mentor" : null), phone: c.phone ?? p?.phone ?? null };
     });
   const shuttleLeft = v.kind === "shuttle" ? shuttleSeatsLeft(d, v) : 0;
   const dto: VehicleDto = {
@@ -410,10 +411,14 @@ export function myEvent(cfg: AppConfig, d: EventData, userId: string, now = Date
   for (const leg of LEGS) {
     const s = d.signups.find((x) => x.user_id === userId && x.leg === leg) ?? null;
     const v = s?.vehicle_id ? d.vehicles.find((x) => x.id === s.vehicle_id) : undefined;
+    let dto = v ? vehicleDto(cfg, d, v, userId) : null;
+    // On the waiting list they are not in the vehicle yet: they see when and where it leaves,
+    // but not who is riding or the driver's phone number until a seat is theirs.
+    if (dto && s && !isSeated(s)) dto = { ...dto, riders: { to: [], from: [] }, driverPhone: null };
     rides[leg] = {
       leg,
       signup: s ? signupDto(s, d) : null,
-      vehicle: v ? vehicleDto(cfg, d, v, userId) : null,
+      vehicle: dto,
       options: vehicleOptions(cfg, d, leg, { currentId: s?.vehicle_id ?? null, includeFull: true, myPickup }),
     };
   }

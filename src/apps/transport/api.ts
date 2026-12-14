@@ -444,7 +444,8 @@ transportApi.patch("/vehicles/:vid", async (c) => {
   // The edit form sends the vehicle's own kind back, "shuttle" included (updateVehicle refuses a change to or from a shuttle).
   const body = await jsonBody(c, VehicleInputZ.partial().extend({ kind: z.enum(["bus", "car", "shuttle"]).optional() }));
   const { dropped, promoted } = await updateVehicle(c.env, v, body, s.actor);
-  await audit(c.env, s.email, "transport_vehicle_update", { vehicleId: v.id, ...body });
+  // Which fields changed, not their values: the body can hold a driver's name and phone number.
+  await audit(c.env, s.email, "transport_vehicle_update", { vehicleId: v.id, fields: Object.keys(body) });
   const after = (await getVehicle(c.env, v.id))!;
   const timesChanged =
     after.depart_at !== v.depart_at || after.return_at !== v.return_at || after.depart_location !== v.depart_location || after.driver_name !== v.driver_name || after.driver_phone !== v.driver_phone;

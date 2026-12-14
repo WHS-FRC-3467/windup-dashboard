@@ -184,7 +184,7 @@ export const TransportConfig = z.object({
   send_messages: z.boolean().default(false),
   /** Emails (Google sign-in) of people who may manage transport without being admins. */
   coordinators: z.array(z.string().email()).default([]),
-  pickup_locations: z.array(z.object({ id: Id, name: z.string().min(1), map_url: z.string().url().optional() })).default([]),
+  pickup_locations: z.array(z.object({ id: Id, name: z.string().min(1), map_url: z.string().url().regex(/^https?:\/\//i, "must be an http(s) link").optional() })).default([]),
   bus_templates: z.array(BusTemplate).default([]),
   parent_view: z
     .object({

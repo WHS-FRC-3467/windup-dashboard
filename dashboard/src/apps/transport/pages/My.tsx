@@ -182,9 +182,9 @@ function LegCard(props: { e: MyTransportEvent; leg: Leg; ride: MyRide | undefine
                     {v.chaperones.length === 0 ? (
                       <span className="muted">Not assigned yet</span>
                     ) : (
-                      v.chaperones.map((c) => (
-                        <span key={c.email} className="block">
-                          {c.name ?? c.email} <PhoneLink phone={c.phone} />
+                      v.chaperones.map((c, n) => (
+                        <span key={n} className="block">
+                          {c.name ?? "Mentor"} <PhoneLink phone={c.phone} />
                         </span>
                       ))
                     )}

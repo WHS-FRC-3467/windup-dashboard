@@ -152,3 +152,22 @@ export async function listStaffSlackLinks(env: Env): Promise<StaffSlackLinkRow[]
   const { results } = await env.DB.prepare("SELECT * FROM staff_slack_links ORDER BY email LIMIT 500").all<StaffSlackLinkRow>();
   return results;
 }
+
+/**
+ * The other direction: the staff sign-in email behind a Slack account, by the same rules. Their
+ * link if the account is linked; otherwise the account's roster email, when that email resolves
+ * back to this very account (so an email that is linked to another Slack account, or shared by
+ * two roster accounts, is not taken). Null when the account belongs to no one we can name. The
+ * caller still checks the email's role.
+ */
+export async function staffEmailForSlack(env: Env, slackUserId: string): Promise<string | null> {
+  const row = await env.DB.prepare(
+    `SELECT (SELECT email FROM staff_slack_links WHERE slack_user_id = ?1 LIMIT 1) AS linked,
+            (SELECT lower(email) FROM slack_users WHERE user_id = ?1 AND deleted = 0 AND is_bot = 0) AS roster`,
+  )
+    .bind(slackUserId)
+    .first<{ linked: string | null; roster: string | null }>();
+  if (row?.linked) return norm(row.linked);
+  if (!row?.roster) return null;
+  return (await staffSlackId(env, row.roster)) === slackUserId ? norm(row.roster) : null;
+}

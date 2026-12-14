@@ -25,6 +25,7 @@ vi.mock("../src/slack/outbox", async (orig) => {
 });
 
 import { transportApp } from "../src/apps/transport/index";
+import { staffEmailForSlack } from "../src/auth/staffSlack";
 import { syncTransport } from "../src/apps/transport/sync";
 import { onRsvpChange, runChaperoneCheck } from "../src/apps/transport/jobs";
 import { slackViews } from "../src/apps/transport/slack";
@@ -380,5 +381,63 @@ describe("Windup Transport review fixes (#46)", () => {
     expect(html).toContain("Signature");
     expect(html).not.toContain("<script");
     expect((await call("GET", `/api/transport/events/${id}/manifest.html`, await session("slack", "U1"))).status).toBeGreaterThanOrEqual(401);
+  });
+
+  it("a student driver can't change or clear their own ride while people ride in their car", async () => {
+    const c1 = await session("slack", "U1");
+    const offered = await call("POST", `/api/transport/my/${id}/offer`, c1, { leg: "to", driverKind: "student", driverPhone: "207-555-0101", capacity: 3 });
+    expect(offered.status).toBe(200);
+    const car = (await env.DB.prepare("SELECT * FROM transport_vehicles WHERE offered_by = 'U1'").first()) as any;
+    expect(car.driver_user_id).toBe("U1");
+    await env.DB.prepare("UPDATE transport_vehicles SET status = 'open' WHERE id = ?1").bind(car.id).run();
+    const b = await bus();
+
+    // Nobody in the car yet: the driver may still change their mind.
+    expect((await call("PUT", `/api/transport/my/${id}/to`, c1, { mode: "team_bus", vehicleId: b.id })).status).toBe(200);
+    expect((await call("PUT", `/api/transport/my/${id}/to`, c1, { mode: "student_driver", vehicleId: car.id })).status).toBe(200);
+
+    // U2 rides with them: now the driver's own ride is fixed until the car is cancelled or changed.
+    await env.DB.prepare(
+      "INSERT INTO transport_signups (tevent_id, user_id, leg, mode, vehicle_id, approved_at, created_at, updated_at) VALUES (?1, 'U2', 'to', 'carpool', ?2, ?3, ?3, ?3)",
+    )
+      .bind(id, car.id, Date.now())
+      .run();
+    const swap = await call("PUT", `/api/transport/my/${id}/to`, c1, { mode: "team_bus", vehicleId: b.id });
+    expect(swap.status).toBe(409);
+    expect(((await swap.json()) as any).error).toBe("driving_riders");
+    expect((await call("DELETE", `/api/transport/my/${id}/to`, c1)).status).toBe(409);
+    expect((await signup("U1", "to")).vehicle_id).toBe(car.id);
+    // Re-saving the ride they already have is fine, and so is cancelling the car (riders are told).
+    expect((await call("PUT", `/api/transport/my/${id}/to`, c1, { mode: "student_driver", vehicleId: car.id })).status).toBe(200);
+    expect((await call("DELETE", `/api/transport/my/${id}/offer/${car.id}`, c1)).status).toBe(200);
+  });
+
+  it("the staff email behind a Slack account: the Connect Slack link first, then an unambiguous roster email", async () => {
+    const staff = cfg.access.admins[0];
+    // UMENTOR's roster email is the admin's sign-in email.
+    expect(await staffEmailForSlack(env, "UMENTOR")).toBe(staff);
+    expect(await staffEmailForSlack(env, "U1")).toBeNull();
+    // The admin connects a different Slack account: that one is theirs now, and the roster match is not.
+    await env.DB.prepare("INSERT INTO staff_slack_links (email, slack_user_id, method, linked_by, linked_at) VALUES (?1, 'U4', 'slack_signin', ?1, ?2)").bind(staff, Date.now()).run();
+    expect(await staffEmailForSlack(env, "U4")).toBe(staff);
+    expect(await staffEmailForSlack(env, "UMENTOR")).toBeNull();
+  });
+
+  it("a student sees chaperones by name only, and no riders or driver phone while on the waiting list", async () => {
+    const b = await bus();
+    await env.DB.prepare("UPDATE transport_vehicles SET capacity = 1 WHERE id = ?1").bind(b.id).run();
+    expect((await call("POST", `/api/transport/vehicles/${b.id}/chaperones`, await admin(), {})).status).toBeLessThan(300);
+    const c = Object.fromEntries(await Promise.all(["U1", "U2"].map(async (u) => [u, await session("slack", u)])));
+    await call("PUT", `/api/transport/my/${id}/to`, c.U1, { mode: "team_bus", vehicleId: b.id });
+    await call("PUT", `/api/transport/my/${id}/to`, c.U2, { mode: "team_bus", vehicleId: b.id, waitlist: true });
+    const mine = async (cookie: string) => ((await (await call("GET", "/api/transport/my", cookie)).json()) as any);
+    const seated = JSON.stringify(await mine(c.U1));
+    expect(seated).not.toContain(cfg.access.admins[0]);
+    const waiting = await mine(c.U2);
+    const ride = waiting.events.find((e: any) => e.event.id === id).rides.to;
+    expect(ride.signup.waitlisted).toBe(true);
+    expect(ride.vehicle.label).toBe(b.label);
+    expect(ride.vehicle.riders).toEqual({ to: [], from: [] });
+    expect(ride.vehicle.driverPhone).toBeNull();
   });
 });
