@@ -50,6 +50,8 @@ export const DecideAllZ = z.object({
     .array(z.object({ id: z.string().min(1).max(40), qty: z.number().int().min(1).max(10_000) }))
     .max(50)
     .optional(),
+  /** Ids of the pending items the admin was shown: the decision is refused if they changed since. */
+  seen: z.array(z.string().min(1).max(40)).max(200).optional(),
 });
 
 export const AccountZ = z

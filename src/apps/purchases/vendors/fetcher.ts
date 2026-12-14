@@ -114,6 +114,10 @@ export function looksLikeChallenge(contentType: string, body: string, expect: "j
   return /captcha|cf-challenge|challenge-platform|Attention Required|are you a robot|px-captcha/i.test(body.slice(0, 20_000));
 }
 
+const DEFAULT_TIMEOUT_MS = 10_000;
+/** A timeout after waiting at least this long counts against the vendor (trips the breaker). */
+const PATIENT_TIMEOUT_MS = 5_000;
+
 export interface VendorFetchOptions {
   method?: "GET" | "POST";
   body?: string;
@@ -139,11 +143,15 @@ export async function vendorFetch(env: Env, cfg: AppConfig | undefined, url: str
       body: opts.body,
       redirect: "manual",
       headers: { "User-Agent": USER_AGENT, Accept: opts.expect === "json" ? "application/json" : "text/html", ...opts.headers },
-      signal: AbortSignal.timeout(opts.timeoutMs ?? 10_000),
+      signal: AbortSignal.timeout(opts.timeoutMs ?? DEFAULT_TIMEOUT_MS),
     });
   } catch (e) {
-    const why = (e as Error)?.name === "TimeoutError" ? "timeout" : `network error: ${(e as Error)?.message ?? e}`;
-    await tripBreaker(env, host, why, null, now);
+    const timedOut = (e as Error)?.name === "TimeoutError";
+    const why = timedOut ? "timeout" : `network error: ${(e as Error)?.message ?? e}`;
+    // A caller that can only wait a moment (the Slack modal has 3 seconds to answer) gives up on
+    // a store that is merely slow. That is not a sign the store wants us to stop, so it doesn't
+    // lock everyone out of the vendor; a timeout after a patient wait (5 seconds or more) still does.
+    if (!timedOut || (opts.timeoutMs ?? DEFAULT_TIMEOUT_MS) >= PATIENT_TIMEOUT_MS) await tripBreaker(env, host, why, null, now);
     throw new VendorError(host, 0, why);
   }
   const contentType = res.headers.get("content-type") ?? "";

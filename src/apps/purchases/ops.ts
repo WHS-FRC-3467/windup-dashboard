@@ -84,7 +84,15 @@ interface CleanItem {
  * Validate items; for supported vendors, re-read price and stock (cache-first, so a part the
  * requester just looked at costs nothing) unless `verify` is false (Slack: the modal already did).
  */
+/**
+ * Most vendor lookups one create or edit makes. A lookup the cache can't answer costs about five
+ * subrequests and a request may make 50 in all, so a long list is checked only this far; the
+ * re-check job (jobs.ts) reads price and stock for the rest.
+ */
+export const VERIFY_MAX = 6;
+
 async function cleanItems(env: Env, cfg: AppConfig, items: NewItem[], verify: boolean): Promise<CleanItem[]> {
+  let lookups = 0;
   if (!items.length) throw new ApiError(400, "bad_request", "Add at least one item.");
   if (items.length > MAX_ITEMS) throw new ApiError(400, "bad_request", `At most ${MAX_ITEMS} items per request.`);
   const out: CleanItem[] = [];
@@ -113,7 +121,8 @@ async function cleanItems(env: Env, cfg: AppConfig, items: NewItem[], verify: bo
       price_now: null,
       notes: clip(it.notes, 500),
     };
-    if (verify && supported && (c.handle || c.sku || c.url)) {
+    if (verify && supported && (c.handle || c.sku || c.url) && lookups < VERIFY_MAX) {
+      lookups++;
       try {
         const p = await productFor(env, cfg, vendor.key, { handle: c.handle, sku: c.sku, url: c.url });
         const v =
@@ -371,11 +380,36 @@ async function openCartsFor(env: Env, vendors: Map<string, string>): Promise<Map
  * does for each item, in a constant number of D1 round trips (#36): read the items, open the carts,
  * then one batch for every item, cart, the request and the log.
  */
-export async function decideRequest(env: Env, actor: Actor, requestId: string, decision: "approve" | "deny", note?: string | null): Promise<string[]> {
+/** 409 unless the request's pending items are exactly `seen` (see decideRequest). */
+export async function assertPendingItems(env: Env, requestId: string, seen: string[]): Promise<void> {
+  const { results } = await env.DB.prepare("SELECT id FROM purchase_items WHERE request_id = ?1 AND status = 'pending'").bind(requestId).all<{ id: string }>();
+  const s = new Set(seen);
+  if (results.length && (s.size !== results.length || results.some((i) => !s.has(i.id)))) {
+    throw new ApiError(409, "conflict", "This request changed since you opened it. Reload to see it as it is now, then decide.");
+  }
+}
+
+export async function decideRequest(
+  env: Env,
+  actor: Actor,
+  requestId: string,
+  decision: "approve" | "deny",
+  note?: string | null,
+  opts: { seen?: string[] } = {},
+): Promise<string[]> {
   const r = await getRequestRow(env, requestId);
   if (!r) throw notFound("Request not found.");
   const { results } = await env.DB.prepare("SELECT * FROM purchase_items WHERE request_id = ?1 AND status = 'pending'").bind(requestId).all<ItemRow>();
   if (!results.length) throw new ApiError(409, "conflict", "Nothing in this request is waiting for a decision.");
+  // `seen`: the pending items the admin was looking at. Editing a request gives its items new
+  // ids, so a requester who changed it after the page loaded is caught here and the admin
+  // decides on what is there now, not on what was there (as placeOrder does with itemIds).
+  if (opts.seen) {
+    const seen = new Set(opts.seen);
+    if (seen.size !== results.length || results.some((i) => !seen.has(i.id))) {
+      throw new ApiError(409, "conflict", "This request changed since you opened it. Reload to see it as it is now, then decide.");
+    }
+  }
   const n = clip(note, 500);
   const who = actorLabel(actor);
   const carts = decision === "approve" ? await openCartsFor(env, new Map(results.map((i) => [i.vendor_key, i.vendor_name]))) : new Map<string, string>();
@@ -1273,7 +1307,7 @@ export async function receive(env: Env, actor: Actor, orderId: string, input: { 
     const full = q >= i.qty;
     if (full && i.status !== "received") arrived.push(i.id);
     stmts.push(
-      env.DB.prepare("UPDATE purchase_items SET received_qty = ?2, status = ?3, received_by = ?4, received_at = ?5, updated_at = ?6 WHERE id = ?1").bind(
+      env.DB.prepare("UPDATE purchase_items SET received_qty = ?2, status = ?3, received_by = ?4, received_at = ?5, updated_at = ?6 WHERE id = ?1 AND status IN ('ordered', 'received')").bind(
         i.id,
         q,
         full ? "received" : "ordered",

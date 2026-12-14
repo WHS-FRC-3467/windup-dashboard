@@ -21,7 +21,12 @@ export function handleOfUrl(url: URL): string | null {
   const parts = url.pathname.split("/").filter(Boolean);
   const i = parts.indexOf("products");
   const h = i === -1 ? undefined : parts[i + 1];
-  return h ? decodeURIComponent(h).replace(/\.(json|js)$/, "") : null;
+  if (!h) return null;
+  try {
+    return decodeURIComponent(h).replace(/\.(json|js)$/, "");
+  } catch {
+    return null; // a malformed escape like "%zz": not a handle we can look up
+  }
 }
 
 /** Parse a `/search/suggest.json` response. */

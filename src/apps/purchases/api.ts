@@ -49,6 +49,7 @@ import {
   createRequest,
   decideItem,
   decideReimbursement,
+  assertPendingItems,
   decideRequest,
   deletePastOrder,
   deleteShipment,
@@ -394,10 +395,11 @@ const ordDto = async (c: C, id: string): Promise<OrderDto> => {
 };
 
 purchasesApi.post("/requests/:id/decide", async (c) => {
-  const { decision, note, items } = await jsonBody(c as any, DecideAllZ);
+  const { decision, note, items, seen } = await jsonBody(c as any, DecideAllZ);
+  if (seen) await assertPendingItems(c.env, c.req.param("id"), seen);
   // Quantities edited on the Approvals page are set first (all or nothing), then everything is approved.
   const qtyChanges = decision === "approve" && items?.length ? await setPendingQuantities(c.env, c.get("actor"), c.req.param("id"), items) : [];
-  const ids = await decideRequest(c.env, c.get("actor"), c.req.param("id"), decision, note);
+  const ids = await decideRequest(c.env, c.get("actor"), c.req.param("id"), decision, note, { seen });
   await adminAudit(c, `request.${decision}`, { request: c.req.param("id"), items: ids.length, ...(qtyChanges.length ? { quantities: qtyChanges } : {}) });
   await later(c, notifyRequesters(c.env, c.get("actor"), ids, decision === "approve" ? "approved" : "denied"));
   if (decision === "approve") {

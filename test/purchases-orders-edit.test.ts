@@ -292,4 +292,19 @@ describe("editing, cancelling and undoing placed orders (#38)", () => {
     expect(res.data.items.map((i: any) => i.name)).toEqual(["Bolts", "Drill"]);
     expect((await call("GET", "/orders?view=carts", viewer)).data.map((c: any) => c.id)).toEqual([cart.id]);
   });
+
+  it("Approve all is refused when the request changed after the admin opened it", async () => {
+    const r = (await call("POST", "/requests", student, { newTags: ["Drivetrain"], items: [bolts] })).data;
+    const seen = r.items.map((i: any) => i.id);
+    // The requester swaps 3 bolts for 100 before the admin clicks.
+    const edited = await call("PUT", `/requests/${r.id}`, student, { newTags: ["Drivetrain"], items: [{ ...bolts, qty: 100 }] });
+    expect(edited.status).toBe(200);
+    const stale = await call("POST", `/requests/${r.id}/decide`, admin, { decision: "approve", seen });
+    expect(stale.status).toBe(409);
+    expect(stale.data.message).toMatch(/changed since you opened it/);
+    expect((await call("GET", "/orders?view=carts", viewer)).data).toEqual([]);
+    // With what is there now, it goes through.
+    const fresh = await call("POST", `/requests/${r.id}/decide`, admin, { decision: "approve", seen: edited.data.items.map((i: any) => i.id) });
+    expect(fresh.status).toBe(200);
+  });
 });
