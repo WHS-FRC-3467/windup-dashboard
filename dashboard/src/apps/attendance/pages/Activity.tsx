@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import type { ActivityItem, ActivityResponse, EventSummary, PersonStats } from "../../../../../src/api/types";
 import { api, errorMessage } from "../../../api";
@@ -58,17 +58,23 @@ export function ActivityPage() {
     return () => ctl.abort();
   }, [query, tick]);
 
+  // The filters the list on screen belongs to: a "Load more" that comes back after they changed
+  // is for a list that is gone, and must not be added to the new one.
+  const current = useRef(query);
+  current.current = query;
   const loadMore = async () => {
     if (next === null) return;
+    const asked = query;
     setLoading(true);
     try {
-      const r = await api<ActivityResponse>(`/api/activity?limit=100&before=${encodeURIComponent(next)}&${query}`);
+      const r = await api<ActivityResponse>(`/api/activity?limit=100&before=${encodeURIComponent(next)}&${asked}`);
+      if (current.current !== asked) return;
       setItems((cur) => [...cur, ...r.items]);
       setNext(r.nextBefore);
     } catch (e) {
-      setError(errorMessage(e));
+      if (current.current === asked) setError(errorMessage(e));
     } finally {
-      setLoading(false);
+      if (current.current === asked) setLoading(false);
     }
   };
 

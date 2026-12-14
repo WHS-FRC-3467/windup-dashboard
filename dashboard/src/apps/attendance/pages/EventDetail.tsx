@@ -19,14 +19,16 @@ export function EventDetailPage() {
   const canUndo = (p: EventPerson) => admin || (p.checkin?.method === "manual" && !!me.email && p.checkin.byEmail?.toLowerCase() === me.email.toLowerCase());
   const { data: ev, error, loading, reload } = useApi<EventDetail>(`/api/events/${encodeURIComponent(id)}`);
   const flash = useFlash();
-  const [busy, setBusy] = useState<string | null>(null);
+  // Every action in flight, by key: one action finishing must not re-enable the button of
+  // another that is still running (a second "Repost" or "Cancel event" would message people again).
+  const [busy, setBusyKeys] = useState<ReadonlySet<string>>(new Set());
   const [reopenOpen, setReopenOpen] = useState(false);
   const [reopenNotify, setReopenNotify] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
   const [cancelReason, setCancelReason] = useState("");
 
   async function act(key: string, fn: () => Promise<unknown>, ok: string) {
-    setBusy(key);
+    setBusyKeys((cur) => new Set(cur).add(key));
     try {
       const r = (await fn()) as { warning?: string; message?: string } | undefined;
       if (r && typeof r === "object" && r.warning) flash.show("warn", r.warning);
@@ -35,7 +37,11 @@ export function EventDetailPage() {
     } catch (e) {
       flash.show("bad", errorMessage(e));
     } finally {
-      setBusy(null);
+      setBusyKeys((cur) => {
+        const next = new Set(cur);
+        next.delete(key);
+        return next;
+      });
     }
   }
 
@@ -160,11 +166,11 @@ export function EventDetailPage() {
         {admin && !cancelled && (
           <>
             {ev.published ? (
-              <button type="button" className="btn btn-small" disabled={busy === "publish"} onClick={() => publish(true)}>
+              <button type="button" className="btn btn-small" disabled={busy.has("publish")} onClick={() => publish(true)}>
                 Repost
               </button>
             ) : (
-              <button type="button" className="btn btn-small btn-primary" disabled={busy === "publish"} onClick={() => publish(false)}>
+              <button type="button" className="btn btn-small btn-primary" disabled={busy.has("publish")} onClick={() => publish(false)}>
                 Post now
               </button>
             )}
@@ -181,7 +187,7 @@ export function EventDetailPage() {
           </>
         )}
         {admin && cancelled && ev.cancelledBy && (
-          <button type="button" className="btn btn-small" disabled={busy === "cancel"} onClick={reinstate}>
+          <button type="button" className="btn btn-small" disabled={busy.has("cancel")} onClick={reinstate}>
             Reinstate event
           </button>
         )}
@@ -208,10 +214,10 @@ export function EventDetailPage() {
             <p className="hint">Shown on the Slack post and in the DMs.</p>
           </div>
           <div className="btn-row">
-            <button type="button" className="btn btn-small btn-danger" disabled={busy === "cancel"} onClick={() => void cancelEvent()}>
-              {busy === "cancel" ? "Cancelling…" : "Cancel event"}
+            <button type="button" className="btn btn-small btn-danger" disabled={busy.has("cancel")} onClick={() => void cancelEvent()}>
+              {busy.has("cancel") ? "Cancelling…" : "Cancel event"}
             </button>
-            <button type="button" className="btn btn-small" disabled={busy === "cancel"} onClick={() => setCancelOpen(false)}>
+            <button type="button" className="btn btn-small" disabled={busy.has("cancel")} onClick={() => setCancelOpen(false)}>
               Keep event
             </button>
           </div>
@@ -290,7 +296,7 @@ export function EventDetailPage() {
                         <input type="checkbox" checked={reopenNotify} onChange={(e) => setReopenNotify(e.target.checked)} /> Notify people who haven't answered
                       </label>
                       <div className="btn-row">
-                        <button type="button" className="btn btn-small btn-primary" disabled={busy === "responses"} onClick={() => void setResponses("reopen", reopenNotify)}>
+                        <button type="button" className="btn btn-small btn-primary" disabled={busy.has("responses")} onClick={() => void setResponses("reopen", reopenNotify)}>
                           Reopen responses
                         </button>
                         <button type="button" className="btn btn-small" onClick={() => setReopenOpen(false)}>
@@ -305,7 +311,7 @@ export function EventDetailPage() {
                         Reopen responses…
                       </button>
                       {ev.responsesOverride?.state === "closed" && (
-                        <button type="button" className="btn btn-small" disabled={busy === "responses"} onClick={() => void setResponses("reset")}>
+                        <button type="button" className="btn btn-small" disabled={busy.has("responses")} onClick={() => void setResponses("reset")}>
                           Undo early close
                         </button>
                       )}
@@ -317,7 +323,7 @@ export function EventDetailPage() {
                     <button
                       type="button"
                       className="btn btn-small"
-                      disabled={busy === "responses"}
+                      disabled={busy.has("responses")}
                       onClick={() => {
                         if (confirm("Stop accepting responses for this event now?")) void setResponses("close");
                       }}
@@ -398,7 +404,7 @@ export function EventDetailPage() {
                       admin={admin}
                       canCheckIn={me.kind === "staff"}
                       canUndo={canUndo(p)}
-                      busy={busy === `ci:${p.userId}` || busy === `slip:${p.userId}`}
+                      busy={busy.has(`ci:${p.userId}`) || busy.has(`slip:${p.userId}`)}
                       onCheckIn={() => checkIn(p)}
                       onUndo={() => undoCheckIn(p)}
                       onNotProductive={(on) => setNotProductive(p, on)}

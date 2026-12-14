@@ -158,6 +158,19 @@ describe("permission slips", () => {
     err.mockRestore();
   });
 
+  it("refuses a file over the size limit before downloading it, and tells the student why", async () => {
+    const id = await competition();
+    const world = fakeWorld();
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { ctx, flush } = fakeCtx();
+    await handleSlipSubmission(env, ctx, submission(id, [{ ...file("F1", "scan.pdf"), size: 300 * 1024 * 1024 }]));
+    await flush();
+    expect(world.dms[0].text).toMatch(/too big.*20 MB.*paper copy/);
+    expect(vi.mocked(fetch).mock.calls.some(([u]) => String(u).startsWith("https://files.slack.com/"))).toBe(false);
+    expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM slips").first("n")).toBe(0);
+    err.mockRestore();
+  });
+
   it("prompts only when a slip is required and missing, including the rejection note", async () => {
     const id = await competition();
     const meeting = await insertEvent(env);
