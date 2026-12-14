@@ -214,10 +214,14 @@ export async function storageUsage(env: Env): Promise<{ usedBytes: number; files
 
 /**
  * Keep stored bodies under cam.storage_limit_mb: delete the oldest bodies until the total
- * fits. G-code and renders go first; part DXFs only when no job file is left to delete, so a
- * job whose program was removed can still be generated again. Records are kept and marked.
- * `keepJobId` protects the job that was just saved. Returns how many bodies were removed.
+ * fits. Cached renders go first (they can be drawn again, a program can't), then G-code; part
+ * DXFs only when no job file is left to delete, so a job whose program was removed can still be
+ * generated again. Records are kept and marked. `keepJobId` protects the job that was just saved.
+ * At most MAX_CLEANUP_PER_CALL bodies go per call (two subrequests each, of the 50 a request may
+ * make); the next save carries on. Returns how many bodies were removed.
  */
+export const MAX_CLEANUP_PER_CALL = 10;
+
 export async function enforceLimit(env: Env, cfg: AppConfig, keepJobId?: string): Promise<number> {
   const limit = cfg.cam.storage_limit_mb * 1024 * 1024;
   let { usedBytes } = await storageUsage(env);
@@ -226,16 +230,16 @@ export async function enforceLimit(env: Env, cfg: AppConfig, keepJobId?: string)
   let removed = 0;
   const now = Date.now();
 
-  const files = await env.DB.prepare("SELECT id, job_id, bytes FROM cam_files WHERE removed_at IS NULL ORDER BY created_at, rowid").all<{ id: string; job_id: string; bytes: number }>();
+  const files = await env.DB.prepare("SELECT id, job_id, bytes FROM cam_files WHERE removed_at IS NULL ORDER BY (kind = 'render') DESC, created_at, rowid").all<{ id: string; job_id: string; bytes: number }>();
   for (const f of files.results) {
-    if (usedBytes <= limit) break;
+    if (usedBytes <= limit || removed >= MAX_CLEANUP_PER_CALL) break;
     if (f.job_id === keepJobId) continue;
     await store.delete(`file/${f.id}`);
     await env.DB.prepare("UPDATE cam_files SET removed_at = ?2 WHERE id = ?1").bind(f.id, now).run();
     usedBytes -= f.bytes;
     removed++;
   }
-  if (usedBytes > limit) {
+  if (usedBytes > limit && removed < MAX_CLEANUP_PER_CALL) {
     const parts = await env.DB.prepare(
       `SELECT p.id, p.bytes FROM cam_parts p WHERE p.body_removed_at IS NULL
           AND NOT EXISTS (SELECT 1 FROM cam_job_parts jp WHERE jp.part_id = p.id AND jp.job_id = ?1)
@@ -244,7 +248,7 @@ export async function enforceLimit(env: Env, cfg: AppConfig, keepJobId?: string)
       .bind(keepJobId ?? "")
       .all<{ id: string; bytes: number }>();
     for (const p of parts.results) {
-      if (usedBytes <= limit) break;
+      if (usedBytes <= limit || removed >= MAX_CLEANUP_PER_CALL) break;
       await store.delete(`part/${p.id}`);
       await env.DB.prepare("UPDATE cam_parts SET body_removed_at = ?2 WHERE id = ?1").bind(p.id, now).run();
       usedBytes -= p.bytes;

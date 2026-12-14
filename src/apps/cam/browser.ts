@@ -114,7 +114,7 @@ export function bootPage(boot: Record<string, unknown>): string {
 // What the browser computed
 // ---------------------------------------------------------------------------
 
-/** Printable ASCII, tabs and line breaks only: what the generator's hygiene pass guarantees. */
+/** Printable ASCII, tabs and line breaks only (the comment rules are checked by programProblem). */
 const GCODE_TEXT = /^[\t\n\r\x20-\x7e]*$/;
 
 const Program = z.object({
@@ -177,8 +177,50 @@ export const GenerateResultZ = z.object({
   }),
 });
 
+/** A line's code: what is left without its `;` comment and its parenthesis comments. */
+const codeOf = (line: string) => line.split(";", 1)[0].replace(/\([^()]*\)/g, " ");
+
+/**
+ * Why a program is not one the generator could have written, or null. These are the generator's
+ * own guarantees (PenguinCAM gcode_hygiene.py and its units tests), checked again here because
+ * the program arrives from a browser: no nested, unclosed or stray parenthesis and no square
+ * bracket inside a comment (a controller ends the comment early and runs the rest as motion),
+ * the units word that the result claims and never the other one, and M30 as the last word.
+ */
+export function programProblem(gcode: string, units: "inch" | "mm"): string | null {
+  const want = units === "mm" ? "G21" : "G20";
+  const other = units === "mm" ? "G20" : "G21";
+  let sawUnits = false;
+  let lastCode = "";
+  const lines = gcode.split(/\r?\n/);
+  for (let n = 0; n < lines.length; n++) {
+    const line = lines[n];
+    const beforeSemi = line.split(";", 1)[0];
+    let depth = 0;
+    for (const ch of beforeSemi) {
+      if (ch === "(") {
+        if (++depth > 1) return `line ${n + 1} has a comment inside a comment`;
+      } else if (ch === ")") {
+        if (--depth < 0) return `line ${n + 1} has a ")" with no "("`;
+      } else if (depth > 0 && (ch === "[" || ch === "]")) return `line ${n + 1} has a square bracket inside a comment`;
+    }
+    if (depth > 0) return `line ${n + 1} has a comment that is not closed`;
+    const code = codeOf(line).trim();
+    if (!code) continue;
+    lastCode = code;
+    if (new RegExp(`\\b${other}\\b`, "i").test(code)) return `line ${n + 1} sets ${other}, but the program is said to be in ${units === "mm" ? "millimeters" : "inches"}`;
+    if (new RegExp(`\\b${want}\\b`, "i").test(code)) sawUnits = true;
+  }
+  if (!sawUnits) return `it never sets its units (${want})`;
+  if (!/^M30\b/i.test(lastCode)) return "it does not end with M30";
+  return null;
+}
+
 /** Check a browser-computed generate result against the request it answers. */
-export function checkBrowserResult(raw: unknown, request: { mode: string; split: boolean; parts: unknown[] }): WorkerGenerate {
+export function checkBrowserResult(
+  raw: unknown,
+  request: { mode: string; split: boolean; parts: unknown[]; output_units?: unknown },
+): WorkerGenerate {
   // Refuse an oversized program before anything scans its text.
   const programs = (raw as { programs?: unknown } | null)?.programs;
   if (Array.isArray(programs) && programs.some((p) => typeof p?.gcode === "string" && p.gcode.length > MAX_GCODE_BYTES)) {
@@ -194,6 +236,15 @@ export function checkBrowserResult(raw: unknown, request: { mode: string; split:
   const roles = out.programs.map((p) => p.role).join(",");
   const allowed = request.split ? ["interior,exterior", "interior", "exterior"] : ["single"];
   if (!allowed.includes(roles)) throw new ApiError(400, "bad_result", "The program from the browser does not match the job that was asked for (files).");
+  if (out.split !== request.split) throw new ApiError(400, "bad_result", "The program from the browser does not match the job that was asked for (files).");
+  // What the job page will show as fact must be what was asked for.
+  if ((request.output_units === "inch" || request.output_units === "mm") && out.output_units !== request.output_units) {
+    throw new ApiError(400, "bad_result", "The program from the browser does not match the job that was asked for (units).");
+  }
+  for (const p of out.programs) {
+    const why = programProblem(p.gcode, out.output_units);
+    if (why) throw new ApiError(400, "bad_result", `The program from the browser was not accepted: ${why}.`);
+  }
   if (out.parts && out.parts.length > request.parts.length) throw new ApiError(400, "bad_result", "The program from the browser lists more parts than the job has.");
   return {
     ok: true,
