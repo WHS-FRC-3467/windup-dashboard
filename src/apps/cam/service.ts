@@ -97,7 +97,7 @@ export async function camWizardPage(env: Env, body: unknown): Promise<string> {
 
 /** A static file of the wizard (script or stylesheet) from the CAM Worker's assets. */
 export async function camStatic(env: Env, file: string): Promise<Response> {
-  if (!/^[A-Za-z0-9_.-]+$/.test(file)) return new Response("Not found", { status: 404 });
+  if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,120}$/.test(file)) return new Response("Not found", { status: 404 });
   const res = await service(env).fetch(`${ORIGIN}/static/${file}`);
   if (!res.ok) return new Response("Not found", { status: 404 });
   const headers = new Headers();

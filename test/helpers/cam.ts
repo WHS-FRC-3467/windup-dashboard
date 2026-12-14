@@ -33,7 +33,8 @@ export function fakeCam(opts: { gcodeBytes?: number } = {}) {
       }
       if (path === "/v1/generate") {
         if (body.parts.some((p: any) => !String(p.dxf).includes("SECTION"))) return json({ ok: false, error: "Some parts could not be read.", errors: [{ part_index: 0, name: "bad", error: "Could not read the DXF: not a DXF" }] }, 400);
-        const text = (role: string) => `(${role})\n` + "G1 X1.0 F100.0\n".repeat(Math.ceil(fetcher.gcodeBytes / 15)) + "M30\n";
+        const units = body.output_units === "inch" ? "G20  ; Inches" : "G21  ; Millimeters";
+        const text = (role: string) => `(${role})\n${units}\n` + "G1 X1.0 F100.0\n".repeat(Math.ceil(fetcher.gcodeBytes / 15)) + "M30  ; Program end\n";
         const roles = body.split ? ["interior", "exterior"] : ["single"];
         const stamp = String(body.timestamp).replace(/[-:]/g, "").replace(" ", "_");
         return json({

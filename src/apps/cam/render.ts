@@ -58,10 +58,15 @@ async function shortHash(text: string): Promise<string> {
   return [...new Uint8Array(digest).slice(0, 8)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-/** Cache key for one view with these options (the job's files never change, so no version). */
-async function cacheKey(view: RenderView, o: RenderOptions): Promise<string> {
+/**
+ * Cache key for one view with these options. The job's files never change, but the team CAM
+ * config does, and the checks in a render's summary (the machine envelope, for one) are made
+ * against it: `config` keys the cache to the config the render was made with, so a changed
+ * config is a miss, not yesterday's verdict.
+ */
+async function cacheKey(view: RenderView, o: RenderOptions, config: string): Promise<string> {
   const r = o.region;
-  const variant = JSON.stringify([o.program ?? "all", r ? [r.minX, r.minY, r.maxX, r.maxY] : null, o.step ?? null, o.size ?? null]);
+  const variant = JSON.stringify([o.program ?? "all", r ? [r.minX, r.minY, r.maxX, r.maxY] : null, o.step ?? null, o.size ?? null, config]);
   return `${view}:${await shortHash(variant)}`;
 }
 
@@ -89,11 +94,12 @@ export async function renderJob(env: Env, cfg: AppConfig, jobId: string, options
   const views = [...new Set(options.views)];
   if (!views.length) throw new ApiError(400, "bad_request", "Choose at least one view.");
   const job = await getJob(env, jobId);
+  const config = await shortHash(await getCamYaml(env));
 
   // Serve from the cache when every requested view is there.
   const cached: { view: RenderView; png: Uint8Array; summary: Record<string, unknown> }[] = [];
   for (const view of views) {
-    const key = await cacheKey(view, options);
+    const key = await cacheKey(view, options, config);
     const png = await findRender(env, jobId, key);
     const meta = png ? await findRender(env, jobId, `${key}:summary`) : null;
     if (!png || !meta) break;
@@ -112,7 +118,7 @@ export async function renderJob(env: Env, cfg: AppConfig, jobId: string, options
   for (const image of out.images) {
     const png = fromBase64(image.png_base64);
     images.push({ view: image.view, png });
-    const key = await cacheKey(image.view, options);
+    const key = await cacheKey(image.view, options, config);
     try {
       await saveRender(env, cfg, jobId, key, `${job.name}_${image.view}.png`, png, "image/png");
       await saveRender(env, cfg, jobId, `${key}:summary`, `${job.name}_${image.view}.json`, summaryBytes, "application/json");
