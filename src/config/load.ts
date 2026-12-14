@@ -81,7 +81,12 @@ export async function getActiveConfig(env: Env): Promise<ActiveConfig> {
       const version = (row?.version ?? 0) + 1;
       // Only replace the active config if the bundled text actually differs from it
       // (after a dashboard save + redeploy they are identical; just record the hash).
-      if (!row || row.yaml !== bundledYaml) {
+      // A bundle that is an earlier dashboard save is behind the active config, not ahead of
+      // it: an admin saved twice and the first save's deploy landed before the second's. Keep
+      // the newer save (its own deploy brings a bundle that matches) and record the hash.
+      if (row && row.yaml !== bundledYaml && (await bundleIsEarlierSave(env, row, bundledYaml, now))) {
+        await env.DB.prepare("UPDATE config SET repo_hash = ?1 WHERE id = 1").bind(bundledHash).run();
+      } else if (!row || row.yaml !== bundledYaml) {
         await env.DB.batch([
           env.DB.prepare(
             `INSERT INTO config (id, yaml, version, repo_hash, updated_by, updated_at) VALUES (1, ?1, ?2, ?3, 'repo', ?4)
@@ -118,6 +123,22 @@ export async function getActiveConfig(env: Env): Promise<ActiveConfig> {
   return value;
 }
 
+/** How long after a dashboard save an older bundle is taken to be that save's predecessor still deploying. */
+const SAVE_DEPLOY_WINDOW_MS = 30 * 60_000;
+
+/**
+ * True if the bundled YAML is a dashboard save older than the active one, and the active one was
+ * saved from the dashboard recently enough that its own deploy can still be on the way. Outside
+ * that window an older text in the repo is someone reverting the file on purpose, and it wins.
+ */
+async function bundleIsEarlierSave(env: Env, row: ConfigRow, bundled: string, now: number): Promise<boolean> {
+  if (row.updated_by === "repo" || now - row.updated_at > SAVE_DEPLOY_WINDOW_MS) return false;
+  const earlier = await env.DB.prepare("SELECT 1 AS x FROM config_history WHERE source = 'dashboard' AND version < ?1 AND yaml = ?2 LIMIT 1")
+    .bind(row.version, bundled)
+    .first();
+  return !!earlier;
+}
+
 export async function getConfig(env: Env): Promise<AppConfig> {
   return (await getActiveConfig(env)).config;
 }
@@ -136,26 +157,49 @@ export async function getPrivatePeople(env: Env): Promise<People | null> {
  * The GitHub commit is done separately by the caller (src/api/config.ts) which then
  * calls `recordConfigCommit`.
  */
-export async function saveActiveConfig(env: Env, yaml: string, updatedBy: string): Promise<{ version: number; publicYaml: string }> {
+export type ConfigSaved = { version: number; publicYaml: string };
+export type ConfigConflict = { conflict: true; currentVersion: number | null };
+export async function saveActiveConfig(env: Env, yaml: string, updatedBy: string): Promise<ConfigSaved>;
+/** With `baseVersion` (the version the editor loaded), the save is refused if another save got in first. */
+export async function saveActiveConfig(env: Env, yaml: string, updatedBy: string, opts: { baseVersion: number }): Promise<ConfigSaved | ConfigConflict>;
+export async function saveActiveConfig(env: Env, yaml: string, updatedBy: string, opts: { baseVersion?: number } = {}): Promise<ConfigSaved | ConfigConflict> {
   const parsed = parseConfigYaml(yaml);
   if (!parsed.ok) throw new Error(parsed.errors.join("\n"));
   const people = peopleInYaml(yaml);
   const publicYaml = withoutPeople(yaml);
   const now = Date.now();
   const cur = await env.DB.prepare("SELECT version FROM config WHERE id = 1").first<{ version: number }>();
+  const base = opts.baseVersion;
+  if (base !== undefined && cur?.version !== base) return { conflict: true, currentVersion: cur?.version ?? null };
   const version = (cur?.version ?? 0) + 1;
-  await env.DB.batch([
+  // With a base version the write itself checks it, so two admins saving at the same moment
+  // can't both win: the second UPDATE matches no row, and the history and people statements
+  // (which only run for the save that owns the row) do nothing.
+  const mine = "EXISTS (SELECT 1 FROM config WHERE id = 1 AND version = ?2 AND updated_by = ?3 AND updated_at = ?4 AND yaml = ?1)";
+  const res = await env.DB.batch([
+    base === undefined
+      ? env.DB.prepare(
+          `INSERT INTO config (id, yaml, version, updated_by, updated_at) VALUES (1, ?1, ?2, ?3, ?4)
+           ON CONFLICT(id) DO UPDATE SET yaml = ?1, version = ?2, updated_by = ?3, updated_at = ?4, commit_sha = NULL, commit_url = NULL`,
+        ).bind(publicYaml, version, updatedBy, now)
+      : env.DB.prepare("UPDATE config SET yaml = ?1, version = ?2, updated_by = ?3, updated_at = ?4, commit_sha = NULL, commit_url = NULL WHERE id = 1 AND version = ?5").bind(
+          publicYaml,
+          version,
+          updatedBy,
+          now,
+          base,
+        ),
+    env.DB.prepare(`INSERT INTO config_history (yaml, version, source, updated_by, updated_at) SELECT ?1, ?2, 'dashboard', ?3, ?4 WHERE ${mine}`).bind(publicYaml, version, updatedBy, now),
     env.DB.prepare(
-      `INSERT INTO config (id, yaml, version, updated_by, updated_at) VALUES (1, ?1, ?2, ?3, ?4)
-       ON CONFLICT(id) DO UPDATE SET yaml = ?1, version = ?2, updated_by = ?3, updated_at = ?4, commit_sha = NULL, commit_url = NULL`,
-    ).bind(publicYaml, version, updatedBy, now),
-    env.DB.prepare("INSERT INTO config_history (yaml, version, source, updated_by, updated_at) VALUES (?1, ?2, 'dashboard', ?3, ?4)").bind(publicYaml, version, updatedBy, now),
-    env.DB.prepare(
-      `INSERT INTO private_people (id, people, updated_by, updated_at) VALUES (1, ?1, ?2, ?3)
-       ON CONFLICT(id) DO UPDATE SET people = ?1, updated_by = ?2, updated_at = ?3`,
-    ).bind(JSON.stringify(people), updatedBy, now),
+      `INSERT INTO private_people (id, people, updated_by, updated_at) SELECT 1, ?5, ?3, ?4 WHERE ${mine}
+       ON CONFLICT(id) DO UPDATE SET people = ?5, updated_by = ?3, updated_at = ?4`,
+    ).bind(publicYaml, version, updatedBy, now, JSON.stringify(people)),
   ]);
   clearConfigCache();
+  if (base !== undefined && !res[0]?.meta?.changes) {
+    const latest = await env.DB.prepare("SELECT version FROM config WHERE id = 1").first<{ version: number }>();
+    return { conflict: true, currentVersion: latest?.version ?? null };
+  }
   return { version, publicYaml };
 }
 

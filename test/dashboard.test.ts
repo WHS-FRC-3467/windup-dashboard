@@ -55,6 +55,27 @@ describe("settings YAML editing", () => {
     }
   });
 
+  it("writes an emptied list as [] where deleting the key would bring a default back", () => {
+    const withSlip = editYaml(TEST_CONFIG_YAML, (doc) => {
+      setPath(doc, ["event_types", 0, "permission_slip"], { required: true, deadline_before: "7d", reminders: [{ before: "3d" }] });
+      setPath(doc, ["purchases", "accounts"], ["WHS"]);
+    });
+    const out = editYaml(withSlip, (doc) => {
+      setPath(doc, ["event_types", 0, "permission_slip", "reminders"], []);
+      setPath(doc, ["purchases", "accounts"], []);
+      setPath(doc, ["purchases", "tags"], []);
+      setPath(doc, ["purchases", "other_stores"], []);
+    });
+    const r = parseConfigYaml(out);
+    expect(r.ok ? [] : r.errors).toEqual([]);
+    if (r.ok) {
+      expect(r.config.event_types[0].permission_slip?.reminders).toEqual([]);
+      expect(r.config.purchases.accounts).toEqual([]);
+      expect(r.config.purchases.tags).toEqual([]);
+      expect(r.config.purchases.other_stores).toEqual([]);
+    }
+  });
+
   it("deletes optional keys for empty values and keeps flow style for new lists", () => {
     const out = editYaml(TEST_CONFIG_YAML, (doc) => {
       setPath(doc, ["event_types", 0, "audience"], undefined);
