@@ -695,7 +695,8 @@ async function planQuantities(
 
 /**
  * Set how many of each item were really ordered (the vendor's order didn't match the request).
- * Works on carts, placed and received orders. `needsReview` (the Claude connector, reading an
+ * Works on carts, placed and received orders; a placed order's subtotal and total move with the
+ * change. `needsReview` (the Claude connector, reading an
  * order confirmation) puts the order under Needs review so a person checks the change.
  */
 export async function setOrderQuantities(env: Env, actor: Actor, orderId: string, changes: QtyChange[], opts: { needsReview?: boolean } = {}): Promise<QtyChanged[]> {
@@ -706,8 +707,20 @@ export async function setOrderQuantities(env: Env, actor: Actor, orderId: string
   const now = Date.now();
   const plan = await planQuantities(env, orderId, changes, now);
   if (!plan.changed.length) return [];
+  // On a placed order the recorded subtotal and total follow the corrected quantities (price x
+  // the change in quantity, never below $0), as cancelling a line does, so Spending counts what
+  // was really ordered. Shipping and tax stay; edit the order if the store charged otherwise.
+  const price = new Map(plan.items.map((i) => [i.id, i.unit_price_cents]));
+  const delta = o.status === "cart" ? 0 : plan.changed.reduce((n, c) => n + (price.get(c.id) ?? 0) * (c.to - c.from), 0);
   await batch(env, [
     ...plan.stmts,
+    ...(delta !== 0
+      ? [
+          env.DB.prepare(
+            "UPDATE purchase_orders SET subtotal_cents = CASE WHEN subtotal_cents IS NULL THEN NULL ELSE MAX(0, subtotal_cents + ?2) END, total_cents = CASE WHEN total_cents IS NULL THEN NULL ELSE MAX(0, total_cents + ?2) END WHERE id = ?1 AND status != 'cart'",
+          ).bind(orderId, delta),
+        ]
+      : []),
     env.DB.prepare(`UPDATE purchase_orders SET updated_at = ?2${opts.needsReview && o.status !== "cart" ? ", needs_review = 1" : ""} WHERE id = ?1`).bind(orderId, now),
   ]);
   await maybeCloseOrder(env, orderId);

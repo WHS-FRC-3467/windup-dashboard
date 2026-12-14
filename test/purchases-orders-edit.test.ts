@@ -172,7 +172,8 @@ describe("editing, cancelling and undoing placed orders (#38)", () => {
     const boltsId = o.items.find((i: any) => i.name === "Bolts").id;
     await call("PATCH", `/orders/${o.id}/quantities`, admin, { items: [{ id: boltsId, qty: 5 }] });
     await env.DB.prepare("UPDATE purchase_orders SET needs_review = 1 WHERE id = ?1").bind(o.id).run();
-    expect((await spending()).spentCents).toBe(8000 + 700);
+    // Two more $10 bolts: the recorded total and Spending follow the corrected quantity.
+    expect((await spending()).spentCents).toBe(10000 + 700);
 
     expect((await call("POST", `/orders/${o.id}/unplace`, viewer, {})).status).toBe(403);
     expect((await call("POST", `/orders/${o.id}/unplace`, admin, {}, "https://evil.example")).status).toBe(403);
@@ -209,7 +210,7 @@ describe("editing, cancelling and undoing placed orders (#38)", () => {
     const audit = await env.DB.prepare("SELECT detail FROM audit_log WHERE action = 'purchases.order.unplace'").first();
     expect(JSON.parse(audit.detail)).toMatchObject({ order: o.id, cart: o.id, merged: false, items: 2 });
     const log = await env.DB.prepare("SELECT detail FROM purchase_log WHERE entity_id = ?1 AND action = 'unplaced'").bind(o.id).first();
-    expect(JSON.parse(log.detail)).toMatchObject({ order_no: "HD-1", total: 8000 + 700, account: "WHS" });
+    expect(JSON.parse(log.detail)).toMatchObject({ order_no: "HD-1", total: 10000 + 700, account: "WHS" });
 
     // It can be marked ordered again.
     const again = (await call("POST", `/orders/${o.id}/place`, admin, { account: "ADI", vendorOrderNo: "HD-9" })).data;

@@ -517,7 +517,7 @@ describe("purchases API", () => {
     const lower = (await call("PATCH", `/orders/${hd.id}/quantities`, admin, { items: [{ id: v, qty: 1 }] })).data;
     expect(lower.status).toBe("received");
     expect(lower.items[0]).toMatchObject({ qty: 1, receivedQty: 1, status: "received", requestedQty: null }); // back to what was asked
-    expect(lower.totalCents).toBe(4998 * 2); // recorded amounts stay
+    expect(lower).toMatchObject({ subtotalCents: 4998, totalCents: 4998 }); // the amounts follow the corrected quantity
     const raise = (await call("PATCH", `/orders/${hd.id}/quantities`, admin, { items: [{ id: v, qty: 3 }] })).data;
     expect(raise.status).toBe("ordered");
     expect(raise.items[0]).toMatchObject({ qty: 3, receivedQty: 1, status: "ordered", requestedQty: 1 });

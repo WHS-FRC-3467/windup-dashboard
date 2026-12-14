@@ -319,7 +319,7 @@ camPages.post("/store-job", async (c) => {
     }
     const input = JobZ.safeParse(body?.input);
     if (!input.success) throw new ApiError(400, "bad_request", "The job that came back with the program is not valid.");
-    return c.json(wizardResult(await storeBrowserJob(c.env, await getConfig(c.env), who(c), input.data, body?.result)));
+    return c.json(wizardResult(await storeBrowserJob(c.env, await getConfig(c.env), who(c), input.data, body?.result, body?.engineVersion)));
   } catch (e) {
     return wizardError(c, e);
   }

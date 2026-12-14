@@ -148,7 +148,9 @@ request: draft → submitted → (partly approved | approved | denied) → order
   stock), the admin changes each item's quantity in the Mark ordered popup, or later with **Change
   quantities…** on the Tracking tab (`PATCH /orders/:id/quantities`). The item keeps what was asked for
   (`requested_qty`, migration 0020; also set when an admin approves a different quantity) and shows
-  "asked for N". Received counts above the new quantity drop to it. Recorded amounts don't change.
+  "asked for N". Received counts above the new quantity drop to it. On a placed order the recorded subtotal and
+  total move by price × the change in quantity, so Spending counts what was really ordered (shipping
+  and tax stay; edit the order if the store charged otherwise).
 - **Shipments**: one or more tracking numbers per order (carrier auto-detected, editable).
   - With `SEVENTEENTRACK_API_KEY` set: numbers are registered with 17TRACK, and a cron job polls
     active numbers every 2 h (`purchases-tracking`). It stores status (info received / in transit /
