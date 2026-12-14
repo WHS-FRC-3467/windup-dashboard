@@ -6,7 +6,7 @@ import type { Env } from "../env";
 import type { EventRow, SlackUserRow, SlipRow } from "../db/types";
 import { getConfig } from "../config/load";
 import { eventTypeById, parseDuration, type AppConfig, type EventType } from "../config/schema";
-import { SlackClient, type Block, type SlackFile } from "../slack/api";
+import { FileTooLargeError, SlackClient, type Block, type SlackFile } from "../slack/api";
 import { ensureEventFolder, uploadToDrive } from "../google/drive";
 import { formatShort, isoDate } from "../lib/time";
 import { logSlip } from "./log";
@@ -143,6 +143,8 @@ export async function openSlipModal(env: Env, triggerId: string, eventId: string
 }
 
 type SubmittedFile = Partial<SlackFile> & { id: string };
+/** Largest slip file taken (a phone photo is a few MB, a scanned PDF rarely over 10). */
+export const MAX_SLIP_BYTES = 20 * 1024 * 1024;
 
 function extensionFor(f: SubmittedFile, contentType: string): string {
   const fromName = /\.([A-Za-z0-9]{1,8})$/.exec(f.name ?? "")?.[1];
@@ -212,7 +214,10 @@ export async function processSlipUpload(env: Env, eventId: string, userId: strin
       let f = files[i];
       if (!f.url_private_download && !f.url_private) f = { ...f, ...(await slack.filesInfo(f.id)).file };
       const url = f.url_private_download || f.url_private!;
-      const dl = await slack.downloadPrivate(url);
+      // A Worker has 128 MB and the file is held in memory twice on its way to Drive, so a
+      // huge scan would kill this task before it could tell the student anything.
+      if (typeof f.size === "number" && f.size > MAX_SLIP_BYTES) throw new FileTooLargeError(f.size, MAX_SLIP_BYTES);
+      const dl = await slack.downloadPrivate(url, MAX_SLIP_BYTES);
       if (dl.contentType.startsWith("text/html")) {
         throw new Error("Slack returned an HTML page instead of the file (is the files:read scope granted?)");
       }
@@ -248,7 +253,9 @@ export async function processSlipUpload(env: Env, eventId: string, userId: strin
     try {
       await slack.postDm(
         userId,
-        `⚠️ Upload failed for your ${title} permission slip. Please try again with the button above, or hand in a paper copy to a mentor.`,
+        e instanceof FileTooLargeError
+          ? `⚠️ That file is too big for your ${title} permission slip (the limit is ${MAX_SLIP_BYTES / 1024 / 1024} MB each). Take a photo or a smaller scan and try again with the button above, or hand in a paper copy to a mentor.`
+          : `⚠️ Upload failed for your ${title} permission slip. Please try again with the button above, or hand in a paper copy to a mentor.`,
         undefined,
         { kind: "slip_upload_failed", eventId },
       );

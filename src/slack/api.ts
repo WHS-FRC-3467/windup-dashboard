@@ -11,6 +11,12 @@ export class SlackApiError extends Error {
   }
 }
 
+export class FileTooLargeError extends Error {
+  constructor(public bytes: number, public maxBytes: number) {
+    super(`File is ${bytes} bytes; the limit is ${maxBytes}`);
+  }
+}
+
 // Slack Block Kit is loosely typed here on purpose.
 export type Block = Record<string, unknown>;
 
@@ -173,10 +179,15 @@ export class SlackClient {
   }
 
   /** Download a private file (url_private / url_private_download). */
-  async downloadPrivate(url: string): Promise<{ bytes: ArrayBuffer; contentType: string }> {
+  /** `maxBytes`: refuse (FileTooLargeError) a file Slack says is bigger, before reading it into memory. */
+  async downloadPrivate(url: string, maxBytes?: number): Promise<{ bytes: ArrayBuffer; contentType: string }> {
     const res = await this.fetchImpl(url, { headers: { authorization: `Bearer ${this.token}` } });
     if (!res.ok) throw new Error(`Slack file download failed: ${res.status}`);
-    return { bytes: await res.arrayBuffer(), contentType: res.headers.get("content-type") ?? "application/octet-stream" };
+    const declared = Number(res.headers.get("content-length") ?? "");
+    if (maxBytes !== undefined && Number.isFinite(declared) && declared > maxBytes) throw new FileTooLargeError(declared, maxBytes);
+    const bytes = await res.arrayBuffer();
+    if (maxBytes !== undefined && bytes.byteLength > maxBytes) throw new FileTooLargeError(bytes.byteLength, maxBytes);
+    return { bytes, contentType: res.headers.get("content-type") ?? "application/octet-stream" };
   }
 }
 

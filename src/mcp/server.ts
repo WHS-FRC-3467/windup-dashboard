@@ -128,7 +128,11 @@ async function callTool(env: Env, cfg: AppConfig, caller: McpCaller, params: any
   }
 }
 
+/** Most requests taken in one JSON-RPC batch: each tool call makes several D1 calls of the 50 a request may make. */
+const MAX_BATCH = 10;
+
 async function handleOne(env: Env, cfg: AppConfig, caller: McpCaller, req: RpcRequest, waitUntil: McpToolContext["waitUntil"]): Promise<RpcResponse | null> {
+  if (!req || typeof req !== "object" || Array.isArray(req)) return rpcError(null, -32600, "Invalid request");
   const isNotification = req.id === undefined;
   if (req?.jsonrpc !== "2.0" || typeof req.method !== "string") return isNotification ? null : rpcError(req?.id, -32600, "Invalid request");
   switch (req.method) {
@@ -174,7 +178,13 @@ export async function handleMcp(request: Request, env: Env, props: McpGrantProps
   }
   if (Array.isArray(body)) {
     if (!body.length) return json(rpcError(null, -32600, "Invalid request"), 400);
-    const out = (await Promise.all(body.map((r) => handleOne(env, cfg, caller, r as RpcRequest, waitUntil)))).filter((r): r is RpcResponse => r !== null);
+    if (body.length > MAX_BATCH) return json(rpcError(null, -32600, `Too many requests in one batch (at most ${MAX_BATCH}).`), 400);
+    // One after another: two write tools in a batch must not race each other's duplicate checks.
+    const out: RpcResponse[] = [];
+    for (const r of body) {
+      const res = await handleOne(env, cfg, caller, r as RpcRequest, waitUntil);
+      if (res) out.push(res);
+    }
     return out.length ? json(out) : new Response(null, { status: 202 });
   }
   const res = await handleOne(env, cfg, caller, body as RpcRequest, waitUntil);

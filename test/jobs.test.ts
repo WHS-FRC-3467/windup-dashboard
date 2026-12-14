@@ -108,6 +108,15 @@ describe("calendar sync", () => {
     expect(refreshEventMessage).toHaveBeenCalledTimes(1);
   });
 
+  it("a published event that moves forgets its lock re-render, so the new lock time is shown too", async () => {
+    const id = await insertEvent(env, { gcal_event_id: "m1", start_at: t("2026-11-10T23:00:00Z"), end_at: t("2026-11-11T01:00:00Z"), published_at: 1 });
+    await env.DB.prepare("INSERT INTO job_runs (job, run_key, ran_at) VALUES ('lock', ?1, 1)").bind(id).run();
+    calendarItems = [gEvent("m1", "Team Meeting", "2026-11-17T23:00:00Z", "2026-11-18T01:00:00Z")];
+    await syncCalendars(env, cfg, NOW);
+    expect((await row(env, "m1")).start_at).toBe(t("2026-11-17T23:00:00Z"));
+    expect(await env.DB.prepare("SELECT 1 FROM job_runs WHERE job = 'lock' AND run_key = ?1").bind(id).first()).toBeNull();
+  });
+
   it("location change note", async () => {
     const orig = { title: "Team meeting", start_at: t("2026-11-10T23:00:00Z"), end_at: t("2026-11-11T01:00:00Z"), location: "Shop", description: null, all_day: 0 };
     await insertEvent(env, { ...orig, gcal_event_id: "m1", published_at: 1, fingerprint: eventFingerprint(orig) });

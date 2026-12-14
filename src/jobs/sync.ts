@@ -241,12 +241,15 @@ async function syncOne(
     const what = buildChangeNote(cfg.timezone, postedDetails(row), d);
     note = reinstate ? (what ? `Event reinstated · ${what}` : "Event reinstated") : (what ?? "Details updated");
   }
-  await env.DB.prepare(
+  const update = env.DB.prepare(
     `UPDATE events SET title = ?2, description = ?3, location = ?4, start_at = ?5, end_at = ?6, all_day = ?7, html_link = ?8,
        status = 'scheduled', change_note = ?9, updated_at = ?10 WHERE id = ?1`,
-  )
-    .bind(row.id, d.title, d.description, d.location, d.start_at, d.end_at, d.all_day, ev.htmlLink, note, now)
-    .run();
+  ).bind(row.id, d.title, d.description, d.location, d.start_at, d.end_at, d.all_day, ev.htmlLink, note, now);
+  // A moved or reinstated event locks at a new time: forget that its lock was already shown, or
+  // the post would keep its buttons after the new lock passes (as the dashboard's edits do).
+  const relock = reinstate || row.start_at !== d.start_at || row.end_at !== d.end_at;
+  if (relock) await env.DB.batch([update, env.DB.prepare("DELETE FROM job_runs WHERE job = 'lock' AND run_key = ?1").bind(row.id)]);
+  else await update.run();
   s.updated++;
   if (postNeedsUpdate) {
     if (reinstate) s.reinstated++;
