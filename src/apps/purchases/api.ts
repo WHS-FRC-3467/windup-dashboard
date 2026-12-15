@@ -77,6 +77,26 @@ import {
 import { lookupUrl, productFor, searchVendor, vendorList } from "./vendors/index";
 import { vendorByKey } from "./vendors/sites";
 import { accountSpending, spendingFor } from "./spending";
+import {
+  boostersDto,
+  categoriesDto,
+  createBoosterRequest,
+  deleteBoosterRequest,
+  deleteSchoolPo,
+  denyBoosterRequest,
+  editBoosterRequest,
+  getBoosterDto,
+  getSchoolPoDto,
+  linkBoosterRequest,
+  listSchoolPos,
+  monthEnd,
+  monthEndCsv,
+  recordBoardVote,
+  saveSchoolPo,
+  setRowCategory,
+  setTagCategory,
+  signBoosterRequest,
+} from "./treasurer";
 import { attachOrderFile, readUpload, receiptsEnabled, uploadReceipt } from "./files";
 import { refreshShipments, trackingAuto } from "./tracking";
 import { messagingOn, notifyRequesters } from "./notify";
@@ -352,6 +372,140 @@ purchasesApi.get("/spending.csv", async (c) => {
 purchasesApi.get("/reimbursements", async (c) => {
   const { results } = await c.env.DB.prepare("SELECT * FROM purchase_reimbursements ORDER BY CASE status WHEN 'submitted' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END, created_at DESC LIMIT 500").all<ReimbursementRow>();
   return c.json(await reimbursementDtos(c.env, results));
+});
+
+// ---------------------------------------------------------------------------
+// Treasurer tab (./treasurer.ts). Reads: staff. Writes: admins, except signing a Booster
+// request, which the office's named signers may do (canSignOffice).
+// ---------------------------------------------------------------------------
+
+purchasesApi.use("/treasurer/*", async (c, next) => {
+  const a = c.get("actor");
+  if (!isStaff(a)) return c.json({ error: "forbidden", message: "Mentors only." }, 403);
+  const signing = c.req.method === "POST" && /\/treasurer\/boosters\/[^/]+\/sign$/.test(c.req.path);
+  if (c.req.method !== "GET" && !signing && a.role !== "admin") return c.json({ error: "forbidden", message: "Admins only." }, 403);
+  await next();
+});
+
+const CategoryZ = z.object({ category: z.string().max(60).nullable() });
+const BoosterZ = z.object({
+  title: z.string().max(120),
+  description: OptText(2000),
+  amountCents: z.number().int(),
+  category: OptText(60),
+  outsideBudget: z.boolean().optional(),
+});
+const PoZ = z.object({
+  poNumber: OptText(60),
+  vendor: z.string().max(120),
+  description: z.string().max(500),
+  amountCents: z.number().int(),
+  account: OptText(40),
+  category: OptText(60),
+  status: z.enum(["requested", "approved", "ordered", "received", "paid", "denied", "cancelled"]).optional(),
+  requestedOn: DateStr,
+  statusOn: DateStr.nullable().optional(),
+  orderId: z.string().max(40).nullable().optional(),
+  notes: OptText(1000),
+});
+
+purchasesApi.get("/treasurer/month-end", async (c) => c.json(await monthEnd(c.env, c.get("cfg"), c.req.query("month"))));
+
+purchasesApi.get("/treasurer/month-end.csv", async (c) => {
+  const layout = c.req.query("layout") === "summary" ? "summary" : "lines";
+  const d = await monthEnd(c.env, c.get("cfg"), c.req.query("month"));
+  const csv = monthEndCsv(d, layout);
+  return csvResponse(csv.name, csv.header, csv.rows as any);
+});
+
+purchasesApi.get("/treasurer/categories", async (c) => c.json(await categoriesDto(c.env, c.get("cfg"))));
+
+purchasesApi.patch("/treasurer/tags/:id/category", async (c) => {
+  const { category } = await jsonBody(c as any, CategoryZ);
+  await setTagCategory(c.env, c.get("cfg"), c.get("actor"), Number(c.req.param("id")), category);
+  await adminAudit(c, "tag.category", { tag: c.req.param("id"), category });
+  return c.json(await categoriesDto(c.env, c.get("cfg")));
+});
+
+for (const kind of ["orders", "reimbursements"] as const) {
+  purchasesApi.patch(`/treasurer/${kind}/:id/category`, async (c) => {
+    const { category } = await jsonBody(c as any, CategoryZ);
+    await setRowCategory(c.env, c.get("cfg"), c.get("actor"), kind === "orders" ? "order" : "reimbursement", c.req.param("id"), category);
+    await adminAudit(c, `${kind === "orders" ? "order" : "reimbursement"}.category`, { id: c.req.param("id"), category });
+    return c.json({ ok: true });
+  });
+}
+
+purchasesApi.get("/treasurer/boosters", async (c) => c.json(await boostersDto(c.env, c.get("cfg"), c.get("actor"))));
+
+purchasesApi.post("/treasurer/boosters", async (c) => {
+  const input = await jsonBody(c as any, BoosterZ);
+  const id = await createBoosterRequest(c.env, c.get("cfg"), c.get("actor"), input);
+  await adminAudit(c, "booster.create", { id, amount: input.amountCents });
+  return c.json(await getBoosterDto(c.env, id));
+});
+
+purchasesApi.patch("/treasurer/boosters/:id", async (c) => {
+  const input = await jsonBody(c as any, BoosterZ.partial());
+  const r = await editBoosterRequest(c.env, c.get("cfg"), c.get("actor"), c.req.param("id"), input);
+  await adminAudit(c, "booster.edit", { id: c.req.param("id"), fields: Object.keys(input), ...r });
+  return c.json(await getBoosterDto(c.env, c.req.param("id")));
+});
+
+purchasesApi.post("/treasurer/boosters/:id/sign", async (c) => {
+  const { office, undo } = await jsonBody(c as any, z.object({ office: z.enum(["president", "treasurer"]), undo: z.boolean().optional() }));
+  await signBoosterRequest(c.env, c.get("cfg"), c.get("actor"), c.req.param("id"), office, !!undo);
+  await adminAudit(c, undo ? "booster.unsign" : "booster.sign", { id: c.req.param("id"), office });
+  return c.json(await getBoosterDto(c.env, c.req.param("id")));
+});
+
+purchasesApi.post("/treasurer/boosters/:id/board", async (c) => {
+  const { vote, on, note } = await jsonBody(c as any, z.object({ vote: z.enum(["approved", "denied"]).nullable(), on: DateStr.nullable().optional(), note: OptText(500) }));
+  await recordBoardVote(c.env, c.get("cfg"), c.get("actor"), c.req.param("id"), vote, on, note);
+  await adminAudit(c, "booster.board", { id: c.req.param("id"), vote });
+  return c.json(await getBoosterDto(c.env, c.req.param("id")));
+});
+
+purchasesApi.post("/treasurer/boosters/:id/deny", async (c) => {
+  const { denied, note } = await jsonBody(c as any, z.object({ denied: z.boolean(), note: OptText(500) }));
+  await denyBoosterRequest(c.env, c.get("actor"), c.req.param("id"), denied, note);
+  await adminAudit(c, denied ? "booster.deny" : "booster.undeny", { id: c.req.param("id") });
+  return c.json(await getBoosterDto(c.env, c.req.param("id")));
+});
+
+purchasesApi.patch("/treasurer/boosters/:id/link", async (c) => {
+  const link = await jsonBody(c as any, z.object({ orderId: z.string().max(40).nullable().optional(), reimbursementId: z.string().max(40).nullable().optional() }));
+  await linkBoosterRequest(c.env, c.get("actor"), c.req.param("id"), link);
+  await adminAudit(c, "booster.link", { id: c.req.param("id"), ...link });
+  return c.json(await getBoosterDto(c.env, c.req.param("id")));
+});
+
+purchasesApi.delete("/treasurer/boosters/:id", async (c) => {
+  await deleteBoosterRequest(c.env, c.get("actor"), c.req.param("id"));
+  await adminAudit(c, "booster.delete", { id: c.req.param("id") });
+  return c.json({ ok: true });
+});
+
+purchasesApi.get("/treasurer/pos", async (c) => c.json(await listSchoolPos(c.env)));
+
+purchasesApi.post("/treasurer/pos", async (c) => {
+  const input = await jsonBody(c as any, PoZ);
+  const id = await saveSchoolPo(c.env, c.get("cfg"), c.get("actor"), null, input);
+  await adminAudit(c, "school_po.create", { id });
+  return c.json(await getSchoolPoDto(c.env, id));
+});
+
+purchasesApi.patch("/treasurer/pos/:id", async (c) => {
+  const input = await jsonBody(c as any, PoZ.partial());
+  await saveSchoolPo(c.env, c.get("cfg"), c.get("actor"), c.req.param("id"), input);
+  await adminAudit(c, "school_po.edit", { id: c.req.param("id"), fields: Object.keys(input) });
+  return c.json(await getSchoolPoDto(c.env, c.req.param("id")));
+});
+
+purchasesApi.delete("/treasurer/pos/:id", async (c) => {
+  await deleteSchoolPo(c.env, c.get("actor"), c.req.param("id"));
+  await adminAudit(c, "school_po.delete", { id: c.req.param("id") });
+  return c.json({ ok: true });
 });
 
 // ---------------------------------------------------------------------------

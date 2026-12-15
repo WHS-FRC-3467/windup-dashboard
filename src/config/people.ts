@@ -20,6 +20,8 @@ export const PEOPLE_PATHS = {
   admin_groups: ["access", "admin_groups"],
   mentor_groups: ["access", "mentor_groups"],
   coordinators: ["transport", "coordinators"],
+  booster_presidents: ["purchases", "boosters", "presidents"],
+  booster_treasurers: ["purchases", "boosters", "treasurers"],
   /** A single value (not a list) in the YAML; kept here as a list of zero or one. */
   groups_act_as: ["access", "groups_act_as"],
 } as const;
@@ -30,7 +32,7 @@ const LISTS = Object.keys(PEOPLE_PATHS) as PeopleList[];
 const SCALARS = new Set<PeopleList>(["groups_act_as"]);
 
 export function emptyPeople(): People {
-  return { admins: [], viewers: [], admin_groups: [], mentor_groups: [], coordinators: [], groups_act_as: [] };
+  return { admins: [], viewers: [], admin_groups: [], mentor_groups: [], coordinators: [], booster_presidents: [], booster_treasurers: [], groups_act_as: [] };
 }
 
 function getIn(obj: unknown, path: readonly string[]): unknown {

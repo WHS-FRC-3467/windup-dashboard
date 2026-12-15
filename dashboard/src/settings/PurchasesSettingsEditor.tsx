@@ -18,6 +18,8 @@ export function purchasesNavNodes(): NavNode[] {
     { id: "s-pu-messages", label: "Slack messages" },
     { id: "s-pu-budget", label: "Budget" },
     { id: "s-pu-accounts", label: "Spending accounts" },
+    { id: "s-pu-categories", label: "Budget categories" },
+    { id: "s-pu-boosters", label: "Booster approvals" },
     { id: "s-pu-lists", label: "Tags and stores" },
     { id: "s-pu-receipts", label: "Receipts folder" },
     { id: "s-pu-vendors", label: "Vendor sites" },
@@ -80,6 +82,48 @@ export function PurchasesSettingsEditor({ p, appOff, set }: PurchasesSettingsPro
           onChange={(v) => set(path("accounts"), v)}
           hint="One per line, e.g. WHS or Personal/Donation. An admin picks one when marking a cart ordered, recording a past order or paying a reimbursement, and the Spending page totals each one under By account. These are separate from tags. Renaming or removing one doesn't change orders already saved under the old name."
         />
+      </section>
+
+      <section className="card" id="s-pu-categories">
+        <h3>Budget categories</h3>
+        <ListInput
+          label="Categories of the Treasurer's monthly report"
+          lines
+          value={p?.budget_categories}
+          onChange={(v) => set(path("budget_categories"), v)}
+          hint="One per line, as “Category” or “Category: Subcategory” (e.g. Tools: Safety Gear). Each tag maps to one under Purchases → Treasurer → Budget categories, and the month-end export groups spending by account and category. When an item's tags fall under different categories, the one listed first wins."
+        />
+      </section>
+
+      <section className="card" id="s-pu-boosters">
+        <h3>Booster approvals</h3>
+        <p className="muted small">
+          Spending Boosters money needs a written request that the Boosters President and Treasurer both approve, and a Board vote when it is outside the budget. Requests are recorded under
+          Purchases → Treasurer → Booster approvals; Boosters spending without an approved request is flagged there and on the month-end report.
+        </p>
+        <ListInput
+          label="Accounts paid with Booster money"
+          lines
+          value={p?.boosters?.accounts}
+          onChange={(v) => set(path("boosters", "accounts"), v)}
+          hint="Names from Spending accounts above, one per line (e.g. BOOSTERS)."
+        />
+        <div className="grid-2">
+          <ListInput
+            label="Boosters President (Google email)"
+            lines
+            value={p?.boosters?.presidents}
+            onChange={(v) => set(path("boosters", "presidents"), v)}
+            hint="Who may approve as President. Empty: any admin records the President's approval. Kept private, like the access lists."
+          />
+          <ListInput
+            label="Boosters Treasurer (Google email)"
+            lines
+            value={p?.boosters?.treasurers}
+            onChange={(v) => set(path("boosters", "treasurers"), v)}
+            hint="Who may approve as Treasurer. They need dashboard access (admin or mentor). One person can't approve for both offices."
+          />
+        </div>
       </section>
 
       <section className="card" id="s-pu-lists">

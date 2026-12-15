@@ -406,6 +406,7 @@ make it yours. (Searching the code for `3467` and `Windham` finds them all.)
 | "NO 3467 Meeting" blackout example | `dashboard/src/pages/Help.tsx`, `dashboard/src/settings/EventTypeEditor.tsx` |
 | `@team3467.org` placeholder emails | `dashboard/src/pages/Settings.tsx`, `dashboard/src/settings/GroupTest.tsx`, `dashboard/src/apps/transport/pages/Board.tsx` |
 | "Windham High School" placeholder pickup spot | `dashboard/src/settings/TransportSettingsEditor.tsx`, `dashboard/src/apps/transport/pages/My.tsx` |
+| Treasurer report categories, starter-tag defaults, "Boosters" and "WHS purchase orders" wording | `purchases.budget_categories` and `purchases.boosters` in `config/config.yaml` (Settings); `DEFAULT_TAG_CATEGORIES` in `src/apps/purchases/treasurer.ts`; `dashboard/src/apps/purchases/pages/Treasurer.tsx` |
 
 The app names (Windup Attendance, Windup Transport, …) are the product's names, and fine to keep.
 Run `npm test`, `npm run typecheck` and `npm run build` after changing code. That's what the

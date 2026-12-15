@@ -392,3 +392,33 @@ Steps 3–5 (dashboard) and 6 (Slack) can be built in parallel once 1–2 exist.
 5. Dropped: we don't fetch VendorDiff.
 6. All three frctools ideas are **in v1**. Requesters can pick tags or type a new one.
 7. **Record past orders** (added 2026-11-19): admins enter orders placed before the app existed, so history and spending are complete (§4).
+
+## 14. Treasurer tab (added 2026-12-15)
+
+Purchases → **Treasurer** (staff; writes are admin-only) serves the Booster Treasurer's monthly
+financial report and the bylaws' Booster approvals. Code: `src/apps/purchases/treasurer.ts`,
+`dashboard/src/apps/purchases/pages/Treasurer.tsx`, migration `0030_treasurer.sql`.
+
+- **Budget categories.** `purchases.budget_categories` lists the report's categories
+  ("Category: Subcategory"; defaults follow the team's report). Each tag maps to one
+  (`purchase_tags.budget_category`; NULL = the built-in default for a starter tag, `""` = none on
+  purpose). An order or reimbursement may have its own category (`budget_category`), which wins
+  over its tags. An item whose tags map to several categories goes under the one listed first.
+- **Month-end report** (`GET /treasurer/month-end?month=YYYY-MM`, CSV `lines` or `summary`):
+  orders placed and reimbursements paid in the month, with the Spending page's amounts (actual
+  total split over items), one line per order and category. It also lists reimbursements still
+  owed, WHS purchase orders requested or open, and Booster requests made, decided or waiting.
+  With no month: this month, or last month during the first week.
+- **Booster requests.** A written request for Boosters money (`purchase_booster_requests`) needs
+  the President and the Treasurer (two different people) and, when marked outside the budget, a
+  Board vote. Who may sign: `purchases.boosters.presidents` / `treasurers` (private emails, may be
+  mentors); empty = any admin records it. A new amount, title or out-of-budget flag clears the
+  approvals. A request links to the cart, order or reimbursement it covers. Orders and paid
+  reimbursements on a `purchases.boosters.accounts` account with no approved request are
+  **flagged, not blocked** (Boosters approvals happen at meetings and by email, and orders are
+  also recorded after the fact).
+- **WHS purchase orders** (`purchase_school_pos`): vendor, amount, PO number, status
+  (requested → approved → ordered → received → paid, or denied / cancelled), account, category.
+  They are tracked only and never counted in Spending, so an order placed in Windup and its PO
+  are not counted twice.
+- Claude connector: `purchases_month_end` (read).

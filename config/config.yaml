@@ -322,6 +322,48 @@ purchases:
       FIRST,
       Personal/Donation
     ]
+  # Budget categories of the Treasurer's monthly financial report ("Category: Subcategory").
+  # Each tag maps to one under Purchases -> Treasurer -> Budget categories; the month-end
+  # export groups orders and reimbursements by account and category.
+  budget_categories:
+    - "Parts (Robot)"
+    - "Tools: Tools"
+    - "Tools: Safety Gear"
+    - "Tools: Other"
+    - "Materials: Shop"
+    - "Materials: Field Build"
+    - "Materials: Field and Game Pieces"
+    - Computers
+    - Software Licensing
+    - "Registration Fees: Off-Season"
+    - "Registration Fees: Comp Season"
+    - "Registration Fees: DCMP"
+    - "Registration Fees: Championship"
+    - Robot Transportation
+    - "Team Gear: T-Shirts"
+    - "Team Gear: Collared Shirts"
+    - "Food: Off-Season"
+    - "Food: DCMP"
+    - "Food: Championship"
+    - "Travel: DCMP"
+    - "Travel: Championship"
+    - "Operational: Bank Fees"
+    - "Operational: Insurance"
+    - "Operational: Mailing/PO Box"
+    - "Operational: Marketing and Printing"
+    - "Operational: Office Supplies"
+    - "Operational: Food Supplies"
+    - "Operational: Tax Preparation"
+    - "Operational: Trailer"
+    - "Operational: Website"
+  # Boosters money (bylaws): the President and the Treasurer both approve a written request, and
+  # one outside the budget also needs a Board vote. Requests live under Purchases -> Treasurer.
+  boosters:
+    accounts: [ BOOSTERS ] # accounts above that are paid with Booster money
+    # Google emails of who may approve for each office. Like the access lists, these are kept in
+    # the dashboard's private database: edit them in Settings. Empty = any admin records it.
+    presidents: []
+    treasurers: []
   # Stores offered for "Other store" requests (anyone can also type a store name).
   other_stores: [ Amazon, Home Depot, "Lowe's", McMaster-Carr, DigiKey, Mouser ]
   # Shared Drive folder id for receipts. Empty = receipt uploads off. The service account
