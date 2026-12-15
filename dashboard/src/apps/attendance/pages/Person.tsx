@@ -1,8 +1,10 @@
+import { useState } from "react";
 import { Link, useParams } from "react-router";
 import type { PersonDetail } from "../../../../../src/api/types";
-import { driveUrl } from "../../../api";
-import { Avatar, Badge, ErrorBox, Loading, PageHeader, useApi } from "../../../components";
+import { api, driveUrl, errorMessage } from "../../../api";
+import { Avatar, Badge, ErrorBox, Loading, PageHeader, useApi, useFlash, useIsAdmin } from "../../../components";
 import { fmtDateTime, fmtTime, fmtWhen, hoursCategoryLabel, hrs, pct } from "../../../format";
+import { ProgressCard } from "../ProgressCard";
 
 export function PersonPage() {
   const { userId = "" } = useParams();
@@ -10,7 +12,7 @@ export function PersonPage() {
   if (loading && !data) return <Loading />;
   if (error && !data) return <ErrorBox message={error} onRetry={reload} />;
   if (!data) return null;
-  const { stats: s, timeline } = data;
+  const { stats: s, timeline, progress, reviewNotes } = data;
 
   return (
     <>
@@ -41,6 +43,34 @@ export function PersonPage() {
         <Stat label="Responses" value={String(s.responses)} />
         <Stat label="Said attending" value={String(s.attending)} />
       </div>
+
+      <h2>Membership and varsity letter</h2>
+      <section className="card">
+        <ProgressCard progress={progress} />
+        <ProgressAdmin data={data} onChanged={reload} />
+      </section>
+
+      {reviewNotes.length > 0 && (
+        <>
+          <h2>Roster review notes</h2>
+          <section className="card">
+            <ul className="feed">
+              {reviewNotes.map((n) => (
+                <li key={n.month} className="feed-item">
+                  <strong>{monthName(n.month)}</strong>
+                  <p className="feed-text">{n.note}</p>
+                  <span className="muted small">
+                    {fmtDateTime(n.updatedAt)} · {n.updatedBy}
+                  </span>
+                </li>
+              ))}
+            </ul>
+            <p className="small">
+              <Link to="/attendance/review">Open the roster review</Link> to add or change a note.
+            </p>
+          </section>
+        </>
+      )}
 
       <h2>Timeline</h2>
       {timeline.length === 0 ? (
@@ -132,6 +162,68 @@ export function PersonPage() {
         </div>
       )}
     </>
+  );
+}
+
+const monthName = (key: string) => {
+  const [y, m] = key.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, 15)).toLocaleString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
+};
+
+/** Admins: tick this season's leadership role, and seasons on the team before Windup kept records. */
+function ProgressAdmin({ data, onChanged }: { data: PersonDetail; onChanged: () => void }) {
+  const admin = useIsAdmin();
+  const lead = data.progress.varsity?.requirements.find((r) => r.id === "leadership");
+  const [note, setNote] = useState(lead?.hint ?? "");
+  const [prior, setPrior] = useState(String(data.priorSeasons));
+  const [busy, setBusy] = useState(false);
+  const flash = useFlash();
+  if (!admin || !data.progress.varsity) return null;
+  const run = async (path: string, body: unknown, ok: string) => {
+    setBusy(true);
+    try {
+      await api(path, { method: "PUT", body });
+      flash.show("good", ok);
+      onChanged();
+    } catch (e) {
+      flash.show("bad", errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const base = `/api/people/${encodeURIComponent(data.stats.userId)}`;
+  return (
+    <div className="prog-admin">
+      {flash.node}
+      {lead && (
+        <>
+          <label className="inline-field">
+            <span>Leadership role or project ({data.progress.label})</span>
+            <input type="text" value={note} maxLength={200} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Build captain" />
+          </label>
+          <button type="button" className="btn btn-small" disabled={busy} onClick={() => run(`${base}/leadership`, { season: data.progress.season, done: true, note }, "Leadership marked.")}>
+            {lead.done ? "Update" : "Mark leadership"}
+          </button>
+          {lead.done && (
+            <button type="button" className="btn btn-small btn-ghost" disabled={busy} onClick={() => run(`${base}/leadership`, { season: data.progress.season, done: false }, "Leadership cleared.")}>
+              Clear
+            </button>
+          )}
+        </>
+      )}
+      <label className="inline-field">
+        <span>Seasons before Windup</span>
+        <input type="number" min={0} max={8} value={prior} onChange={(e) => setPrior(e.target.value)} style={{ width: "5em" }} />
+      </label>
+      <button
+        type="button"
+        className="btn btn-small"
+        disabled={busy || prior === String(data.priorSeasons) || !/^[0-8]$/.test(prior)}
+        onClick={() => run(`${base}/prior-seasons`, { seasons: Number(prior) }, "Seasons saved.")}
+      >
+        Save seasons
+      </button>
+    </div>
   );
 }
 
