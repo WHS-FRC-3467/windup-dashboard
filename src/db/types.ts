@@ -32,6 +32,8 @@ export interface EventRow {
   /** Set when an admin cancelled the event from the dashboard (migration 0007); calendar sync leaves it alone. */
   cancelled_by?: string | null;
   cancelled_at?: number | null;
+  /** Admin wording for the permission form's description box (migration 0029); null = automatic (src/slips/form.ts). */
+  slip_form_text?: string | null;
   created_at: number;
   updated_at: number;
 }

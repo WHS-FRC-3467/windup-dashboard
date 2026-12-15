@@ -15,6 +15,9 @@ import { notifyResponsesReopened } from "../slack/jobs";
 import { CANCEL_REASON_MAX, cancelEvent, reinstateEvent } from "../slack/cancel";
 import { notifySlipVerified, promptForSlip } from "../slips/index";
 import { logSlip } from "../slips/log";
+import { SLIP_FORM_TEXT_MAX, renderSlipForm, slipFormFor, slipFormInfo } from "../slips/form";
+import { pdfResponse } from "../slips/routes";
+import type { SlackUserRow } from "../db/types";
 import { recordCheckin } from "../checkin/record";
 import { attendFromCheckin, runAfterResponse } from "../checkin/attend";
 import { ApiError, OptString, TimeParam, jsonBody, jsonErrorHandler, notFound, queryParams, sameOriginOnly } from "./http";
@@ -309,6 +312,43 @@ apiRoutes.delete("/events/:id/slips/:userId", requireAdmin, async (c) => {
   await audit(c.env, user.email, "slip_clear", { eventId: id, userId });
   if (r.meta.changes > 0) await logSlip(c.env, { eventId: id, userId, action: "cleared", byEmail: user.email });
   return c.json({ ok: true, removed: r.meta.changes > 0 });
+});
+
+// ---------------------------------------------------------------------------
+// Pre-filled permission form (src/slips/form.ts)
+// ---------------------------------------------------------------------------
+
+/** The event's form as a PDF. `?user=U...` fills in that student's name; without it the name lines are blank. */
+apiRoutes.get("/events/:id/slip-form", async (c) => {
+  const ev = await loadEvent(c, c.req.param("id"));
+  const cfg = await getConfig(c.env);
+  const form = slipFormFor(cfg, ev);
+  if (!form) throw notFound("This event has no permission form.");
+  const userId = c.req.query("user");
+  let name: string | null = null;
+  if (userId) {
+    if (!/^[A-Z0-9]{1,32}$/.test(userId)) throw new ApiError(400, "bad_request", "Invalid user id.");
+    const u = await c.env.DB.prepare("SELECT * FROM slack_users WHERE user_id = ?1").bind(userId).first<SlackUserRow>();
+    name = u?.real_name || u?.display_name || null;
+  }
+  const pdf = await renderSlipForm(c.env, cfg, ev, form, name);
+  return pdfResponse(pdf.bytes, pdf.fileName);
+});
+
+/** Admin wording for the form's description box; `text: null` (or empty) goes back to the automatic text. */
+apiRoutes.put("/events/:id/slip-form", requireAdmin, async (c) => {
+  const user = c.get("user")!;
+  const id = c.req.param("id");
+  const { text } = await jsonBody(c, z.object({ text: z.string().max(SLIP_FORM_TEXT_MAX).nullable() }));
+  const ev = await loadEvent(c, id);
+  const cfg = await getConfig(c.env);
+  const form = slipFormFor(cfg, ev);
+  if (!form) throw notFound("This event has no permission form.");
+  const value = text?.trim() ? text.trim() : null;
+  await c.env.DB.prepare("UPDATE events SET slip_form_text = ?1, updated_at = ?2 WHERE id = ?3").bind(value, Date.now(), id).run();
+  await audit(c.env, user.email, value ? "slip_form_text_set" : "slip_form_text_reset", { eventId: id });
+  const info = await slipFormInfo(c.env, cfg, { ...ev, slip_form_text: value }, form);
+  return c.json({ title: form.title, ...info });
 });
 
 // ---------------------------------------------------------------------------

@@ -231,3 +231,9 @@ html {
     -webkit-overflow-scrolling: touch;
   }
 }
+
+@media (max-width: 640px) {
+  .slip-form-facts {
+    grid-template-columns: 1fr;
+  }
+}

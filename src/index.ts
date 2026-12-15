@@ -8,6 +8,7 @@
  *   /api/qr/*     Admin QR display tokens                         -> src/checkin/routes.ts
  *   /api/*        Dashboard JSON API                              -> src/api/routes.ts
  *   /checkin/*    Student QR check-in (+ Sign in with Slack)      -> src/checkin/routes.ts
+ *   /slips/*      Pre-filled permission form (signed link)       -> src/slips/routes.ts
  *   /mcp, /authorize, /oauth/*, /.well-known/oauth-*  Claude connector (MCP + OAuth) -> src/mcp/
  *   /api/mcp/*    Claude connector connections (Settings)          -> src/mcp/api.ts
  *   everything else: dashboard SPA (static assets)
@@ -23,6 +24,7 @@ import { apiRoutes } from "./api/routes";
 import { hubRoutes } from "./api/hub";
 import { studentRoutes } from "./api/student";
 import { checkinRoutes, qrApiRoutes } from "./checkin/routes";
+import { slipRoutes } from "./slips/routes";
 import { runScheduledJobs } from "./jobs/index";
 import { DM_OUTBOX_CRON, drainDmOutbox } from "./slack/outbox";
 import { APPS } from "./apps/index";
@@ -82,6 +84,7 @@ app.route("/api", hubRoutes);
 app.route("/api/student", studentRoutes);
 app.route("/api", apiRoutes);
 app.route("/checkin", checkinRoutes);
+app.route("/slips", slipRoutes);
 
 app.onError((err, c) => {
   console.error("Unhandled error", err);

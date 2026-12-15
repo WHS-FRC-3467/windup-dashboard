@@ -100,10 +100,25 @@ export interface EventPerson {
   slip: SlipInfo | null;
 }
 
+export interface SlipFormDetail {
+  /** e.g. "4-H Activity Youth Permission and Release Form" */
+  title: string;
+  /** The "Name & Date(s) of Event" line. */
+  eventLine: string;
+  /** The description box as printed. */
+  description: string;
+  /** What the box says without an admin's wording. */
+  automatic: string;
+  /** An admin's wording is in use. */
+  custom: boolean;
+}
+
 export interface EventDetail extends EventSummary {
   description: string | null;
   slipRequired: boolean;
   slipDeadline: number | null;
+  /** The pre-filled permission form (config slips.form); null when the event has none. */
+  slipForm: SlipFormDetail | null;
   checkinEnabled: boolean;
   /** Scheduled lock time from the event type (ignores admin overrides). */
   lockAt: number | null;
@@ -433,7 +448,8 @@ export interface StudentEvent {
   locked: boolean;
   /** When answers close, if they do. */
   lockAt: number | null;
-  slip: { required: boolean; status: SlipStatusValue | null; deadline: number | null };
+  /** formUrl: the student's pre-filled permission form (config slips.form), while one is still needed. */
+  slip: { required: boolean; status: SlipStatusValue | null; deadline: number | null; formUrl: string | null };
   checkin: CheckinInfo | null;
 }
 

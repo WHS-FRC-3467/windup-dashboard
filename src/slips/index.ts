@@ -12,6 +12,7 @@ import { formatShort, isoDate } from "../lib/time";
 import { logSlip } from "./log";
 import { getExpectedResponders, slipRequiredFor } from "../slack/roster";
 import { queueDms, type QueuedDm } from "../slack/outbox";
+import { slipFormFor, slipFormUrl } from "./form";
 
 import { SLIP_MODAL_CALLBACK, SLIP_UPLOAD_ACTION } from "./ids";
 export { SLIP_MODAL_CALLBACK, SLIP_UPLOAD_ACTION };
@@ -42,11 +43,23 @@ function mrkdwnEscape(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
-/** The DM text + blocks asking for a slip. */
-export function slipPromptMessage(cfg: AppConfig, ev: EventRow, slip: SlipRow | null, prefix = ""): { text: string; blocks: Block[] } {
+/** The DM text + blocks asking for a slip, with a link to the student's pre-filled form when `slips.form` is set. */
+export async function slipPromptMessage(
+  env: Env,
+  cfg: AppConfig,
+  ev: EventRow,
+  userId: string,
+  slip: SlipRow | null,
+  prefix = "",
+): Promise<{ text: string; blocks: Block[] }> {
   const deadline = slipDeadline(cfg, ev) ?? ev.start_at;
   const title = mrkdwnEscape(ev.title);
   let text = `${prefix}📝 *${title}* needs a signed permission slip by *${formatShort(cfg.timezone, deadline)}*. Take clear photos of every signed page and upload them here.`;
+  const form = slipFormFor(cfg, ev);
+  if (form) {
+    const url = await slipFormUrl(env, ev.id, userId);
+    text += `\n\n📄 <${url}|Download the ${mrkdwnEscape(form.title)}>: it's already filled in for this event. Print it or fill it in on a phone, have a parent or guardian sign both pages, then upload it.`;
+  }
   if (slip?.status === "rejected") {
     text += `\n\n⚠️ Your last slip wasn't accepted${slip.note ? `: _${mrkdwnEscape(slip.note)}_` : "."} Please upload it again.`;
   }
@@ -65,7 +78,8 @@ export function slipPromptMessage(cfg: AppConfig, ev: EventRow, slip: SlipRow | 
       ],
     },
   ];
-  return { text: text.replace(/\*/g, ""), blocks };
+  // Plain-text fallback (notifications): Slack's <url|label> becomes "label: url".
+  return { text: text.replace(/\*/g, "").replace(/<([^|>]+)\|([^>]+)>/g, "$2 ($1)"), blocks };
 }
 
 /** DM the student an "Upload permission slip" button if the event's type requires a slip and none is submitted/verified. */
@@ -78,7 +92,7 @@ export async function promptForSlip(env: Env, eventId: string, userId: string): 
   if (!slipRequiredFor(await getExpectedResponders(env, cfg, ev.type_id), userId)) return;
   const slip = await loadSlip(env, eventId, userId);
   if (slip && (slip.status === "submitted" || slip.status === "verified")) return;
-  const msg = slipPromptMessage(cfg, ev, slip);
+  const msg = await slipPromptMessage(env, cfg, ev, userId, slip);
   await SlackClient.fromEnv(env).postDm(userId, msg.text, msg.blocks, { kind: "slip_prompt", eventId });
 }
 
@@ -306,7 +320,7 @@ export async function runSlipReminders(env: Env, now: Date): Promise<void> {
       for (const u of users) {
         if (!slipRequiredFor(expected, u.user_id)) continue;
         const slip = u.slip_status ? ({ status: u.slip_status, note: u.slip_note } as SlipRow) : null;
-        const msg = slipPromptMessage(cfg, ev, slip, "Reminder: ");
+        const msg = await slipPromptMessage(env, cfg, ev, u.user_id, slip, "Reminder: ");
         dms.push({ userId: u.user_id, text: msg.text, blocks: msg.blocks, meta: { kind: "slip_reminder", eventId: ev.id } });
       }
       if (dms.length) await queueDms(env, dms, t);

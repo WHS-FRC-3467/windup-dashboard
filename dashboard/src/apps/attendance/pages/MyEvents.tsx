@@ -191,7 +191,17 @@ function EventCard({ ev, onAnswered }: { ev: StudentEvent; onAnswered: (ev: Stud
           </div>
         ))}
       {slip && ev.slip.status !== "verified" && ev.slip.status !== "submitted" && (
-        <p className="small muted">Upload your slip from the Slack message the bot sent you.</p>
+        <p className="small muted">
+          {ev.slip.formUrl && (
+            <>
+              <a href={ev.slip.formUrl} target="_blank" rel="noreferrer">
+                Download the permission form
+              </a>{" "}
+              (already filled in for this event), have a parent sign it, then upload{" "}
+            </>
+          )}
+          {ev.slip.formUrl ? "it" : "Upload your slip"} from the Slack message the bot sent you.
+        </p>
       )}
       {err && (
         <p className="alert alert-error" role="alert">

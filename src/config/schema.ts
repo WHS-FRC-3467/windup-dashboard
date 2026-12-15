@@ -356,6 +356,28 @@ export const AppConfig = z
       .object({
         /** Drive folder (in a Shared Drive) under which per-event folders are created. */
         drive_parent_folder: z.string().min(1),
+        /**
+         * A pre-filled permission form per event (src/slips/form.ts): the blank fillable PDF with the
+         * event's name, dates, address and transport plan filled in, linked from the slip prompt.
+         * Omit it to send the prompt without a form.
+         */
+        form: z
+          .object({
+            /** The blank form, a fillable PDF shipped with the dashboard (dashboard/public). Its field names are in src/slips/form.ts. */
+            template: z
+              .string()
+              .regex(/^\/forms\/[A-Za-z0-9._-]+\.pdf$/, "must be a PDF under /forms/ in dashboard/public")
+              .default("/forms/4h-permission-release.pdf"),
+            /** Shown on the form and in the slip prompt, e.g. "UNH 4-H Activity Youth Permission and Release Form". */
+            title: z.string().min(1).default("4-H Activity Youth Permission and Release Form"),
+            /** The club named on the form. */
+            club: z.string().min(1).default("4-H Club"),
+            /** First line of the description. {event} is the event's title, {club} the club above. */
+            activity: z.string().min(1).default("{event} with the {club}."),
+            /** Transport line when the event has no team transport in Windup Transport. */
+            no_transport: z.string().min(1).default("No transportation provided to/from event. Families are responsible before/after event."),
+          })
+          .optional(),
       })
       .optional(),
     /** Check-in QR codes shown by admins. */
