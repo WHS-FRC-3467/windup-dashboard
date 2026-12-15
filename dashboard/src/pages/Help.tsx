@@ -18,6 +18,7 @@ const SECTIONS: { id: string; title: string; admin?: boolean }[] = [
   { id: "slips", title: "Permission slips", admin: true },
   { id: "changes", title: "Change or cancel an event" },
   { id: "hours", title: "Hours and attendance" },
+  { id: "review", title: "Roster review and varsity letters" },
   { id: "activity", title: "The Activity log" },
   { id: "settings", title: "Change settings", admin: true },
   { id: "access", title: "Give someone access", admin: true },
@@ -124,6 +125,10 @@ export function HelpPage() {
             <Link to="/attendance/people">People</Link>
           </dt>
           <dd>Everyone on the roster, with their hours, attendance rate, check-ins and responses. Click a name to see that person's history.</dd>
+          <dt>
+            <Link to="/attendance/review">Roster review</Link>
+          </dt>
+          <dd>Each student's attendance month by month, flagged below 50%, with notes from check-ins, and their membership and varsity letter progress.</dd>
           {admin && (
             <>
               <dt>
@@ -328,6 +333,27 @@ export function HelpPage() {
         </p>
         <p>Click a person's name to see every event they were invited to, what they answered, whether they checked in, and their slip status.</p>
         <p className="tip">Hours only count for event types that have "Counts toward hours" turned on, and only if the person checked in.</p>
+      </Section>
+
+      <Section id="review">
+        <p>
+          The <Link to="/attendance/review">Roster review</Link> page has one column per month of the season. Each cell is the student's attendance at core
+          events that month. A month below the threshold (50% unless Settings say otherwise) turns red once it ends; the <Ui>Season</Ui> column is the
+          season so far. Tick <Ui>Flagged only</Ui> before the end-of-month review.
+        </p>
+        <p>
+          Click a month to write a note, for example what was said at a check-in with two mentors. Notes are for staff only: students never see them, and
+          neither does the Claude connector. Mentors and admins can both write them.
+        </p>
+        <p>
+          The <Ui>Member</Ui> and <Ui>Letter</Ui> columns count the membership and varsity letter requirements a student has met this season. Click a
+          student for the full list. Letter hours are core and bonus meeting hours from September through May. District Events, fundraisers and outreach
+          come from check-ins at event types marked with what they <Ui>Count as</Ui> (Settings → Event types). An admin ticks a student's leadership role
+          and enters seasons from before Windup on the student's page. Students see their own progress on their home page and My events.
+        </p>
+        <p className="tip">
+          Competitions usually have QR check-in off, so check students in by hand at a District Event, or it won't count toward their letter.
+        </p>
       </Section>
 
       <Section id="activity">

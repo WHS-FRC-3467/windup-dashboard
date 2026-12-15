@@ -137,6 +137,7 @@ describe("attendance MCP tools", () => {
       "attendance_hours_report",
       "attendance_list_events",
       "attendance_person",
+      "attendance_roster_review",
     ]);
     for (const t of attendanceMcpTools) {
       expect(t.access).toBe("read");
