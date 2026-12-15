@@ -8,6 +8,7 @@ import { eventTypeById, parseDuration } from "../config/schema";
 import type { CheckinRow, EventRow, ResponseRow, SlipRow, SlackUserRow } from "../db/types";
 import { displayName } from "../db/types";
 import { isLocked, isReopened, lockTime } from "../db/rsvp";
+import { slipFormFor, slipFormInfo } from "../slips/form";
 import { getExpectedResponders, slipRequiredFor } from "../slack/roster";
 import { creditedHours, hoursCategory } from "../lib/hours";
 import { emptyBucket, eventKind } from "../lib/review";
@@ -250,6 +251,8 @@ export async function getEventDetail(env: Env, cfg: AppConfig, ev: EventRow, now
 
   const attending = people.filter((p) => p.rsvp === "attending");
   const checkinEnabled = !!t?.checkin?.enabled;
+  const form = slipFormFor(cfg, ev);
+  const slipForm = form ? { title: form.title, ...(await slipFormInfo(env, cfg, ev, form)) } : null;
   return {
     ...summaryBase(cfg, ev, now),
     counts: {
@@ -262,6 +265,7 @@ export async function getEventDetail(env: Env, cfg: AppConfig, ev: EventRow, now
     description: ev.description,
     slipRequired: reqSlip,
     slipDeadline: reqSlip && t?.permission_slip ? ev.start_at - parseDuration(t.permission_slip.deadline_before) : null,
+    slipForm,
     checkinEnabled,
     lockAt: lockTime(cfg, ev),
     responsesOverride: ev.responses_override

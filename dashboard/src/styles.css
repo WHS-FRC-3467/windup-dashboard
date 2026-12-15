@@ -3420,4 +3420,17 @@ input[type="color"] {
 .prog-details summary {
   cursor: pointer;
   margin-bottom: 8px;
+/* Event page: the pre-filled permission form */
+.slip-form-card {
+  margin-top: 16px;
+}
+.slip-form-facts {
+  grid-template-columns: minmax(180px, 1fr) minmax(0, 2fr);
+}
+.slip-form-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.slip-form-card textarea {
+  width: 100%;
 }

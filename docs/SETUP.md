@@ -248,6 +248,7 @@ Once the dashboard is running you can change almost everything on its Settings p
 | `calendars` | Your calendar ID from step 3 |
 | `roster.default_usergroups` | Your Slack user group ids (`S…`). Find them in Slack → People → User groups → the group → ⋮ → *Copy group ID*. You can also pick them on the Settings page later. |
 | `slips.drive_parent_folder` | Your Shared Drive folder id from step 3 |
+| `slips.form` (optional) | A pre-filled permission form linked from the slip prompt. Leave it out unless your slips are the UNH 4-H form; for another fillable form, put the PDF in `dashboard/public/forms/` and change `FORM_FIELDS` in `src/slips/form.ts` to its field names |
 | `calendar_edits` | Set `enabled: false` and delete `act_as`, unless you set up the optional calendar edits |
 | `event_types[].channel` | Your Slack channel ids (`C…`). In Slack: channel name → *View channel details*, at the bottom. |
 | `event_types[].audience.usergroups` | Your user group ids |
@@ -380,6 +381,7 @@ make it yours. (Searching the code for `3467` and `Windham` finds them all.)
 | Repository the dashboard commits Settings to | `GITHUB_REPO` in `wrangler.toml` (step 2) |
 | Slack app URLs and bot name | `slack-app-manifest.yaml` (step 4) |
 | Calendar, channels, user groups, Drive folder | `config/config.yaml` (step 7) |
+| Permission form: the UNH 4-H form, the club name and its wording | `dashboard/public/forms/4h-permission-release.pdf`, `slips.form` in `config/config.yaml`, `FORM_FIELDS` in `src/slips/form.ts` (or leave `slips.form` out) |
 | Vendor-site user agent | `USER_AGENT` in `src/apps/purchases/vendors/fetcher.ts`. Point it at your repo, so stores know who is asking. |
 | Commit author email for Settings saves | `committer` in `src/api/github.ts` |
 | "Set up your own copy" link on the Help page | `dashboard/src/pages/Help.tsx` (search for `SETUP.md`). Point it at your repo, or leave it. |
