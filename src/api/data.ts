@@ -9,7 +9,7 @@ import type { CheckinRow, EventRow, ResponseRow, SlipRow, SlackUserRow } from ".
 import { displayName } from "../db/types";
 import { isLocked, isReopened, lockTime } from "../db/rsvp";
 import { getExpectedResponders, slipRequiredFor } from "../slack/roster";
-import { creditedHours } from "../lib/hours";
+import { creditedHours, hoursCategory } from "../lib/hours";
 import { calendarEditsOn } from "../google/calendarEdit";
 import { checkinWindow } from "../checkin/record";
 import type {
@@ -131,6 +131,7 @@ function summaryBase(cfg: AppConfig, ev: EventRow, now: number): Omit<EventSumma
     title: ev.title,
     typeId: ev.type_id,
     typeName: typeName(cfg, ev.type_id),
+    hoursCategory: hoursCategory(eventTypeById(cfg, ev.type_id)),
     location: ev.location,
     startAt: ev.start_at,
     endAt: ev.end_at,
@@ -295,9 +296,11 @@ export interface PeopleStatsResult {
 /**
  * Hours = sum of scheduled length (end − start) of checked-in, non-cancelled events whose type counts_for_hours,
  * except check-ins an admin marked "Not Productive" (those still count as check-ins and as attended).
+ * Hours is split by the type's hours_category into coreHours, bonusHours and volunteerHours (they add up to Hours).
+ * Bonus and volunteer events are optional: they are never eligible for attendance rate, so missing one costs nothing.
  * Check-ins = check-ins at non-cancelled events.
  * Attendance rate = eligible events attended ÷ eligible events, where an event is eligible for a person if it is
- * published, not cancelled, already started, its type counts_for_hours, the person is an expected responder of the
+ * published, not cancelled, already started, its type counts_for_hours with hours_category "core", the person is an expected responder of the
  * type now OR responded/checked in, and it started at/after the person's first activity (events they responded to
  * or checked in to always count).
  */
@@ -363,6 +366,9 @@ export async function computePeopleStats(env: Env, cfg: AppConfig, opts: StatsOp
       attending: 0,
       checkins: 0,
       hours: 0,
+      coreHours: 0,
+      bonusHours: 0,
+      volunteerHours: 0,
       notProductive: 0,
       eligibleEvents: 0,
       attendedEligible: 0,
@@ -390,8 +396,13 @@ export async function computePeopleStats(env: Env, cfg: AppConfig, opts: StatsOp
       const counts = !!t?.counts_for_hours && !cancelled;
       const hrs = c && counts && !notProductive ? creditedHours(cfg, ev) : 0;
       s.hours += hrs;
+      const category = hoursCategory(t);
+      if (category === "bonus") s.bonusHours += hrs;
+      else if (category === "volunteer") s.volunteerHours += hrs;
+      else s.coreHours += hrs;
       const eligible =
         counts &&
+        category === "core" &&
         ev.published_at !== null &&
         ev.start_at <= now &&
         (expected || involved) &&
@@ -419,10 +430,14 @@ export async function computePeopleStats(env: Env, cfg: AppConfig, opts: StatsOp
           slip: slipInfo(slips.get(k)),
           slipRequired: slipRequired(t),
           hours: hrs,
+          hoursCategory: category,
         });
       }
     }
     s.hours = Math.round(s.hours * 100) / 100;
+    s.coreHours = Math.round(s.coreHours * 100) / 100;
+    s.bonusHours = Math.round(s.bonusHours * 100) / 100;
+    s.volunteerHours = Math.round(s.volunteerHours * 100) / 100;
     s.attendanceRate = s.eligibleEvents > 0 ? s.attendedEligible / s.eligibleEvents : null;
     stats.push(s);
     if (u) timeline = tl;

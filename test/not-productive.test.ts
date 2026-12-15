@@ -144,8 +144,8 @@ describe("Not Productive: hours", () => {
 
     // Hours CSV: Hours, Check-ins, Not productive columns.
     const csv = await (await call("/api/export/hours.csv", { as: MENTOR })).text();
-    expect(csv.split("\n")[0]).toContain("Hours,Check-ins,Not productive,Eligible events");
-    expect(csv).toMatch(/U1,[^,]*,2,2,1,2,100,/);
+    expect(csv.split("\n")[0]).toContain("Hours,Core hours,Bonus hours,Volunteer hours,Check-ins,Not productive,Eligible events");
+    expect(csv).toMatch(/U1,[^,]*,2,2,0,0,2,1,2,100,/);
 
     // Undo brings the hours back.
     await mark(e2, "U1", false, ADMIN);
@@ -172,7 +172,7 @@ describe("Not Productive: student view", () => {
     const r = await call("/api/student/overview", { student: "U1" });
     expect(r.status).toBe(200);
     const body = (await r.json()) as any;
-    expect(body.stats).toEqual({ hours: 2, checkins: 2, attendanceRate: 1, eligibleEvents: 2, attendedEligible: 2 });
+    expect(body.stats).toEqual({ hours: 2, coreHours: 2, bonusHours: 0, volunteerHours: 0, checkins: 2, attendanceRate: 1, eligibleEvents: 2, attendedEligible: 2 });
     const past = Object.fromEntries(body.past.map((e: any) => [e.id, e]));
     expect(past[e2].checkin).toMatchObject({ method: "qr", notProductive: null });
     expect(JSON.stringify(body)).not.toContain(ADMIN);

@@ -4,7 +4,7 @@ import type { PersonStats } from "../../../../../src/api/types";
 import { Avatar, ErrorBox, Loading, PageHeader, useApi } from "../../../components";
 import { dayStart, hrs, pct } from "../../../format";
 
-type SortKey = "name" | "hours" | "attendanceRate" | "responses" | "checkins" | "notProductive";
+type SortKey = "name" | "hours" | "coreHours" | "bonusHours" | "volunteerHours" | "attendanceRate" | "responses" | "checkins" | "notProductive";
 const DAY = 86_400_000;
 
 export function PeoplePage() {
@@ -76,6 +76,9 @@ export function PeoplePage() {
                 {header("name", "Name", false)}
                 <th scope="col">Groups</th>
                 {header("hours", "Hours")}
+                {header("coreHours", "Core")}
+                {header("bonusHours", "Bonus")}
+                {header("volunteerHours", "Volunteer")}
                 {header("attendanceRate", "Attendance")}
                 {header("checkins", "Check-ins")}
                 {header("notProductive", "Not productive")}
@@ -95,6 +98,9 @@ export function PeoplePage() {
                   </td>
                   <td className="muted small">{p.usergroups.map((g) => `@${g}`).join(" ")}</td>
                   <td className="num">{hrs(p.hours)}</td>
+                  <td className="num">{hrs(p.coreHours)}</td>
+                  <td className="num">{p.bonusHours ? hrs(p.bonusHours) : <span className="muted">0</span>}</td>
+                  <td className="num">{p.volunteerHours ? hrs(p.volunteerHours) : <span className="muted">0</span>}</td>
                   <td className="num" title={`${p.attendedEligible} of ${p.eligibleEvents} eligible events`}>
                     {pct(p.attendanceRate)}
                   </td>
@@ -108,8 +114,8 @@ export function PeoplePage() {
         </div>
       )}
       <p className="muted small">
-        Hours: scheduled length of each event someone checked in to (all-day events count a set number of hours per day), except check-ins an admin marked Not productive, which give no hours. Attendance: check-ins ÷ past posted
-        events they were expected at, since they first used the bot.
+        Hours: scheduled length of each event someone checked in to (all-day events count a set number of hours per day), except check-ins an admin marked Not productive, which give no hours. Hours is the total of Core (regular meetings and competitions), Bonus (optional extra meetings, extra credit) and Volunteer (outreach, for lettering). Attendance: check-ins ÷ past posted
+        core events they were expected at, since they first used the bot; bonus and volunteer events never count against it.
       </p>
     </>
   );

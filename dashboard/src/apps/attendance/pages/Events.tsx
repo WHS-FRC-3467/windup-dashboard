@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import type { EventSummary } from "../../../../../src/api/types";
 import { Badge, ErrorBox, Loading, PageHeader, useApi, useMe } from "../../../components";
-import { fmtWhen } from "../../../format";
+import { fmtWhen, hoursCategoryLabel } from "../../../format";
 
 const DAY = 86_400_000;
 
@@ -103,7 +103,10 @@ export function EventsPage() {
                       {e.title}
                     </Link>
                   </td>
-                  <td data-label="Type">{e.typeName}</td>
+                  <td data-label="Type">
+                    {e.typeName}
+                    {e.hoursCategory && e.hoursCategory !== "core" && <span className="muted small block">{hoursCategoryLabel(e.hoursCategory)}</span>}
+                  </td>
                   <td data-label="Status">
                     <EventStatusBadges e={e} />
                   </td>

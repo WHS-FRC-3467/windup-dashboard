@@ -64,6 +64,10 @@ export const LeadTimePublish = z.object({
 
 export const Reminder = z.object({ before: Duration });
 
+/** Which hours total an event type's check-ins credit. */
+export const HoursCategory = z.enum(["core", "bonus", "volunteer"]);
+export type HoursCategory = z.infer<typeof HoursCategory>;
+
 export const EventType = z.object({
   id: z.string().regex(/^[a-z0-9_-]+$/, "lowercase letters, digits, - and _ only"),
   /** Human label, e.g. "Team meeting". Defaults to id. */
@@ -108,6 +112,15 @@ export const EventType = z.object({
     .prefault({}),
   /** Count checked-in events toward hours / attendance rate. */
   counts_for_hours: z.boolean().default(true),
+  /**
+   * Which hours total a check-in credits (only while counts_for_hours is on):
+   * - core: regular meetings and competitions; the only events that count toward attendance rate.
+   * - bonus: optional events (drive-team-only meetings, extra Sunday meetings). People sign up and check in,
+   *   the hours add to their total as extra credit, and missing one never lowers attendance rate.
+   * - volunteer: outreach and community service, tracked separately for lettering; also never counts
+   *   toward attendance rate.
+   */
+  hours_category: HoursCategory.default("core"),
   /** Hours credited per day for all-day events (scheduled duration is used for timed events). */
   all_day_hours_per_day: z.number().min(0).max(24).default(8),
   /**

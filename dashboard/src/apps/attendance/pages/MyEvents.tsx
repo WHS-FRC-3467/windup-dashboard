@@ -29,12 +29,12 @@ export function MyEventsPage() {
       <PageHeader title="My events" />
       {flash.node}
       <div className="stat-row" role="list" aria-label="My totals">
-        <Stat label="Hours" value={s.hours.toFixed(1)} />
+        <Stat label="Hours" value={s.hours.toFixed(1)} hint={hoursSplit(s)} />
         <Stat label="Check-ins" value={String(s.checkins)} />
         <Stat
           label="Attendance"
           value={s.attendanceRate === null ? "—" : `${Math.round(s.attendanceRate * 100)}%`}
-          hint={s.eligibleEvents ? `${s.attendedEligible} of ${s.eligibleEvents} events` : undefined}
+          hint={s.eligibleEvents ? `${s.attendedEligible} of ${s.eligibleEvents} core events` : undefined}
         />
       </div>
 
@@ -73,6 +73,15 @@ export function MyEventsPage() {
       )}
     </>
   );
+}
+
+/** "12 core · 3 bonus · 4 volunteer", leaving out the parts that are 0; undefined when it's all core. */
+function hoursSplit(s: StudentOverview["stats"]): string | undefined {
+  if (!s.bonusHours && !s.volunteerHours) return undefined;
+  const parts = [`${s.coreHours.toFixed(1)} core`];
+  if (s.bonusHours) parts.push(`${s.bonusHours.toFixed(1)} bonus`);
+  if (s.volunteerHours) parts.push(`${s.volunteerHours.toFixed(1)} volunteer`);
+  return parts.join(" · ");
 }
 
 function Stat({ label, value, hint }: { label: string; value: string; hint?: string }) {
@@ -134,6 +143,16 @@ function EventCard({ ev, onAnswered }: { ev: StudentEvent; onAnswered: (ev: Stud
         {!ev.rsvp && !cancelled && <Badge tone="warn">No answer yet</Badge>}
         {slip && <Badge tone={slip.tone}>{slip.text}</Badge>}
         {ev.checkin && <Badge tone="good">Checked in {fmtTime(ev.checkin.at)}</Badge>}
+        {ev.hoursCategory === "bonus" && (
+          <Badge tone="info" title="Optional: the hours count as extra, and missing it never counts against you">
+            ⭐ Bonus hours, optional
+          </Badge>
+        )}
+        {ev.hoursCategory === "volunteer" && (
+          <Badge tone="info" title="Optional: the hours count toward your volunteer hours, and missing it never counts against you">
+            🤝 Volunteer hours, optional
+          </Badge>
+        )}
       </div>
       {!cancelled &&
         (ev.locked ? (

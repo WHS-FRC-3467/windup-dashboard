@@ -81,11 +81,44 @@ event_types:
       opens_before: 60m
       late_after: 30m
     counts_for_hours: true
+    # Which hours total check-ins go to: core (the default; the only events in attendance rate),
+    # bonus (optional extra meetings: extra credit, missing one never counts against anyone) or
+    # volunteer (outreach, tracked for lettering; also optional).
+    hours_category: core
     all_day_hours_per_day: 8 # competitions are all-day events
     audience:
       usergroups:
         - S0CF47DM62Y
         - S0CETT508CV
+
+  # Optional events with signups: put types like these ABOVE "meeting" (the first type that
+  # matches wins), so "Extra Meeting" or "Drive Team Meeting" isn't taken as a regular meeting.
+  # Bonus hours add to a student's total, but missing one never lowers their attendance rate.
+  # Give a drive-team type an audience of just the drive-team user group so only they get reminders.
+  #
+  # - id: bonus_meeting
+  #   name: Bonus Meeting
+  #   emoji: "⭐"
+  #   match:
+  #     title_contains: [ bonus, extra meeting, sunday meeting, drive team ]
+  #     description_contains: [ "#bonus" ]
+  #   channel: C0G6GLQE6
+  #   publish: { mode: weekly, day: monday, at: "09:00", horizon: 7d }
+  #   checkin: { enabled: true, opens_before: 20m, late_after: 60m }
+  #   counts_for_hours: true
+  #   hours_category: bonus
+  #
+  # - id: volunteer
+  #   name: Volunteering
+  #   emoji: "🤝"
+  #   match:
+  #     title_contains: [ volunteer, outreach ]
+  #     description_contains: [ "#volunteer" ]
+  #   channel: C0G6GLQE6
+  #   publish: { mode: lead_time, lead: 14d, at: "09:00" }
+  #   checkin: { enabled: true, opens_before: 30m, late_after: 60m }
+  #   counts_for_hours: true
+  #   hours_category: volunteer
 
   - id: meeting
     name: Team Meeting

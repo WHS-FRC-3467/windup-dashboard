@@ -38,6 +38,8 @@ export interface EventRenderInput {
   locked: boolean;
   /** An admin reopened responses after the scheduled deadline. */
   reopened?: boolean;
+  /** Which hours total the event credits (event type setting); bonus and volunteer events get a line saying they're optional. */
+  hoursCategory?: "core" | "bonus" | "volunteer" | null;
   /** Permission slip deadline (ms) or null when no slip is required. */
   slipDeadline: number | null;
 }
@@ -160,6 +162,11 @@ export function buildEventBlocks(input: EventRenderInput): { text: string; block
   if (!cancelled && ev.change_note) blocks.push(section(`⚠️ *Updated:* ${esc(ev.change_note)}`));
   if (!cancelled && input.slipDeadline !== null) {
     blocks.push(section(`📝 *Permission slip required* — due ${formatDate(tz, input.slipDeadline)}`));
+  }
+  if (!cancelled && input.hoursCategory === "bonus") {
+    blocks.push(section("⭐ *Bonus hours*: optional. Your hours count as extra, and missing it never counts against you."));
+  } else if (!cancelled && input.hoursCategory === "volunteer") {
+    blocks.push(section("🤝 *Volunteer hours*: optional. Your hours count toward volunteer hours, and missing it never counts against you."));
   }
   blocks.push(context(esc(input.typeName)));
 

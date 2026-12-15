@@ -2,7 +2,7 @@ import { Link, useParams } from "react-router";
 import type { PersonDetail } from "../../../../../src/api/types";
 import { driveUrl } from "../../../api";
 import { Avatar, Badge, ErrorBox, Loading, PageHeader, useApi } from "../../../components";
-import { fmtDateTime, fmtTime, fmtWhen, hrs, pct } from "../../../format";
+import { fmtDateTime, fmtTime, fmtWhen, hoursCategoryLabel, hrs, pct } from "../../../format";
 
 export function PersonPage() {
   const { userId = "" } = useParams();
@@ -32,6 +32,9 @@ export function PersonPage() {
       {s.usergroups.length > 0 && <p className="muted">{s.usergroups.map((g) => `@${g}`).join(" ")}</p>}
       <div className="stat-row card">
         <Stat label="Hours" value={hrs(s.hours)} />
+        <Stat label="Core hours" value={hrs(s.coreHours)} />
+        <Stat label="Bonus hours" value={hrs(s.bonusHours)} />
+        <Stat label="Volunteer hours" value={hrs(s.volunteerHours)} />
         <Stat label="Attendance" value={pct(s.attendanceRate)} hint={`${s.attendedEligible} of ${s.eligibleEvents}`} />
         <Stat label="Check-ins" value={String(s.checkins)} />
         <Stat label="Not productive" value={String(s.notProductive)} />
@@ -63,6 +66,7 @@ export function PersonPage() {
                     <Link to={`/attendance/events/${encodeURIComponent(t.eventId)}`}>{t.title}</Link>
                     <span className="muted small block">
                       {fmtWhen(t.startAt, t.endAt, t.allDay)} · {t.typeName}
+                      {t.hoursCategory && t.hoursCategory !== "core" && ` · ${hoursCategoryLabel(t.hoursCategory)}`}
                       {t.status === "cancelled" && " · cancelled"}
                     </span>
                   </td>
@@ -117,7 +121,10 @@ export function PersonPage() {
                       <span className="muted">—</span>
                     )}
                   </td>
-                  <td data-label="Hours" className="num">{t.hours ? hrs(t.hours) : ""}</td>
+                  <td data-label="Hours" className="num">
+                    {t.hours ? hrs(t.hours) : ""}
+                    {t.hours && t.hoursCategory && t.hoursCategory !== "core" ? <span className="muted small block">{t.hoursCategory}</span> : null}
+                  </td>
                 </tr>
               ))}
             </tbody>

@@ -10,6 +10,7 @@ import { SlackClient, type Block } from "./api";
 import { buildEventBlocks, buildRepostedBlocks, cancelledText, esc, toPanelMessage } from "./blocks";
 import { queueDms } from "./outbox";
 import { getExpectedResponders } from "./roster";
+import { hoursCategory } from "../lib/hours";
 
 /** Permission slip deadline for an event, or null if its type doesn't require a slip. */
 export function slipDeadlineFor(cfg: AppConfig, ev: Pick<EventRow, "type_id" | "start_at">): number | null {
@@ -42,6 +43,7 @@ export async function renderEventMessage(
     locked: isLocked(cfg, ev, now),
     reopened: isReopened(cfg, ev, now),
     slipDeadline: slipDeadlineFor(cfg, ev),
+    hoursCategory: hoursCategory(type),
   });
   // Gold bar down the left of the post (red when cancelled).
   return toPanelMessage(msg, { cancelled: ev.status === "cancelled" });

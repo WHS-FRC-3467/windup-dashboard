@@ -16,6 +16,7 @@ import type { CheckinRow, EventRow, ResponseRow, SlipRow } from "../db/types";
 import { getExpectedResponders, slipRequiredFor } from "../slack/roster";
 import { slipDeadline } from "../slips/index";
 import { afterRsvpChange } from "../slack/rsvpClick";
+import { hoursCategory } from "../lib/hours";
 import { checkinInfo, computePeopleStats, DAY_MS, loadUsers, typeName } from "./data";
 import { jsonBody, jsonErrorHandler, notFound, sameOriginOnly } from "./http";
 import type { StudentEvent, StudentOverview, StudentRsvpResult } from "./types";
@@ -69,6 +70,7 @@ async function toStudentEvents(env: Env, cfg: AppConfig, userId: string, events:
       title: ev.title,
       typeName: typeName(cfg, ev.type_id),
       emoji: t?.emoji ?? null,
+      hoursCategory: hoursCategory(t),
       location: ev.location,
       startAt: ev.start_at,
       endAt: ev.end_at,
@@ -113,6 +115,9 @@ studentRoutes.get("/overview", async (c) => {
     name: users(userId).name,
     stats: {
       hours: s?.hours ?? 0,
+      coreHours: s?.coreHours ?? 0,
+      bonusHours: s?.bonusHours ?? 0,
+      volunteerHours: s?.volunteerHours ?? 0,
       checkins: s?.checkins ?? 0,
       attendanceRate: s?.attendanceRate ?? null,
       eligibleEvents: s?.eligibleEvents ?? 0,
