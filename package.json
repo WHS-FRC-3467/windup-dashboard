@@ -24,6 +24,7 @@
     "@cloudflare/workers-oauth-provider": "^1.2.4",
     "hono": "^4.6.14",
     "luxon": "^3.5.0",
+    "pdf-lib": "^1.17.1",
     "yaml": "^2.6.1",
     "zod": "^4.6.7"
   },

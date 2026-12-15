@@ -38,6 +38,14 @@ roster:
 # Permission slip photos are saved in a per-event folder inside this Shared Drive folder.
 slips:
   drive_parent_folder: 1zMT1lmTU1eZRwcEn7xR7ctX7pmkGUt9G # "E-SIGNED FORMS"
+  # Pre-filled permission form linked from the slip prompt (omit to send the prompt without one).
+  # The event's name, dates, address and transport plan are filled in; families sign and upload it.
+  form:
+    template: /forms/4h-permission-release.pdf
+    title: 4-H Activity Youth Permission and Release Form
+    club: Windup Robotics 4-H Club
+    activity: "{event} with the {club} (FIRST Robotics Competition Team 3467)."
+    no_transport: No transportation provided to/from event. Families are responsible before/after event.
 
 # Check-in QR codes: the code on screen changes this often (10-600 seconds).
 qr:

@@ -255,6 +255,12 @@ export function HelpPage() {
           <li>
             The bot DMs them an <Ui>Upload permission slip</Ui> button. They take a clear photo of every signed page (or attach a PDF) and submit.
           </li>
+          <li>
+            When the team uses the 4-H form, the same message links to a copy already filled in with the student's name, the event, its dates, the
+            address and how the team is getting there (from the team bus and ride options in Transport). Families print it or fill it in on a phone and
+            sign it. On the event page, <Ui>Download form</Ui> gets a copy with the name left blank, and admins can <Ui>Edit wording</Ui> of the
+            description box.
+          </li>
           <li>The photos go into a folder for that event inside the team's "E-SIGNED FORMS" Shared Drive. The bot sends reminders as the due date gets close.</li>
         </ol>
         <h3>What you do</h3>

@@ -97,7 +97,7 @@ and `npm run build`; these are exactly what the deploy workflow runs.
 | `src/google/` | Service-account auth (WebCrypto JWT), Calendar listing, event matching, Drive uploads |
 | `src/jobs/` | Cron: calendar sync, blackout dates, weekly/lead-time publishing, lock re-render |
 | `src/checkin/` | Rotating QR tokens, student check-in pages (server-rendered HTML), Sign in with Slack |
-| `src/slips/` | Permission slip prompt/modal/upload/reminders/verified DM |
+| `src/slips/` | Permission slip prompt/modal/upload/reminders/verified DM; `form.ts` + `routes.ts`: the pre-filled permission form |
 | `src/api/` | Dashboard JSON API, Google + Slack sign-in (`auth.ts`), `/api/me` for both (`hub.ts`), student API `/api/student/*` (`student.ts`), CSV export, GitHub commit of config |
 | `src/auth/session.ts` | Sessions (cookies `att_dash` for mentors via Google, 14 days; `att_student` for students via Slack, 180 days; both renewed on use once past halfway, so only people who stay away the whole period sign in again; the outermost middleware `sessionCookies` in `src/index.ts` puts a renewed cookie on routes that return a raw `Response`), `requireMentor` / `requireAdmin` / `requireStudent`, audit log |
 | `src/mcp/` | Claude connector: `server.ts` (JSON-RPC at `/mcp`, which tools a person sees), `oauth.ts` (`@cloudflare/workers-oauth-provider`, `/authorize` consent page, grants in KV `OAUTH_KV`), `api.ts` (`/api/mcp/connections` for Settings), `types.ts` (the tool contract), `jsonSchema.ts` (zod → JSON Schema) |
@@ -222,6 +222,13 @@ and `npm run build`; these are exactly what the deploy workflow runs.
 - **Slack event posts are "panels"**: the title header is a normal block, everything else goes in
   one message attachment with a gold `#FFC000` bar (red when cancelled); see `toPanelMessage` in
   `src/slack/blocks.ts`. Always send `attachments` with `chat.update` (or `[]` to clear them).
+- **Pre-filled permission form** (`src/slips/form.ts`, config `slips.form`): for slip-required events, the blank
+  fillable form in `dashboard/public/forms/` (the UNH 4-H Activity Youth Permission and Release Form, read through
+  `ASSETS`) is filled with the event's name, dates, address and transport plan (from Windup Transport, else
+  `slips.form.no_transport`), or an admin's wording (`events.slip_form_text`, migration 0028). The slip prompt and My
+  events link to the student's own copy at `/slips/form/:eventId?u=&s=` (signed, no sign-in, so a parent can open it);
+  staff download it at `/api/events/:id/slip-form`. Text goes through `pdfSafe()` (the form's font is Windows-1252 only).
+  Signed copies still come back through the slip upload, so slip coverage is unchanged.
 - **Permission slips are for the roster only**: anyone can RSVP and is tracked, but only members
   of the type's audience user groups are asked for slips, reminded, or counted as missing
   (`slipRequiredFor` in `src/slack/roster.ts`; if the roster is empty, everyone is asked).

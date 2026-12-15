@@ -266,9 +266,38 @@ export function SettingsPage() {
               label="Drive folder id"
               mono
               value={r.slips?.drive_parent_folder}
-              onChange={(v) => set(["slips"], v ? { drive_parent_folder: v } : undefined)}
+              onChange={(v) => (v ? set(["slips", "drive_parent_folder"], v) : set(["slips"], undefined))}
               hint="Per-event folders are created inside this folder."
             />
+            {r.slips?.drive_parent_folder && (
+              <>
+                <Checkbox
+                  label="Link a pre-filled 4-H permission form"
+                  checked={!!r.slips?.form}
+                  onChange={(v) => set(["slips", "form"], v ? { club: "4-H Club" } : undefined)}
+                  hint="The slip prompt links to the UNH 4-H Activity Youth Permission and Release Form with the student's name, the event, its dates, address and transport plan filled in. Admins can change the wording per event on its page."
+                />
+                {r.slips?.form && (
+                  <>
+                    <TextInput label="Club name on the form" value={r.slips.form.club} onChange={(v) => set(["slips", "form", "club"], v || undefined)} placeholder="Windup Robotics 4-H Club" />
+                    <TextInput
+                      label="Activity line"
+                      value={r.slips.form.activity}
+                      onChange={(v) => set(["slips", "form", "activity"], v || undefined)}
+                      placeholder="{event} with the {club}."
+                      hint="First line of the description. {event} is the event's title and {club} the club name."
+                    />
+                    <TextInput
+                      label="When there's no team transport"
+                      value={r.slips.form.no_transport}
+                      onChange={(v) => set(["slips", "form", "no_transport"], v || undefined)}
+                      placeholder="No transportation provided to/from event. Families are responsible before/after event."
+                      hint="Used when Windup Transport isn't running rides for the event. Otherwise the form lists the team bus times and the ride options allowed."
+                    />
+                  </>
+                )}
+              </>
+            )}
           </section>
 
           <section className="card" id="s-calendar-edits">

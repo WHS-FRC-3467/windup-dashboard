@@ -15,6 +15,7 @@ import { effectiveLockTime, getEvent, isLocked, recordRsvp } from "../db/rsvp";
 import type { CheckinRow, EventRow, ResponseRow, SlipRow } from "../db/types";
 import { getExpectedResponders, slipRequiredFor } from "../slack/roster";
 import { slipDeadline } from "../slips/index";
+import { slipFormFor, slipFormUrl } from "../slips/form";
 import { afterRsvpChange } from "../slack/rsvpClick";
 import { hoursCategory } from "../lib/hours";
 import { checkinInfo, computePeopleStats, DAY_MS, loadUsers, typeName } from "./data";
@@ -81,7 +82,12 @@ async function toStudentEvents(env: Env, cfg: AppConfig, userId: string, events:
       rsvp: r.get(ev.id)?.status ?? null,
       locked: isLocked(cfg, ev, now),
       lockAt: effectiveLockTime(cfg, ev),
-      slip: { required, status: (slip?.status as StudentEvent["slip"]["status"]) ?? null, deadline: required ? slipDeadline(cfg, ev) : null },
+      slip: {
+        required,
+        status: (slip?.status as StudentEvent["slip"]["status"]) ?? null,
+        deadline: required ? slipDeadline(cfg, ev) : null,
+        formUrl: required && ev.status !== "cancelled" && ev.end_at > now && slipFormFor(cfg, ev) ? await slipFormUrl(env, ev.id, userId) : null,
+      },
       checkin: studentCheckin(ch.get(ev.id)),
     });
   }

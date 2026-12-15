@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link, useParams } from "react-router";
-import type { CalendarEditOutcome, CancelEventResult, EventDetail, EventPerson, ReinstateEventResult, ResponsesOverrideResult } from "../../../../../src/api/types";
+import type { CalendarEditOutcome, CancelEventResult, EventDetail, EventPerson, ReinstateEventResult, ResponsesOverrideResult, SlipFormDetail } from "../../../../../src/api/types";
 import { api, driveUrl, errorMessage } from "../../../api";
 import { Avatar, Badge, ErrorBox, Loading, PageHeader, useApi, useFlash, useIsAdmin, useMe } from "../../../components";
 import { fmtDateTime, fmtTime, fmtWhen, hoursCategoryLabel, relative } from "../../../format";
@@ -386,6 +386,8 @@ export function EventDetailPage() {
         </div>
       </section>
 
+      {ev.slipForm && <SlipFormCard ev={ev} form={ev.slipForm} base={base} admin={admin && !cancelled} onSaved={reload} />}
+
       {groups.map((g) => (
         <section key={g.key} className="people-group" aria-labelledby={`grp-${g.key}`}>
           <h2 id={`grp-${g.key}`}>
@@ -528,7 +530,7 @@ function PersonRow(props: {
   );
 }
 
-function SlipCell({ p, admin, busy, onSlip, onClearSlip }: Parameters<typeof PersonRow>[0]) {
+function SlipCell({ ev, p, admin, busy, onSlip, onClearSlip }: Parameters<typeof PersonRow>[0]) {
   const s = p.slip;
   if (!s && !p.slipNeeded) {
     // Mentors, parents etc. who RSVP: tracked, but no permission slip is asked of them.
@@ -557,6 +559,13 @@ function SlipCell({ p, admin, busy, onSlip, onClearSlip }: Parameters<typeof Per
         </div>
       )}
       {s?.note && <div className="muted small">“{s.note}”</div>}
+      {p.slipNeeded && s?.status !== "verified" && ev.slipForm && (
+        <div className="small">
+          <a href={`/api/events/${encodeURIComponent(ev.id)}/slip-form?user=${encodeURIComponent(p.userId)}`} target="_blank" rel="noreferrer">
+            Print their form ↗
+          </a>
+        </div>
+      )}
       {admin && (
         <div className="slip-actions">
           {!s && (
@@ -587,5 +596,95 @@ function SlipCell({ p, admin, busy, onSlip, onClearSlip }: Parameters<typeof Per
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * The pre-filled permission form: what it says, a download, and (admins) their own wording for the
+ * description box. Signed copies still come back through the slip prompt and are counted above.
+ */
+function SlipFormCard({ ev, form, base, admin, onSaved }: { ev: EventDetail; form: SlipFormDetail; base: string; admin: boolean; onSaved: () => void }) {
+  const flash = useFlash();
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState(form.description);
+  const [saving, setSaving] = useState(false);
+  const missing = ev.counts.slipsMissing;
+
+  async function save(value: string | null) {
+    setSaving(true);
+    try {
+      await api(`${base}/slip-form`, { method: "PUT", body: { text: value } });
+      flash.show("good", value ? "Form wording saved. New downloads use it." : "The form is back to the automatic wording.");
+      setEditing(false);
+      onSaved();
+    } catch (e) {
+      flash.show("bad", errorMessage(e));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <section className="card slip-form-card" aria-labelledby="slip-form-title">
+      <h2 id="slip-form-title">Permission form</h2>
+      <p className="small muted">
+        The {form.title}, filled in for this event. Each student's Slack prompt links to a copy with their name on it; signed copies they upload show
+        in the Permission slip column{missing !== null ? ` (${missing} attending ${missing === 1 ? "student is" : "students are"} still missing one)` : ""}.
+      </p>
+      <dl className="facts slip-form-facts">
+        <div>
+          <dt>Event</dt>
+          <dd>{form.eventLine}</dd>
+        </div>
+        <div>
+          <dt>Description{form.custom ? " (edited)" : ""}</dt>
+          <dd className="slip-form-text">{form.description}</dd>
+        </div>
+      </dl>
+      {editing ? (
+        <div className="field">
+          <label htmlFor="slip-form-text">Description and transportation</label>
+          <textarea id="slip-form-text" rows={7} maxLength={600} value={text} onChange={(e) => setText(e.target.value)} />
+          <div className="btn-row">
+            <button type="button" className="btn btn-primary btn-small" disabled={saving || !text.trim()} onClick={() => void save(text)}>
+              {saving ? "Saving…" : "Save wording"}
+            </button>
+            <button type="button" className="btn btn-small" disabled={saving} onClick={() => setEditing(false)}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="btn-row">
+          <a className="btn btn-small" href={`${base}/slip-form`} target="_blank" rel="noreferrer">
+            Download form (PDF) ↗
+          </a>
+          {admin && (
+            <button
+              type="button"
+              className="btn btn-small"
+              onClick={() => {
+                setText(form.description);
+                setEditing(true);
+              }}
+            >
+              Edit wording
+            </button>
+          )}
+          {admin && form.custom && (
+            <button
+              type="button"
+              className="btn btn-small btn-ghost"
+              disabled={saving}
+              onClick={() => {
+                if (confirm(`Go back to the automatic wording?\n\n${form.automatic}`)) void save(null);
+              }}
+            >
+              Use automatic wording
+            </button>
+          )}
+        </div>
+      )}
+    </section>
   );
 }

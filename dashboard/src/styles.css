@@ -3233,3 +3233,18 @@ input[type="color"] {
 .pu-acct-empty {
   margin: 4px 0 4px 20px;
 }
+
+/* Event page: the pre-filled permission form */
+.slip-form-card {
+  margin-top: 16px;
+}
+.slip-form-facts {
+  grid-template-columns: minmax(180px, 1fr) minmax(0, 2fr);
+}
+.slip-form-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.slip-form-card textarea {
+  width: 100%;
+}
