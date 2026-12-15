@@ -11,6 +11,7 @@ const TrackingPage = lazyPage(() => import("./pages/Tracking"), "PurchaseTrackin
 const BoardPage = lazyPage(() => import("./pages/Board"), "PurchaseBoardPage");
 const HistoryPage = lazyPage(() => import("./pages/History"), "PurchaseHistoryPage");
 const SpendingPage = lazyPage(() => import("./pages/Spending"), "PurchaseSpendingPage");
+const TreasurerPage = lazyPage(() => import("./pages/Treasurer"), "PurchaseTreasurerPage");
 const ReimbursementsPage = lazyPage(() => import("./pages/Reimbursements"), "PurchaseReimbursementsPage");
 
 export const purchasesApp: DashboardApp = {
@@ -28,6 +29,7 @@ export const purchasesApp: DashboardApp = {
     { to: "/purchases/tracking", label: "Tracking", audience: "staff" },
     { to: "/purchases/history", label: "History", audience: "staff" },
     { to: "/purchases/spending", label: "Spending", audience: "staff" },
+    { to: "/purchases/treasurer", label: "Treasurer", audience: "staff" },
     { to: "/purchases/reimbursements", label: "Reimbursements", audience: "all" },
   ],
   routes: [
@@ -39,6 +41,7 @@ export const purchasesApp: DashboardApp = {
     { path: "/purchases/board", element: <BoardPage />, audience: "staff" },
     { path: "/purchases/history", element: <HistoryPage />, audience: "staff" },
     { path: "/purchases/spending", element: <SpendingPage />, audience: "staff" },
+    { path: "/purchases/treasurer", element: <TreasurerPage />, audience: "staff" },
     { path: "/purchases/reimbursements", element: <ReimbursementsPage />, audience: "all" },
   ],
   HomeCard: PurchasesHomeCard,

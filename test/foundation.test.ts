@@ -127,7 +127,7 @@ describe("config loading", () => {
     expect(roleForEmail(cfg, "admin@team3467.org")).toBe("admin");
     expect(roleForEmail(cfg, "viewer@team3467.org")).toBe("mentor");
     const row = await env.DB.prepare("SELECT yaml FROM config WHERE id = 1").first<{ yaml: string }>();
-    expect(peopleInYaml(row!.yaml)).toEqual({ admins: [], viewers: [], admin_groups: [], mentor_groups: [], coordinators: [], groups_act_as: [] });
+    expect(peopleInYaml(row!.yaml)).toEqual({ admins: [], viewers: [], admin_groups: [], mentor_groups: [], coordinators: [], booster_presidents: [], booster_treasurers: [], groups_act_as: [] });
   });
 
   it("merges lists written in the YAML with the private ones, and saves strip them", async () => {
@@ -141,7 +141,7 @@ describe("config loading", () => {
     expect(cfg.access.admins).toEqual(["admin@team3467.org", "mentor@team3467.org"]);
 
     const { publicYaml } = await saveActiveConfig(env, TEST_CONFIG_YAML.replace("admins: [admin@team3467.org]", "admins: [Admin@Team3467.org]"), "admin@team3467.org");
-    expect(peopleInYaml(publicYaml)).toEqual({ admins: [], viewers: [], admin_groups: [], mentor_groups: [], coordinators: [], groups_act_as: [] });
+    expect(peopleInYaml(publicYaml)).toEqual({ admins: [], viewers: [], admin_groups: [], mentor_groups: [], coordinators: [], booster_presidents: [], booster_treasurers: [], groups_act_as: [] });
     cfg = await getConfig(env);
     expect(cfg.access).toEqual({ admins: ["Admin@Team3467.org"], viewers: ["viewer@team3467.org"], admin_groups: [], mentor_groups: [] }); // mentor was removed in Settings
   });
@@ -193,14 +193,14 @@ describe("config loading", () => {
 describe("people lists", () => {
   it("reads, merges and writes the lists, keeping comments", () => {
     const yaml = "# top\naccess:\n  admins: [] # who\n  viewers: []\ncalendars: [a]\n";
-    const withList = withPeople(yaml, { admins: ["a@x.org"], viewers: [], admin_groups: [], mentor_groups: [], coordinators: [], groups_act_as: [] });
+    const withList = withPeople(yaml, { admins: ["a@x.org"], viewers: [], admin_groups: [], mentor_groups: [], coordinators: [], booster_presidents: [], booster_treasurers: [], groups_act_as: [] });
     expect(withList).toContain("# top");
-    expect(peopleInYaml(withList)).toEqual({ admins: ["a@x.org"], viewers: [], admin_groups: [], mentor_groups: [], coordinators: [], groups_act_as: [] });
+    expect(peopleInYaml(withList)).toEqual({ admins: ["a@x.org"], viewers: [], admin_groups: [], mentor_groups: [], coordinators: [], booster_presidents: [], booster_treasurers: [], groups_act_as: [] });
     expect(withList).not.toContain("transport"); // empty lists aren't added where missing
     expect(peopleInYaml(withoutPeople(withList)).admins).toEqual([]);
-    const none = { viewers: [], admin_groups: [], mentor_groups: [], coordinators: [], groups_act_as: [] };
+    const none = { viewers: [], admin_groups: [], mentor_groups: [], coordinators: [], booster_presidents: [], booster_treasurers: [], groups_act_as: [] };
     expect(mergePeople({ admins: ["A@x.org"], ...none }, { admins: ["a@x.org", "b@x.org"], ...none }).admins).toEqual(["A@x.org", "b@x.org"]);
-    expect(peopleInYaml("nope: [")).toEqual({ admins: [], viewers: [], admin_groups: [], mentor_groups: [], coordinators: [], groups_act_as: [] });
+    expect(peopleInYaml("nope: [")).toEqual({ admins: [], viewers: [], admin_groups: [], mentor_groups: [], coordinators: [], booster_presidents: [], booster_treasurers: [], groups_act_as: [] });
   });
 });
 

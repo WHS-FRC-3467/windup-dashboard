@@ -53,6 +53,26 @@
  *   admin   PATCH  /tags/:id     {name?, color?, hidden?}             -> TagDto
  *   admin   POST   /tags/:id/merge {into: number}                     -> {ok}
  *
+ * Treasurer tab (./treasurer.ts; docs/PURCHASES_PLAN.md §12):
+ *   staff   GET    /treasurer/month-end?month=YYYY-MM           -> MonthEndDto
+ *   staff   GET    /treasurer/month-end.csv?month=&layout=lines|summary -> text/csv
+ *   staff   GET    /treasurer/categories                        -> CategoriesDto
+ *   admin   PATCH  /treasurer/tags/:id/category   {category}    -> CategoriesDto (null = the default)
+ *   admin   PATCH  /treasurer/orders/:id/category {category}    -> {ok}          (null = from its tags)
+ *   admin   PATCH  /treasurer/reimbursements/:id/category {category} -> {ok}
+ *   staff   GET    /treasurer/boosters                          -> BoostersDto
+ *   admin   POST   /treasurer/boosters        BoosterRequestInput -> BoosterRequestDto
+ *   admin   PATCH  /treasurer/boosters/:id    Partial<BoosterRequestInput> -> BoosterRequestDto (a changed amount or title clears both sign-offs)
+ *   staff   POST   /treasurer/boosters/:id/sign   {office, undo?} -> BoosterRequestDto (only a signer for that office; see BoostersDto.canSign)
+ *   admin   POST   /treasurer/boosters/:id/board  {vote, on?, note?} -> BoosterRequestDto (vote null clears it)
+ *   admin   POST   /treasurer/boosters/:id/deny   {denied, note?} -> BoosterRequestDto
+ *   admin   PATCH  /treasurer/boosters/:id/link   {orderId?, reimbursementId?} -> BoosterRequestDto
+ *   admin   DELETE /treasurer/boosters/:id                       -> {ok}
+ *   staff   GET    /treasurer/pos                               -> SchoolPoDto[]
+ *   admin   POST   /treasurer/pos             SchoolPoInput     -> SchoolPoDto
+ *   admin   PATCH  /treasurer/pos/:id         Partial<SchoolPoInput> -> SchoolPoDto
+ *   admin   DELETE /treasurer/pos/:id                           -> {ok}
+ *
  * Errors: {error, message} with 400/401/403/404/409.
  *
  * Claude connector tools (purchases_*, ./mcp.ts) call the same functions as these routes.
@@ -486,4 +506,172 @@ export interface ReimbursementDto {
   /** No receipt uploaded yet. */
   receiptNeeded: boolean;
   createdAt: number;
+}
+
+// ---------------------------------------------------------------------------
+// Treasurer tab
+// ---------------------------------------------------------------------------
+
+/** The category used when nothing maps a line to one. */
+export const UNCATEGORIZED = "Uncategorized";
+
+/** GET /treasurer/categories: the report's categories and which one each tag goes under. */
+export interface CategoriesDto {
+  categories: string[];
+  tags: Array<{
+    id: number;
+    name: string;
+    hidden: boolean;
+    /** The category this tag's spending goes under; null = none (Uncategorized). */
+    category: string | null;
+    /** True when `category` is the built-in default for the tag's name, not one an admin picked. */
+    isDefault: boolean;
+    /** An admin picked this tag's category (or picked none); Reset goes back to the default. */
+    custom: boolean;
+  }>;
+}
+
+/** One line of the month-end report: one order's (or reimbursement's) money in one category. */
+export interface MonthEndLine {
+  kind: "order" | "reimbursement";
+  /** The order's or reimbursement's id. */
+  ref: string;
+  /** YYYY-MM-DD: when the order was placed, or the reimbursement paid. */
+  date: string;
+  /** Financial account (as in Settings); null = not set. */
+  account: string | null;
+  category: string;
+  /** How the category was picked: set on the order itself, from its tags, or none. */
+  categoryFrom: "order" | "tags" | "none";
+  /** Vendor, or the store and who was paid back. */
+  payee: string;
+  description: string;
+  /** Vendor order number, or the reimbursement's payment reference. */
+  reference: string | null;
+  cents: number;
+  /** Receipts, invoices or packing slips uploaded. */
+  receipts: number;
+  /** Order still under Needs review. */
+  needsReview: boolean;
+  /** Paid from a Boosters account without an approved Booster request covering it. */
+  boosterUnapproved: boolean;
+}
+
+export interface MonthEndDto {
+  /** YYYY-MM */
+  month: string;
+  /** "December 2026" */
+  label: string;
+  from: number;
+  to: number;
+  totalCents: number;
+  uncategorizedCents: number;
+  noAccountCents: number;
+  lines: MonthEndLine[];
+  /** Accounts in Settings order (then others, then "No account"), each with its categories. */
+  byAccount: Array<{ account: string; totalCents: number; categories: Array<{ category: string; cents: number }> }>;
+  /** Categories in Settings order, then others, then Uncategorized; cents per account label. */
+  byCategory: Array<{ category: string; totalCents: number; byAccount: Record<string, number> }>;
+  /** Reimbursements submitted or approved and not yet paid (any month): what the team owes people. */
+  owed: Array<{ id: string; name: string | null; store: string; purchasedOn: string; amountCents: number; status: "submitted" | "approved"; description: string }>;
+  /** WHS purchase orders requested this month or still open at its end. */
+  schoolPos: SchoolPoDto[];
+  /** Booster requests decided or still waiting in this month. */
+  boosterRequests: BoosterRequestDto[];
+}
+
+export type BoosterOffice = "president" | "treasurer";
+export type BoosterStatus = "waiting" | "needs_board" | "approved" | "denied";
+
+export interface BoosterRequestInput {
+  title: string;
+  description?: string | null;
+  amountCents: number;
+  category?: string | null;
+  outsideBudget?: boolean;
+}
+
+export interface BoosterRequestDto {
+  id: string;
+  title: string;
+  description: string | null;
+  amountCents: number;
+  category: string | null;
+  outsideBudget: boolean;
+  status: BoosterStatus;
+  /** What is still missing, in words ("President", "Treasurer", "Board vote"). */
+  missing: string[];
+  president: { by: string; at: number } | null;
+  treasurer: { by: string; at: number } | null;
+  board: { vote: "approved" | "denied"; on: string | null; note: string | null } | null;
+  denied: { by: string; at: number; note: string | null } | null;
+  order: { id: string; vendorName: string; vendorOrderNo: string | null; status: OrderStatus; totalCents: number | null } | null;
+  reimbursement: { id: string; store: string; submitterName: string | null; status: ReimbursementStatus; amountCents: number } | null;
+  /** The linked order's or reimbursement's amount is above what was approved. */
+  overApproved: boolean;
+  createdBy: string | null;
+  createdAt: number;
+}
+
+/** Money paid from a Boosters account without an approved request covering it. */
+export interface BoosterGap {
+  kind: "order" | "reimbursement";
+  id: string;
+  /** YYYY-MM-DD */
+  date: string;
+  payee: string;
+  account: string;
+  cents: number;
+  /** A linked request that isn't approved yet, if any. */
+  requestId: string | null;
+}
+
+export interface BoostersDto {
+  /** purchases.boosters.accounts */
+  accounts: string[];
+  /** Which offices the signed-in person may sign for. */
+  canSign: { president: boolean; treasurer: boolean };
+  /** True when an office has no named signers, so any admin records it. */
+  openOffices: { president: boolean; treasurer: boolean };
+  requests: BoosterRequestDto[];
+  /** This season's Boosters spending with no approved request. */
+  gaps: BoosterGap[];
+}
+
+export type SchoolPoStatus = "requested" | "approved" | "ordered" | "received" | "paid" | "denied" | "cancelled";
+export const SCHOOL_PO_STATUSES: SchoolPoStatus[] = ["requested", "approved", "ordered", "received", "paid", "denied", "cancelled"];
+/** A PO in one of these is still in progress. */
+export const SCHOOL_PO_OPEN: SchoolPoStatus[] = ["requested", "approved", "ordered"];
+
+export interface SchoolPoInput {
+  poNumber?: string | null;
+  vendor: string;
+  description: string;
+  amountCents: number;
+  account?: string | null;
+  category?: string | null;
+  status?: SchoolPoStatus;
+  /** YYYY-MM-DD */
+  requestedOn: string;
+  /** YYYY-MM-DD of the latest status change; defaults to today when the status changes. */
+  statusOn?: string | null;
+  orderId?: string | null;
+  notes?: string | null;
+}
+
+export interface SchoolPoDto {
+  id: string;
+  poNumber: string | null;
+  vendor: string;
+  description: string;
+  amountCents: number;
+  account: string | null;
+  category: string | null;
+  status: SchoolPoStatus;
+  requestedOn: string;
+  statusOn: string | null;
+  order: { id: string; vendorName: string; vendorOrderNo: string | null; status: OrderStatus } | null;
+  notes: string | null;
+  createdBy: string | null;
+  updatedAt: number;
 }

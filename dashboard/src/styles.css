@@ -3233,3 +3233,45 @@ input[type="color"] {
 .pu-acct-empty {
   margin: 4px 0 4px 20px;
 }
+
+/* Purchases → Treasurer tab */
+.pu-treasurer-summary .pu-cat {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.pu-booster-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.pu-booster-head h3 {
+  margin: 0;
+}
+.pu-booster-steps {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0;
+  display: grid;
+  gap: 6px;
+}
+.pu-vote {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-left: 6px;
+}
+.pu-vote select,
+.pu-vote input {
+  width: auto;
+}
+.pu-booster-mini {
+  padding-left: 1.2em;
+}
+.pu-booster-mini li {
+  margin: 4px 0;
+}
+.pu-treasurer-lines select {
+  max-width: 220px;
+}

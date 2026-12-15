@@ -213,6 +213,40 @@ export const TransportConfig = z.object({
 });
 export type TransportConfig = z.infer<typeof TransportConfig>;
 
+/** The Treasurer's report categories (nonprofit/finances.md in the team knowledge base). */
+export const DEFAULT_BUDGET_CATEGORIES = [
+  "Parts (Robot)",
+  "Tools: Tools",
+  "Tools: Safety Gear",
+  "Tools: Other",
+  "Materials: Shop",
+  "Materials: Field Build",
+  "Materials: Field and Game Pieces",
+  "Computers",
+  "Software Licensing",
+  "Registration Fees: Off-Season",
+  "Registration Fees: Comp Season",
+  "Registration Fees: DCMP",
+  "Registration Fees: Championship",
+  "Robot Transportation",
+  "Team Gear: T-Shirts",
+  "Team Gear: Collared Shirts",
+  "Food: Off-Season",
+  "Food: DCMP",
+  "Food: Championship",
+  "Travel: DCMP",
+  "Travel: Championship",
+  "Operational: Bank Fees",
+  "Operational: Insurance",
+  "Operational: Mailing/PO Box",
+  "Operational: Marketing and Printing",
+  "Operational: Office Supplies",
+  "Operational: Food Supplies",
+  "Operational: Tax Preparation",
+  "Operational: Trailer",
+  "Operational: Website",
+] as const;
+
 /** Windup Purchases (docs/PURCHASES_PLAN.md). Everything has a default so existing YAML stays valid. */
 export const PurchasesConfig = z.object({
   /** Send Slack DMs/posts. Off by default; the Slack request modal works either way. */
@@ -240,6 +274,26 @@ export const PurchasesConfig = z.object({
     .array(z.string().trim().min(1).max(40))
     .max(50)
     .default(["ADI", "WHS", "4H", "FIRST", "Personal/Donation"]),
+  /**
+   * Budget categories of the Treasurer's monthly financial report, "Category" or
+   * "Category: Subcategory". Each tag maps to one (Treasurer tab), and the month-end export groups
+   * orders and reimbursements by account and category. Defaults follow Team 3467's report.
+   */
+  budget_categories: z.array(z.string().trim().min(1).max(60)).max(100).default([...DEFAULT_BUDGET_CATEGORIES]),
+  /**
+   * Windham Windup Boosters spending (bylaws): the President and the Treasurer both approve a
+   * written request, and one outside the budget also needs a Board vote. `accounts` are the
+   * purchases.accounts paid with Booster money. `presidents` / `treasurers` are the Google emails
+   * that may sign for each office; they are private (src/config/people.ts). Empty = any admin may
+   * record that office's approval.
+   */
+  boosters: z
+    .object({
+      accounts: z.array(z.string().trim().min(1).max(40)).max(20).default(["BOOSTERS"]),
+      presidents: z.array(z.string().email()).default([]),
+      treasurers: z.array(z.string().email()).default([]),
+    })
+    .prefault({}),
   /** Store names offered for "Other store" requests. */
   other_stores: z.array(z.string().trim().min(1).max(60)).default(["Amazon", "Home Depot", "Lowe's", "McMaster-Carr", "DigiKey", "Mouser"]),
   /** Shared Drive folder id for receipts. Empty = receipt uploads are off. */

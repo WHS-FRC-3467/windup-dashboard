@@ -15,6 +15,7 @@ import { addShipment, correctOrderFromConfirmation, createRequest, placeImported
 import { attachOrderFile, receiptsEnabled } from "./files";
 import { refreshShipments } from "./tracking";
 import { spendingFor } from "./spending";
+import { monthEnd } from "./treasurer";
 import { searchVendor, vendorList } from "./vendors/index";
 import { vendorByKey } from "./vendors/sites";
 import { Cents, DateStr, MAX_LINE_QTY, OptText, PastZ, PlaceZ, TagsZ } from "./schemas";
@@ -223,6 +224,26 @@ const spending = defineTool({
   async run(ctx) {
     const { lines: _lines, ...dto } = await spendingFor(ctx.env, ctx.cfg);
     return dto;
+  },
+});
+
+const monthEndTool = defineTool({
+  name: "purchases_month_end",
+  title: "Treasurer month-end report",
+  description:
+    "One month's spending for the Treasurer's monthly financial report, in integer cents: placed orders (actual totals, shipping and tax split over items) and paid reimbursements, each line with its financial account and budget category (\"Category: Subcategory\", from the order's own category or its tags; \"Uncategorized\" = none). Also totals by account and category, reimbursements still owed to people, WHS purchase orders requested or open, and Booster spending requests with their approvals. Lines flagged boosterUnapproved were paid from a Boosters account without an approved request; needsReview lines are under Needs review. Without month: this month, or last month in the first week.",
+  input: z.object({ month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).optional().describe("The month, YYYY-MM, e.g. 2026-11.") }),
+  access: "read",
+  async run(ctx, { month }) {
+    const d = await monthEnd(ctx.env, ctx.cfg, month ?? null);
+    return {
+      ...d,
+      lines: d.lines.slice(0, 150),
+      linesTruncated: d.lines.length > 150 ? d.lines.length : undefined,
+      schoolPos: d.schoolPos.slice(0, 100).map(({ createdBy: _c, ...p }) => p),
+      boosterRequests: d.boosterRequests.slice(0, 100),
+      owed: d.owed.slice(0, 100),
+    };
   },
 });
 
@@ -488,6 +509,7 @@ export const purchasesMcpTools: McpTool[] = [
   openCarts,
   listRequests,
   spending,
+  monthEndTool,
   searchParts,
   placeCartOrder,
   updateQuantities,
