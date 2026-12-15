@@ -3274,6 +3274,7 @@ input[type="color"] {
 }
 .pu-treasurer-lines select {
   max-width: 220px;
+}
 
 /* ---- Varsity letter and membership progress (attendance/ProgressCard.tsx) ---- */
 .prog {
@@ -3420,6 +3421,8 @@ input[type="color"] {
 .prog-details summary {
   cursor: pointer;
   margin-bottom: 8px;
+}
+
 /* Event page: the pre-filled permission form */
 .slip-form-card {
   margin-top: 16px;
