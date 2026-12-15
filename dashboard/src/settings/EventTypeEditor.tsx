@@ -219,6 +219,27 @@ export function EventTypeEditor({ anchorId, index, count, t, calendars, channels
             hint="Bonus and volunteer events still take signups and check-ins, and their hours add to the total, but missing one never lowers attendance rate. Use them for drive-team-only or extra Sunday meetings and outreach."
           />
         )}
+        <Select
+          label="Counts as (membership and varsity letter)"
+          value={t?.kind ?? "none"}
+          options={[
+            { value: "none", label: "Nothing special" },
+            { value: "district_event", label: "District Event" },
+            { value: "fundraiser", label: "Team fundraiser" },
+            { value: "outreach", label: "Outreach event" },
+          ]}
+          onChange={(v) => set(p("kind"), v === "none" ? undefined : v)}
+          hint="A check-in at these events counts toward the Roster review's membership and varsity letter requirements. Volunteering at an event the team competes in is not outreach."
+        />
+        {t?.kind && (
+          <ListInput
+            label="Only events whose title contains"
+            value={t?.kind_title_contains}
+            onChange={(v) => set(p("kind_title_contains"), v.length ? v : undefined)}
+            placeholder="district"
+            hint="Optional. Empty: every event of this type counts. For a competition type, “district” leaves out scrimmages and offseason events."
+          />
+        )}
         {t?.counts_for_hours !== false && (
           <NumberInput
             label="Hours per day for all-day events"

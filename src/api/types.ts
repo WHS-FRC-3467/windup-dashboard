@@ -184,6 +184,101 @@ export interface PersonStats {
   /** 0..1, or null when there are no eligible events yet. */
   attendanceRate: number | null;
   firstActivityAt: number | null;
+  /** Expected at a core event type now (a member of its roster user groups). */
+  rostered: boolean;
+  /** Only when computePeopleStats was given `buckets`: the same counts per bucket key (e.g. "m:2026-11"). */
+  buckets?: Record<string, BucketStats>;
+}
+
+/** Counts for one bucket of events (a month, a season), the same rules as PersonStats. */
+export interface BucketStats {
+  eligibleEvents: number;
+  attendedEligible: number;
+  checkins: number;
+  hours: number;
+  coreHours: number;
+  bonusHours: number;
+  volunteerHours: number;
+  /** Check-ins (not cancelled, not marked Not productive) at events whose type has kind district_event / fundraiser / outreach. */
+  districtEvents: number;
+  fundraisers: number;
+  outreach: number;
+}
+
+/** One line of the varsity letter or membership checklist. */
+export interface ProgressRequirement {
+  id: string;
+  label: string;
+  have: number;
+  need: number;
+  done: boolean;
+  unit?: "hours";
+  /** Ticked by an admin (leadership), not counted from check-ins. */
+  manual?: boolean;
+  hint?: string | null;
+}
+
+export interface ProgressChecklist {
+  requirements: ProgressRequirement[];
+  met: number;
+  total: number;
+}
+
+/** Varsity letter and membership progress for one season (Sep–Aug by default; letter hours Sep–May). */
+export interface SeasonProgress {
+  /** The calendar year the season starts in. */
+  season: number;
+  /** "2026–27". */
+  label: string;
+  from: number;
+  to: number;
+  ended: boolean;
+  /** null when roster_review.varsity.enabled is off. */
+  varsity: (ProgressChecklist & { hoursCategories: HoursCategory[]; /** "September to May" */ hoursWindow: string }) | null;
+  membership: ProgressChecklist;
+}
+
+/** One month (or the whole season) of a person's core attendance. */
+export interface ReviewCell {
+  eligible: number;
+  attended: number;
+  /** null when there were no eligible events. */
+  rate: number | null;
+  coreHours: number;
+  /** Below the threshold (only for months that have ended, and the season so far). */
+  flagged: boolean;
+}
+
+export interface RosterReviewNote {
+  userId: string;
+  month: string;
+  note: string;
+  updatedBy: string;
+  updatedAt: number;
+}
+
+export interface RosterReviewPerson {
+  userId: string;
+  name: string;
+  avatar: string | null;
+  usergroups: string[];
+  /** Keyed by "YYYY-MM". */
+  months: Record<string, ReviewCell>;
+  year: ReviewCell;
+  flaggedMonths: number;
+  varsity: { met: number; total: number } | null;
+  membership: { met: number; total: number };
+}
+
+export interface RosterReviewResponse {
+  season: number;
+  label: string;
+  /** Seasons with any events, newest first, for the picker. */
+  seasons: { season: number; label: string }[];
+  threshold: number;
+  months: { key: string; label: string; ended: boolean; started: boolean }[];
+  people: RosterReviewPerson[];
+  notes: RosterReviewNote[];
 }
 
 export interface PersonTimelineItem {
@@ -211,6 +306,12 @@ export interface PersonTimelineItem {
 export interface PersonDetail {
   stats: PersonStats;
   timeline: PersonTimelineItem[];
+  /** This season's varsity letter and membership progress. */
+  progress: SeasonProgress;
+  /** Seasons before Windup, entered by an admin (count toward the seasons requirement). */
+  priorSeasons: number;
+  /** Roster review notes about this person, newest month first (staff only). */
+  reviewNotes: RosterReviewNote[];
 }
 
 export interface ConfigHistoryItem {
@@ -339,6 +440,8 @@ export interface StudentEvent {
 export interface StudentOverview {
   name: string;
   stats: { hours: number; coreHours: number; bonusHours: number; volunteerHours: number; checkins: number; attendanceRate: number | null; eligibleEvents: number; attendedEligible: number };
+  /** This season's varsity letter and membership progress. */
+  progress: SeasonProgress;
   upcoming: StudentEvent[];
   /** Most recent past events first. */
   past: StudentEvent[];

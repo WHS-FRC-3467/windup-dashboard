@@ -68,6 +68,10 @@ export const Reminder = z.object({ before: Duration });
 export const HoursCategory = z.enum(["core", "bonus", "volunteer"]);
 export type HoursCategory = z.infer<typeof HoursCategory>;
 
+/** What an event counts as for the varsity letter and membership requirements (see roster_review). */
+export const EventKind = z.enum(["district_event", "fundraiser", "outreach"]);
+export type EventKind = z.infer<typeof EventKind>;
+
 export const EventType = z.object({
   id: z.string().regex(/^[a-z0-9_-]+$/, "lowercase letters, digits, - and _ only"),
   /** Human label, e.g. "Team meeting". Defaults to id. */
@@ -121,6 +125,14 @@ export const EventType = z.object({
    *   toward attendance rate.
    */
   hours_category: HoursCategory.default("core"),
+  /**
+   * What a check-in at this type's events counts as for the varsity letter and membership
+   * (Roster review): a District Event, a team fundraiser or an outreach event. Volunteering at an
+   * event the team competes in is not outreach, so don't give a competition type "outreach".
+   */
+  kind: EventKind.optional(),
+  /** Only events whose title contains one of these (case-insensitive) count as `kind`; empty = all of the type's events. */
+  kind_title_contains: z.array(z.string().min(1)).default([]),
   /** Hours credited per day for all-day events (scheduled duration is used for timed events). */
   all_day_hours_per_day: z.number().min(0).max(24).default(8),
   /**
@@ -271,6 +283,47 @@ export const CamConfig = z.object({
 });
 export type CamConfig = z.infer<typeof CamConfig>;
 
+/**
+ * Monthly roster review and varsity letter / membership progress. Defaults follow the team handbook:
+ * students attend at least 50% of core meetings, reviewed monthly; a varsity letter needs 400 qualified
+ * meeting hours (September to May), two District Events, a fundraiser, an outreach event, a leadership role
+ * and two seasons; staying a member needs an outreach event and fundraising help each season.
+ */
+export const RosterReviewConfig = z.object({
+  /** Attendance rate (0..1) below which a month or the year is flagged. */
+  threshold: z.number().min(0).max(1).default(0.5),
+  /** First month (1-12) of a season; a season runs twelve months from here. */
+  season_start_month: z.number().int().min(1).max(12).default(9),
+  varsity: z
+    .object({
+      enabled: z.boolean().default(true),
+      /** Last month (1-12) whose events count toward letter hours (the season itself still runs twelve months). */
+      hours_end_month: z.number().int().min(1).max(12).default(5),
+      hours_required: z.number().min(0).max(5000).default(400),
+      /**
+       * Which hours totals count as "qualified meeting hours". Default core and bonus (bonus events are extra
+       * meetings); add volunteer to count outreach hours too. Check-ins marked Not productive never count.
+       */
+      hours_categories: z.array(HoursCategory).min(1).default(["core", "bonus"]),
+      district_events: z.number().int().min(0).max(20).default(2),
+      fundraisers: z.number().int().min(0).max(20).default(1),
+      outreach: z.number().int().min(0).max(20).default(1),
+      /** Seasons of participation, counting this one (seasons before Windup are entered per student). */
+      seasons: z.number().int().min(0).max(8).default(2),
+      /** Ask for a leadership role or project, ticked by an admin. */
+      leadership: z.boolean().default(true),
+    })
+    .prefault({}),
+  membership: z
+    .object({
+      /** Per season. */
+      outreach: z.number().int().min(0).max(20).default(1),
+      fundraisers: z.number().int().min(0).max(20).default(1),
+    })
+    .prefault({}),
+});
+export type RosterReviewConfig = z.infer<typeof RosterReviewConfig>;
+
 export const AppConfig = z
   .object({
     timezone: z.string().default("America/New_York"),
@@ -332,6 +385,8 @@ export const AppConfig = z
         apps: z.record(z.string(), z.object({ enabled: z.boolean().optional(), write: z.boolean().optional() })).prefault({}),
       })
       .prefault({}),
+    /** Monthly roster review, and varsity letter and membership progress (Windup Attendance). */
+    roster_review: RosterReviewConfig.prefault({}),
     /** Windup Transport settings. */
     transport: TransportConfig.prefault({}),
     /** Windup Purchases settings. */

@@ -17,7 +17,8 @@ import { getExpectedResponders, slipRequiredFor } from "../slack/roster";
 import { slipDeadline } from "../slips/index";
 import { afterRsvpChange } from "../slack/rsvpClick";
 import { hoursCategory } from "../lib/hours";
-import { checkinInfo, computePeopleStats, DAY_MS, loadUsers, typeName } from "./data";
+import { checkinInfo, DAY_MS, loadUsers, typeName } from "./data";
+import { personWithProgress } from "./review";
 import { jsonBody, jsonErrorHandler, notFound, sameOriginOnly } from "./http";
 import type { StudentEvent, StudentOverview, StudentRsvpResult } from "./types";
 
@@ -109,8 +110,7 @@ studentRoutes.get("/overview", async (c) => {
       .bind(now, userId, PAST_LIMIT)
       .all<EventRow>()
   ).results;
-  const [{ stats }, users] = await Promise.all([computePeopleStats(c.env, cfg, { userId, now }), loadUsers(c.env, [userId])]);
-  const s = stats[0];
+  const [{ stats: s, progress }, users] = await Promise.all([personWithProgress(c.env, cfg, userId, now), loadUsers(c.env, [userId])]);
   const body: StudentOverview = {
     name: users(userId).name,
     stats: {
@@ -123,6 +123,7 @@ studentRoutes.get("/overview", async (c) => {
       eligibleEvents: s?.eligibleEvents ?? 0,
       attendedEligible: s?.attendedEligible ?? 0,
     },
+    progress,
     upcoming: await toStudentEvents(c.env, cfg, userId, upcomingRows, now),
     past: await toStudentEvents(c.env, cfg, userId, pastRows, now),
   };

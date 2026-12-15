@@ -201,6 +201,7 @@ Need `mcp.attendance` on. Any staff member. Read-only in v1.
 | `attendance_person` | `name` or `slackUserId` | Hours, check-ins, attendance rate, recent timeline | `computePeopleStats({ userId })` |
 | `attendance_hours_report` | `from?`, `to?`, `belowHours?`, `usergroup?` | The `hours.csv` numbers, filterable | `computePeopleStats` |
 | `attendance_activity` | `from?`, `to?`, `eventId?` | Recent RSVP changes and slip actions (no bot DMs) | `queryActivity` |
+| `attendance_roster_review` | `season?`, `flaggedOnly?`, `slackUserId?` | Monthly core attendance with flags, and membership / varsity letter progress (no staff notes) | `rosterReview`, `personWithProgress` |
 
 Rules that already apply carry over: cancelled events don't count, all-day events credit
 `all_day_hours_per_day`, the lock uses `effectiveLockTime`.

@@ -12,6 +12,7 @@ import { McpSettingsEditor } from "../settings/McpSettingsEditor";
 import { GroupTest } from "../settings/GroupTest";
 import { TestDm } from "../settings/TestDm";
 import { StaffSlack } from "../settings/StaffSlack";
+import { RosterReviewSettings } from "../settings/RosterReviewSettings";
 import { SettingsNav, type NavNode } from "../settings/SettingsNav";
 import { TransportSettingsEditor, transportNavNodes } from "../settings/TransportSettingsEditor";
 import { PurchasesSettingsEditor, purchasesNavNodes } from "../settings/PurchasesSettingsEditor";
@@ -112,6 +113,7 @@ export function SettingsPage() {
         { id: "s-checkin", label: "Check-in" },
         { id: "s-slips", label: "Permission slips" },
         { id: "s-calendar-edits", label: "Google Calendar edits" },
+        { id: "s-roster-review", label: "Roster review and letters" },
         { id: "s-event-types", label: "Event types", children: types.map((t, i) => ({ id: `s-type-${i}`, label: String(t?.name || t?.id || `Type ${i + 1}`) })) },
         { id: "s-attendance-preview", label: "Preview matching events" },
       ],
@@ -287,6 +289,8 @@ export function SettingsPage() {
               hint="A Google account that can edit the team calendar. Needs domain-wide delegation of the calendar.events scope to the bot's service account (see docs/SETUP.md)."
             />
           </section>
+
+          <RosterReviewSettings rr={r.roster_review} set={set} />
 
           <h3 className="settings-subgroup" id="s-event-types">
             Event types

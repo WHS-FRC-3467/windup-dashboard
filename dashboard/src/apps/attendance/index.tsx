@@ -10,6 +10,7 @@ const QrDisplayPage = lazyPage(() => import("./pages/QrDisplay"), "QrDisplayPage
 const ActivityPage = lazyPage(() => import("./pages/Activity"), "ActivityPage");
 const PeoplePage = lazyPage(() => import("./pages/People"), "PeoplePage");
 const PersonPage = lazyPage(() => import("./pages/Person"), "PersonPage");
+const RosterReviewPage = lazyPage(() => import("./pages/RosterReview"), "RosterReviewPage");
 const MyEventsPage = lazyPage(() => import("./pages/MyEvents"), "MyEventsPage");
 
 export const attendanceApp: DashboardApp = {
@@ -23,6 +24,7 @@ export const attendanceApp: DashboardApp = {
     { to: "/attendance/events", label: "Events" },
     { to: "/attendance/activity", label: "Activity" },
     { to: "/attendance/people", label: "People" },
+    { to: "/attendance/review", label: "Roster review" },
     { to: "/attendance/my", label: "My events", audience: "student" },
   ],
   routes: [
@@ -31,6 +33,7 @@ export const attendanceApp: DashboardApp = {
     { path: "/attendance/activity", element: <ActivityPage /> },
     { path: "/attendance/people", element: <PeoplePage /> },
     { path: "/attendance/people/:userId", element: <PersonPage /> },
+    { path: "/attendance/review", element: <RosterReviewPage /> },
     { path: "/attendance/my", element: <MyEventsPage />, audience: "student" },
   ],
   fullScreen: [{ match: /^\/attendance\/events\/[^/]+\/qr\/?$/, route: { path: "/attendance/events/:id/qr", element: <QrDisplayPage />, adminOnly: true } }],
