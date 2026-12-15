@@ -102,6 +102,11 @@ describe("vendor parsing", () => {
     expect(storeKey("Lowe's")).toBe("store:lowes");
   });
 
+  it("decodes a product page's entities once, never twice", () => {
+    const html = `<meta property="og:title" content="Bolt &amp;lt;b&amp;gt; &amp;amp; Nut &#39;10-pack&#39; &quot;M5&quot;">`;
+    expect(parseProductPage(html).name).toBe(`Bolt &lt;b&gt; &amp; Nut '10-pack' "M5"`);
+  });
+
   it("gives a store one key however its name is spelled (#40)", () => {
     for (const n of ["Amazon", "amazon", "Amazon.com", "amazon.com", "www.amazon.com", " AMAZON.COM "]) expect(storeKey(n)).toBe("store:amazon");
     expect(storeKey("Home Depot")).toBe("store:home-depot");
