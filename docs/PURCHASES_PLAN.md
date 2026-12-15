@@ -397,7 +397,7 @@ Steps 3–5 (dashboard) and 6 (Slack) can be built in parallel once 1–2 exist.
 
 Purchases → **Treasurer** (staff; writes are admin-only) serves the Booster Treasurer's monthly
 financial report and the bylaws' Booster approvals. Code: `src/apps/purchases/treasurer.ts`,
-`dashboard/src/apps/purchases/pages/Treasurer.tsx`, migration `0028_treasurer.sql`.
+`dashboard/src/apps/purchases/pages/Treasurer.tsx`, migration `0030_treasurer.sql`.
 
 - **Budget categories.** `purchases.budget_categories` lists the report's categories
   ("Category: Subcategory"; defaults follow the team's report). Each tag maps to one

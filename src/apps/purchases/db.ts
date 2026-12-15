@@ -102,7 +102,7 @@ export interface OrderRow {
   needs_review?: number;
   /** Financial account that paid (one of purchases.accounts). Migration 0019. */
   account?: string | null;
-  /** Budget category for the Treasurer's report, winning over its items' tags. Migration 0028. */
+  /** Budget category for the Treasurer's report, winning over its items' tags. Migration 0030. */
   budget_category?: string | null;
 }
 
@@ -144,7 +144,7 @@ export interface ReimbursementRow {
   paid_ref: string | null;
   /** Financial account it was paid from. Migration 0019. */
   account?: string | null;
-  /** Budget category for the Treasurer's report, winning over its tags. Migration 0028. */
+  /** Budget category for the Treasurer's report, winning over its tags. Migration 0030. */
   budget_category?: string | null;
   created_at: number;
   updated_at: number;
