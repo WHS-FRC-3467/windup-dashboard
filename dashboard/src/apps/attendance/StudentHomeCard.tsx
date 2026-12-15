@@ -13,6 +13,12 @@ export function AttendanceStudentHomeCard() {
     <>
       <p className="small">
         <strong>{(data?.stats.hours ?? 0).toFixed(1)}</strong> hours so far
+        {data && (data.stats.bonusHours > 0 || data.stats.volunteerHours > 0) && (
+          <span className="muted">
+            {" "}
+            (incl. {[data.stats.bonusHours > 0 && `${data.stats.bonusHours.toFixed(1)} bonus`, data.stats.volunteerHours > 0 && `${data.stats.volunteerHours.toFixed(1)} volunteer`].filter(Boolean).join(", ")})
+          </span>
+        )}
       </p>
       {next.length === 0 ? (
         <p className="muted small">No upcoming events posted yet.</p>

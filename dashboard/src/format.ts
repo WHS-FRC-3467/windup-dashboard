@@ -62,3 +62,8 @@ export function relative(ms: number, now = Date.now()): string {
 
 export const pct = (r: number | null) => (r === null ? "—" : `${Math.round(r * 100)}%`);
 export const hrs = (h: number) => (Math.round(h * 10) / 10).toString();
+
+/** "Bonus hours" / "Volunteer hours" / "Core hours" for an event type's hours category. */
+export function hoursCategoryLabel(c: "core" | "bonus" | "volunteer"): string {
+  return c === "bonus" ? "Bonus hours" : c === "volunteer" ? "Volunteer hours" : "Core hours";
+}

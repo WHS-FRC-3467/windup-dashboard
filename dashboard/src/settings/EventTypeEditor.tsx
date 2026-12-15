@@ -205,7 +205,20 @@ export function EventTypeEditor({ anchorId, index, count, t, calendars, channels
             <TextInput label="Late after start + " mono value={checkin.late_after} onChange={(v) => set(p("checkin", "late_after"), v)} placeholder="10m" />
           </div>
         )}
-        <Checkbox label="Counts toward hours and attendance rate" checked={t?.counts_for_hours !== false} onChange={(v) => set(p("counts_for_hours"), v)} />
+        <Checkbox label="Counts toward hours" checked={t?.counts_for_hours !== false} onChange={(v) => set(p("counts_for_hours"), v)} />
+        {t?.counts_for_hours !== false && (
+          <Select
+            label="Hours count as"
+            value={t?.hours_category ?? "core"}
+            options={[
+              { value: "core", label: "Core hours (counts toward attendance rate)" },
+              { value: "bonus", label: "Bonus hours (optional, extra credit)" },
+              { value: "volunteer", label: "Volunteer hours (optional, for lettering)" },
+            ]}
+            onChange={(v) => set(p("hours_category"), v === "core" ? undefined : v)}
+            hint="Bonus and volunteer events still take signups and check-ins, and their hours add to the total, but missing one never lowers attendance rate. Use them for drive-team-only or extra Sunday meetings and outreach."
+          />
+        )}
         {t?.counts_for_hours !== false && (
           <NumberInput
             label="Hours per day for all-day events"

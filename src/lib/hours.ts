@@ -1,5 +1,5 @@
 import { DateTime } from "luxon";
-import type { AppConfig } from "../config/schema";
+import type { AppConfig, EventType, HoursCategory } from "../config/schema";
 import { eventTypeById } from "../config/schema";
 import type { EventRow } from "../db/types";
 
@@ -18,4 +18,13 @@ export function creditedHours(cfg: AppConfig, ev: Pick<EventRow, "type_id" | "st
     return days * t.all_day_hours_per_day;
   }
   return Math.max(0, (ev.end_at - ev.start_at) / 3_600_000);
+}
+
+/**
+ * The hours total an event type's check-ins credit, or null when the type credits no hours.
+ * Only "core" events count toward attendance rate; bonus and volunteer events are optional.
+ */
+export function hoursCategory(t: EventType | null | undefined): HoursCategory | null {
+  if (!t || !t.counts_for_hours) return null;
+  return t.hours_category ?? "core";
 }

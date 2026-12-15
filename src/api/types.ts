@@ -7,6 +7,8 @@
 export type Role = "admin" | "mentor" | "student";
 export type Rsvp = "attending" | "not_attending";
 export type SlipStatusValue = "submitted" | "verified" | "rejected";
+/** Which hours total an event type credits (same values as HoursCategory in src/config/schema.ts). */
+export type HoursCategory = "core" | "bonus" | "volunteer";
 
 export interface ApiErrorBody {
   error: string;
@@ -47,6 +49,8 @@ export interface EventSummary {
   title: string;
   typeId: string;
   typeName: string;
+  /** Which total a check-in credits; only "core" events count toward attendance rate (null: no hours). */
+  hoursCategory: HoursCategory | null;
   location: string | null;
   startAt: number;
   endAt: number;
@@ -165,7 +169,14 @@ export interface PersonStats {
   responses: number;
   attending: number;
   checkins: number;
+  /** All credited hours: coreHours + bonusHours + volunteerHours. */
   hours: number;
+  /** Hours from core events (regular meetings, competitions), the only ones in attendance rate. */
+  coreHours: number;
+  /** Hours from optional bonus events (extra credit; missing one costs nothing). */
+  bonusHours: number;
+  /** Hours from volunteer events (outreach), tracked for lettering. */
+  volunteerHours: number;
   /** Check-ins (non-cancelled events) an admin marked "Not Productive"; they credit no hours. */
   notProductive: number;
   eligibleEvents: number;
@@ -193,6 +204,8 @@ export interface PersonTimelineItem {
   slip: SlipInfo | null;
   slipRequired: boolean;
   hours: number;
+  /** Which total this event's hours go to (null: the type credits no hours). */
+  hoursCategory: HoursCategory | null;
 }
 
 export interface PersonDetail {
@@ -305,6 +318,8 @@ export interface StudentEvent {
   title: string;
   typeName: string;
   emoji: string | null;
+  /** Which total a check-in credits; bonus and volunteer events never count against attendance (null: no hours). */
+  hoursCategory: HoursCategory | null;
   location: string | null;
   startAt: number;
   endAt: number;
@@ -323,7 +338,7 @@ export interface StudentEvent {
 
 export interface StudentOverview {
   name: string;
-  stats: { hours: number; checkins: number; attendanceRate: number | null; eligibleEvents: number; attendedEligible: number };
+  stats: { hours: number; coreHours: number; bonusHours: number; volunteerHours: number; checkins: number; attendanceRate: number | null; eligibleEvents: number; attendedEligible: number };
   upcoming: StudentEvent[];
   /** Most recent past events first. */
   past: StudentEvent[];

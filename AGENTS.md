@@ -174,6 +174,11 @@ and `npm run build`; these are exactly what the deploy workflow runs.
   The person stays checked in and attended, but the event credits **no hours**; hours are counted only
   in `computePeopleStats` (`src/api/data.ts`), so new hour totals must go through it. The mark is
   staff-only: the student API sends `notProductive: null`. Undoing the check-in removes the mark.
+- **Core, bonus and volunteer hours** → each event type has `hours_category` (`core` default, `bonus`, `volunteer`;
+  `hoursCategory()` in `src/lib/hours.ts`). `computePeopleStats` splits `hours` (the total) into `coreHours`,
+  `bonusHours` and `volunteerHours`; only core events are eligible for attendance rate, so missing an optional
+  bonus event (drive-team-only, extra Sunday meetings) or volunteer event never counts against anyone. The Slack
+  post and the student's My events page say an event is optional.
 - **Config flow** → Settings page saves to D1 (applies immediately) **and commits
   `config/config.yaml` to GitHub**, which triggers a deploy. Editing the YAML in the repo works
   too; on deploy the bundled file replaces the active config if its hash changed.

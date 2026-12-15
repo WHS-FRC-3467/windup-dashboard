@@ -118,7 +118,7 @@ Matching also supports `calendar`, `description_contains` (e.g. a `#competition`
   - who is attending, who isn't, and who hasn't answered, plus check-in status, late flags and slip status;
   - admin buttons: Show QR, manual check-in, verify a slip or open it in Drive, repost, and post now.
 - **Activity:** a feed of every response change (first sign-up vs. changed answer, old → new, time), filterable by person, event and date range.
-- **People:** each person's full history: responses, check-ins, hours, attendance rate (checked in ÷ events of that type since they first appeared), and slips.
+- **People:** each person's full history: responses, check-ins, hours (split into core, bonus and volunteer by the event type's `hours_category`), attendance rate (checked in ÷ core events since they first appeared; optional bonus and volunteer events never count against it), and slips.
 - **Settings (admin only):** a form for each config section, a raw YAML view, a "Preview matching events" check against the live calendar, and Save, which applies the change and commits it. It also shows the change history and its commit links.
 - **CSV export:** for the events list, a single event's attendance, the activity log, and hours by person and date range.
 

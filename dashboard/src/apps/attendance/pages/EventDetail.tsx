@@ -3,7 +3,7 @@ import { Link, useParams } from "react-router";
 import type { CalendarEditOutcome, CancelEventResult, EventDetail, EventPerson, ReinstateEventResult, ResponsesOverrideResult } from "../../../../../src/api/types";
 import { api, driveUrl, errorMessage } from "../../../api";
 import { Avatar, Badge, ErrorBox, Loading, PageHeader, useApi, useFlash, useIsAdmin, useMe } from "../../../components";
-import { fmtDateTime, fmtTime, fmtWhen, relative } from "../../../format";
+import { fmtDateTime, fmtTime, fmtWhen, hoursCategoryLabel, relative } from "../../../format";
 import { EventStatusBadges } from "./Events";
 
 /** Sentence about the Google Calendar edit for the flash message ("" when calendar edits are off). */
@@ -239,6 +239,16 @@ export function EventDetailPage() {
           <div>
             <dt>Type</dt>
             <dd>{ev.typeName}</dd>
+          </div>
+          <div>
+            <dt>Hours</dt>
+            <dd>
+              {ev.hoursCategory === null
+                ? "Not counted"
+                : ev.hoursCategory === "core"
+                  ? "Core hours, counts toward attendance"
+                  : `${hoursCategoryLabel(ev.hoursCategory)}, optional (never counts against attendance)`}
+            </dd>
           </div>
           <div>
             <dt>Channel</dt>
