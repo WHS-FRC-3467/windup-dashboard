@@ -24,6 +24,7 @@ import { ApiError, OptString, TimeParam, jsonBody, jsonErrorHandler, notFound, q
 import { DAY_MS, computePeopleStats, getEventDetail, listEventSummaries } from "./data";
 import { CURSOR_RE, queryActivity } from "./activity";
 import { configRoutes } from "./config";
+import { notesFor, personWithProgress, reviewRoutes } from "./review";
 import { exportRoutes } from "./export";
 
 export const apiRoutes = new Hono<AppEnv>();
@@ -380,14 +381,20 @@ apiRoutes.get("/people", async (c) => {
 
 apiRoutes.get("/people/:userId", async (c) => {
   const userId = c.req.param("userId");
-  const { stats, timeline } = await computePeopleStats(c.env, await getConfig(c.env), { userId });
-  const s = stats[0];
+  const [{ stats: s, timeline, progress, priorSeasons }, reviewNotes] = await Promise.all([
+    personWithProgress(c.env, await getConfig(c.env), userId),
+    notesFor(c.env, userId),
+  ]);
   const known = s && (s.responses || s.checkins || s.eligibleEvents || (timeline?.length ?? 0) > 0);
   if (!known) {
     const u = await c.env.DB.prepare("SELECT user_id FROM slack_users WHERE user_id = ?1").bind(userId).first();
     if (!u) throw notFound("Person not found.");
   }
-  return c.json({ stats: s, timeline: timeline ?? [] });
+  if (s) delete s.buckets; // internal: progress is the summary
+  return c.json({ stats: s, timeline: timeline ?? [], progress, priorSeasons, reviewNotes });
 });
+
+// Roster review and varsity progress (src/api/review.ts).
+apiRoutes.route("/", reviewRoutes);
 
 apiRoutes.all("*", (c) => c.json({ error: "not_found", message: "No such API endpoint." }, 404));

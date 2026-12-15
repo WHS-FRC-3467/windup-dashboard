@@ -11,9 +11,11 @@ import { isLocked, isReopened, lockTime } from "../db/rsvp";
 import { slipFormFor, slipFormInfo } from "../slips/form";
 import { getExpectedResponders, slipRequiredFor } from "../slack/roster";
 import { creditedHours, hoursCategory } from "../lib/hours";
+import { emptyBucket, eventKind } from "../lib/review";
 import { calendarEditsOn } from "../google/calendarEdit";
 import { checkinWindow } from "../checkin/record";
 import type {
+  BucketStats,
   CheckinInfo,
   EventDetail,
   EventPerson,
@@ -289,6 +291,11 @@ export interface StatsOptions {
   /** Compute only this user (still loads all events). */
   userId?: string;
   now?: number;
+  /**
+   * Also count each event into these bucket keys (PersonStats.buckets), e.g. one per month and season for the
+   * roster review (reviewBuckets in src/lib/review.ts). Same rules as the totals.
+   */
+  buckets?: (ev: EventRow) => string[];
 }
 
 export interface PeopleStatsResult {
@@ -340,6 +347,7 @@ export async function computePeopleStats(env: Env, cfg: AppConfig, opts: StatsOp
   const slips = new Map(slipsR.results.map((r) => [key(r.event_id, r.user_id), r]));
   const logN = new Map(logR.results.map((r) => [key(r.event_id, r.user_id), Number(r.n)]));
   const first = new Map(firstR.results.map((r) => [r.user_id, Number(r.first)]));
+  const bucketKeys = new Map<string, string[]>(opts.buckets ? events.map((e) => [e.id, opts.buckets!(e)]) : []);
 
   const roster = new RosterCache(env, cfg);
   const expectedByType = new Map<string, Set<string>>();
@@ -378,7 +386,9 @@ export async function computePeopleStats(env: Env, cfg: AppConfig, opts: StatsOp
       attendedEligible: 0,
       attendanceRate: null,
       firstActivityAt: firstAt,
+      rostered: cfg.event_types.some((t) => t.counts_for_hours && hoursCategory(t) === "core" && (expectedByType.get(t.id)?.has(pid) ?? false)),
     };
+    const buckets: Record<string, BucketStats> | undefined = opts.buckets ? {} : undefined;
     const tl: PersonTimelineItem[] = [];
     for (const ev of events) {
       const k = key(ev.id, pid);
@@ -415,6 +425,24 @@ export async function computePeopleStats(env: Env, cfg: AppConfig, opts: StatsOp
         s.eligibleEvents++;
         if (c) s.attendedEligible++;
       }
+      if (buckets && (eligible || (c && !cancelled))) {
+        const kind = c && !cancelled && !notProductive ? eventKind(t, ev) : null;
+        for (const bk of bucketKeys.get(ev.id) ?? []) {
+          const b = (buckets[bk] ??= emptyBucket());
+          if (eligible) {
+            b.eligibleEvents++;
+            if (c) b.attendedEligible++;
+          }
+          if (c && !cancelled) b.checkins++;
+          b.hours += hrs;
+          if (category === "bonus") b.bonusHours += hrs;
+          else if (category === "volunteer") b.volunteerHours += hrs;
+          else b.coreHours += hrs;
+          if (kind === "district_event") b.districtEvents++;
+          else if (kind === "fundraiser") b.fundraisers++;
+          else if (kind === "outreach") b.outreach++;
+        }
+      }
       if (u && (expected || involved || logN.has(k) || slips.has(k))) {
         tl.push({
           eventId: ev.id,
@@ -443,6 +471,15 @@ export async function computePeopleStats(env: Env, cfg: AppConfig, opts: StatsOp
     s.bonusHours = Math.round(s.bonusHours * 100) / 100;
     s.volunteerHours = Math.round(s.volunteerHours * 100) / 100;
     s.attendanceRate = s.eligibleEvents > 0 ? s.attendedEligible / s.eligibleEvents : null;
+    if (buckets) {
+      for (const b of Object.values(buckets)) {
+        b.hours = Math.round(b.hours * 100) / 100;
+        b.coreHours = Math.round(b.coreHours * 100) / 100;
+        b.bonusHours = Math.round(b.bonusHours * 100) / 100;
+        b.volunteerHours = Math.round(b.volunteerHours * 100) / 100;
+      }
+      s.buckets = buckets;
+    }
     stats.push(s);
     if (u) timeline = tl;
   }

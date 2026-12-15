@@ -2,6 +2,7 @@ import { Link } from "react-router";
 import type { StudentOverview } from "../../../../src/api/types";
 import { Loading, useApi } from "../../components";
 import { fmtWhen } from "../../format";
+import { ProgressCard } from "./ProgressCard";
 
 /** Student home tile: my next events and whether I've answered. */
 export function AttendanceStudentHomeCard() {
@@ -20,6 +21,15 @@ export function AttendanceStudentHomeCard() {
           </span>
         )}
       </p>
+      {data?.progress && (
+        <details className="prog-details">
+          <summary className="small">
+            Membership {data.progress.membership.met}/{data.progress.membership.total}
+            {data.progress.varsity && ` · Varsity letter ${data.progress.varsity.met}/${data.progress.varsity.total}`}
+          </summary>
+          <ProgressCard progress={data.progress} student />
+        </details>
+      )}
       {next.length === 0 ? (
         <p className="muted small">No upcoming events posted yet.</p>
       ) : (

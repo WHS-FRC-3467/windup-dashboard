@@ -93,6 +93,11 @@ event_types:
     # bonus (optional extra meetings: extra credit, missing one never counts against anyone) or
     # volunteer (outreach, tracked for lettering; also optional).
     hours_category: core
+    # What a check-in here counts as for membership and the varsity letter (Roster review):
+    # district_event, fundraiser or outreach. Only titles containing "district" count, so
+    # scrimmages and offseason events don't. (Volunteering at our own competitions isn't outreach.)
+    kind: district_event
+    kind_title_contains: [ district ]
     all_day_hours_per_day: 8 # competitions are all-day events
     audience:
       usergroups:
@@ -127,6 +132,19 @@ event_types:
   #   checkin: { enabled: true, opens_before: 30m, late_after: 60m }
   #   counts_for_hours: true
   #   hours_category: volunteer
+  #   kind: outreach # counts toward membership and the varsity letter
+  #
+  # - id: fundraiser
+  #   name: Fundraiser
+  #   emoji: "💰"
+  #   match:
+  #     title_contains: [ fundraiser, bottle drive, car wash ]
+  #   channel: C0G6GLQE6
+  #   publish: { mode: lead_time, lead: 14d, at: "09:00" }
+  #   checkin: { enabled: true, opens_before: 30m, late_after: 60m }
+  #   counts_for_hours: true
+  #   hours_category: volunteer
+  #   kind: fundraiser
 
   - id: meeting
     name: Team Meeting
@@ -162,6 +180,27 @@ event_types:
       usergroups:
         - S0CETT508CV
         - S0CF47DM62Y
+
+# Monthly roster review and varsity letter / membership progress (Windup Attendance → Roster review).
+# Students need at least `threshold` of core meetings; a month below it is flagged once it ends.
+# Seasons start in `season_start_month` and run twelve months. Letter hours count from the start of
+# the season through `hours_end_month`, from the hours totals in `hours_categories`.
+roster_review:
+  threshold: 0.5
+  season_start_month: 9
+  varsity:
+    enabled: true
+    hours_required: 400
+    hours_end_month: 5
+    hours_categories: [ core, bonus ] # add volunteer to count outreach hours too
+    district_events: 2
+    fundraisers: 1
+    outreach: 1
+    seasons: 2
+    leadership: true
+  membership:
+    outreach: 1
+    fundraisers: 1
 
 # Windup Dashboard: switch apps on or off. Windup Transport starts off so a deploy never
 # starts messaging students by itself; switch it on in Settings when you're ready.

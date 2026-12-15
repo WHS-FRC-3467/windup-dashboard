@@ -149,7 +149,7 @@ and `npm run build`; these are exactly what the deploy workflow runs.
   `dashboard/src/apps/visible.ts` filters apps by `me.apps` (enabled) and audience.
 - **Staff roles** → `admin` or `mentor` (`Role` in `src/config/schema.ts`; the config list for mentors is
   still called `access.viewers`). Mentors read everything and may make part requests, add/refresh
-  tracking and record manual check-ins (undoing only their own); everything else that changes data is
+  tracking, record manual check-ins (undoing only their own) and write roster review notes; everything else that changes data is
   admin-only. **Grant access with `resolveRole(env, cfg, email)`** (`src/auth/roles.ts`): it checks the
   lists and then Google Groups through the Admin SDK (`src/google/groups.ts`, acting as
   `access.groups_act_as` or `calendar_edits.act_as`), caching answers 15 min in D1 `group_member_cache`.
@@ -174,6 +174,15 @@ and `npm run build`; these are exactly what the deploy workflow runs.
   The person stays checked in and attended, but the event credits **no hours**; hours are counted only
   in `computePeopleStats` (`src/api/data.ts`), so new hour totals must go through it. The mark is
   staff-only: the student API sends `notProductive: null`. Undoing the check-in removes the mark.
+- **Roster review and varsity letters** → `/attendance/review` (`src/api/review.ts`, `src/lib/review.ts`, config
+  `roster_review`): each student's core attendance per month of the season, flagged below `threshold` once the month
+  ends, staff-only notes per student per month (D1 `roster_notes`, migration 0028; **mentors may write them**, since
+  check-ins are held by two mentors; never sent to the student API or the connector), and membership / varsity
+  letter progress. Counts come from `computePeopleStats` with `buckets: reviewBuckets(cfg)` (month, season and the
+  season's letter-hours window), so they follow the same rules as hours. District Events, fundraisers and outreach
+  are check-ins at event types with `kind` (narrowed by `kind_title_contains`), never Not productive ones.
+  Leadership (per season) and seasons before Windup are admin-entered (`leadership_marks`, `prior_seasons`).
+  Students see their own progress (`/api/student/overview` → `progress`), never notes.
 - **Core, bonus and volunteer hours** → each event type has `hours_category` (`core` default, `bonus`, `volunteer`;
   `hoursCategory()` in `src/lib/hours.ts`). `computePeopleStats` splits `hours` (the total) into `coreHours`,
   `bonusHours` and `volunteerHours`; only core events are eligible for attendance rate, so missing an optional
@@ -225,7 +234,7 @@ and `npm run build`; these are exactly what the deploy workflow runs.
 - **Pre-filled permission form** (`src/slips/form.ts`, config `slips.form`): for slip-required events, the blank
   fillable form in `dashboard/public/forms/` (the UNH 4-H Activity Youth Permission and Release Form, read through
   `ASSETS`) is filled with the event's name, dates, address and transport plan (from Windup Transport, else
-  `slips.form.no_transport`), or an admin's wording (`events.slip_form_text`, migration 0028). The slip prompt and My
+  `slips.form.no_transport`), or an admin's wording (`events.slip_form_text`, migration 0029). The slip prompt and My
   events link to the student's own copy at `/slips/form/:eventId?u=&s=` (signed, no sign-in, so a parent can open it);
   staff download it at `/api/events/:id/slip-form`. Text goes through `pdfSafe()` (the form's font is Windows-1252 only).
   Signed copies still come back through the slip upload, so slip coverage is unchanged.

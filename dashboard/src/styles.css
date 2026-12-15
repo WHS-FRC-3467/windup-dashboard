@@ -3234,6 +3234,151 @@ input[type="color"] {
   margin: 4px 0 4px 20px;
 }
 
+/* ---- Varsity letter and membership progress (attendance/ProgressCard.tsx) ---- */
+.prog {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 16px 28px;
+}
+.prog-block h4 {
+  margin: 0 0 4px;
+}
+.prog-block > p {
+  margin: 0 0 8px;
+}
+.prog-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.prog-list li {
+  display: grid;
+  grid-template-columns: 1.4em 1fr auto;
+  gap: 6px;
+  align-items: start;
+  padding: 5px 0;
+  border-top: 1px solid var(--border);
+}
+.prog-mark {
+  color: var(--muted);
+  font-weight: 700;
+}
+.prog-done .prog-mark {
+  color: var(--good);
+}
+.prog-amount {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.prog-done .prog-amount {
+  color: var(--good);
+}
+.prog-bar {
+  display: block;
+  height: 6px;
+  margin-top: 5px;
+  background: var(--surface-2);
+  border-radius: 3px;
+  overflow: hidden;
+}
+.prog-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+.prog-done .prog-bar > span {
+  background: var(--good);
+}
+.prog-admin {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: end;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+/* ---- Roster review (attendance/pages/RosterReview.tsx) ---- */
+.rr-table td.rr-cell {
+  padding: 0;
+}
+.rr-cell button {
+  all: unset;
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  min-width: 3.4em;
+  padding: 8px 6px;
+  text-align: right;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+.rr-cell button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+.rr-cell button:hover {
+  background: var(--surface-2);
+}
+.rr-flag button {
+  background: var(--bad-soft);
+  color: var(--bad);
+  font-weight: 700;
+}
+.rr-partial button {
+  font-style: italic;
+}
+.rr-selected button {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+.rr-has-note::after {
+  content: "•";
+  color: var(--accent);
+  margin-left: 2px;
+}
+.rr-year {
+  border-left: 1px solid var(--border);
+}
+.rr-panel {
+  margin-bottom: 16px;
+}
+.rr-panel textarea {
+  width: 100%;
+  min-height: 90px;
+  font: inherit;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px;
+}
+.rr-table th[scope="row"],
+.rr-table thead th:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  text-align: left;
+}
+.rr-table th[scope="row"] {
+  background: var(--surface);
+  color: var(--fg);
+  font-size: inherit;
+  font-weight: 400;
+  text-transform: none;
+  letter-spacing: normal;
+}
+.rr-panel .field > span {
+  font-weight: 500;
+  font-size: 0.9rem;
+}
+.prog-details {
+  margin: 0 0 12px;
+}
+.prog-details summary {
+  cursor: pointer;
+  margin-bottom: 8px;
 /* Event page: the pre-filled permission form */
 .slip-form-card {
   margin-top: 16px;

@@ -19,6 +19,7 @@ import { displayName } from "../../db/types";
 import { effectiveLockTime, getEvent } from "../../db/rsvp";
 import { DAY_MS, computePeopleStats, getEventDetail, listEventSummaries } from "../../api/data";
 import { queryActivity } from "../../api/activity";
+import { personWithProgress, rosterReview } from "../../api/review";
 import type { EventDetail, EventSummary, SlipInfo } from "../../api/types";
 
 const MAX_ROWS = 100;
@@ -484,4 +485,56 @@ const activity = defineTool({
   },
 });
 
-export const attendanceMcpTools: McpTool[] = [listEvents, getEventTool, hereNow, person, hoursReport, activity];
+const rosterReviewTool = defineTool({
+  name: "attendance_roster_review",
+  title: "Roster review and varsity progress",
+  description:
+    "The monthly roster review: each student's core attendance rate per month of a season (September to August by default), " +
+    "flagged when below the team's threshold (50% by default; a month is flagged only once it has ended), the season so far, and " +
+    "how many membership and varsity letter requirements they meet. With slackUserId, returns that student's full membership and " +
+    "varsity letter checklist for the current season instead (hours, District Events, fundraiser, outreach, seasons, leadership). " +
+    "Staff notes from the review are not included. Rates are percentages; null means no core events that month.",
+  access: "read",
+  input: z.object({
+    season: z.number().int().min(2000).max(2100).optional().describe("The calendar year the season starts in, e.g. 2026 for 2026–27. Default: the current season."),
+    flaggedOnly: z.boolean().default(true).describe("Only students with a flagged month or a flagged season so far (default true)."),
+    slackUserId: z.string().regex(/^[UW][A-Z0-9]+$/, "Slack user ids look like U01ABC…").optional().describe("One student's full checklist (current season)."),
+  }),
+  async run(ctx, input) {
+    const { cfg, env } = ctx;
+    if (input.slackUserId) {
+      const r = await personWithProgress(env, cfg, input.slackUserId);
+      if (!r.stats) return { found: false, message: `No person with Slack id ${input.slackUserId}.` };
+      const list = (c: { requirements: { label: string; have: number; need: number; done: boolean }[] }) =>
+        c.requirements.map((x) => ({ requirement: x.label, have: x.have, need: x.need, done: x.done }));
+      return {
+        found: true,
+        name: r.stats.name,
+        season: r.progress.label,
+        membership: list(r.progress.membership),
+        varsityLetter: r.progress.varsity ? { hoursCount: r.progress.varsity.hoursCategories, hoursWindow: r.progress.varsity.hoursWindow, requirements: list(r.progress.varsity) } : null,
+        note: "WHS Advisors also check academic and behavioral standing and disciplinary record, which Windup doesn't track.",
+      };
+    }
+    const r = await rosterReview(env, cfg, input.season);
+    const people = r.people.filter((p) => !input.flaggedOnly || p.flaggedMonths > 0 || p.year.flagged);
+    return {
+      season: r.label,
+      threshold: pct(r.threshold),
+      months: r.months.map((m) => ({ month: m.key, ended: m.ended })),
+      count: people.length,
+      truncated: people.length > MAX_ROWS,
+      students: people.slice(0, MAX_ROWS).map((p) => ({
+        userId: p.userId,
+        name: p.name,
+        months: Object.fromEntries(Object.entries(p.months).map(([k, c]) => [k, { rate: pct(c.rate), attended: c.attended, eligible: c.eligible, flagged: c.flagged }])),
+        season: { rate: pct(p.year.rate), attended: p.year.attended, eligible: p.year.eligible, flagged: p.year.flagged },
+        flaggedMonths: p.flaggedMonths,
+        membership: `${p.membership.met} of ${p.membership.total}`,
+        varsityLetter: p.varsity ? `${p.varsity.met} of ${p.varsity.total}` : null,
+      })),
+    };
+  },
+});
+
+export const attendanceMcpTools: McpTool[] = [listEvents, getEventTool, hereNow, person, hoursReport, activity, rosterReviewTool];

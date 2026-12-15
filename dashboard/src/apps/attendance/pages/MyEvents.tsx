@@ -3,6 +3,7 @@ import type { Rsvp, StudentEvent, StudentOverview, StudentRsvpResult } from "../
 import { api, errorMessage } from "../../../api";
 import { Badge, ErrorBox, Loading, PageHeader, useApi, useFlash, type Tone } from "../../../components";
 import { fmtDateTime, fmtTime, fmtWhen } from "../../../format";
+import { ProgressCard } from "../ProgressCard";
 
 /** Students: my upcoming events (answer from here), permission slips, check-ins and hours. */
 export function MyEventsPage() {
@@ -47,6 +48,15 @@ export function MyEventsPage() {
             <EventCard key={e.id} ev={e} onAnswered={onAnswered} />
           ))}
         </div>
+      )}
+
+      {data.progress && (
+        <>
+          <h2>Membership and varsity letter</h2>
+          <section className="card">
+            <ProgressCard progress={data.progress} student />
+          </section>
+        </>
       )}
 
       {data.past.length > 0 && (
