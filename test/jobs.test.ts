@@ -387,6 +387,23 @@ describe("runScheduledJobs", () => {
     expect(refreshRoster).toHaveBeenCalledTimes(2);
   });
 
+  it("lists 90 days ahead, but a far-off competition waits for its lead time to be posted", async () => {
+    const urls: string[] = [];
+    vi.mocked(fetch).mockImplementation(async (u: any) => {
+      urls.push(String(u));
+      return new Response(JSON.stringify({ items: calendarItems }), { status: 200 });
+    });
+    // Nov 4 + 80 days: a February competition, past the old 60-day window.
+    calendarItems = [{ id: "c80", status: "confirmed", summary: "District event", start: { date: "2027-01-23" }, end: { date: "2027-01-25" } }];
+    const s = await runScheduledJobs(env, NOW);
+    const listed = urls.find((u) => u.includes("timeMax="))!;
+    expect(Date.parse(new URL(listed).searchParams.get("timeMax")!)).toBe(NOW.getTime() + 90 * 86_400_000);
+    expect(s!.sync?.inserted).toBe(1);
+    expect(s!.publish?.published).toBe(0);
+    expect((await row(env, "c80")).published_at).toBeNull();
+    expect(publishEvent).not.toHaveBeenCalled();
+  });
+
   it("bootstraps the roster before publishing when usergroup_members is empty", async () => {
     const order: string[] = [];
     vi.mocked(refreshRoster).mockImplementation(async () => {

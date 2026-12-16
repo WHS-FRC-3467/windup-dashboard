@@ -54,11 +54,11 @@ describe("normalizeEvent", () => {
 });
 
 describe("lookaheadMs", () => {
-  it("is at least 60 days and covers the longest lead / horizon", () => {
-    expect(lookaheadMs(testConfig())).toBe(60 * 86_400_000);
-    const r = parseConfigYaml(`calendars: [a]\naccess: { admins: [a@b.org] }\nevent_types:\n  - id: big\n    match: { title_contains: [x] }\n    channel: C1\n    publish: { mode: lead_time, lead: 90d, at: "09:00" }\n  - id: w\n    match: { title_contains: [y] }\n    channel: C1\n    publish: { mode: weekly, day: monday, at: "09:00", horizon: 14d }\n`);
+  it("is at least 90 days and covers the longest lead / horizon", () => {
+    expect(lookaheadMs(testConfig())).toBe(90 * 86_400_000);
+    const r = parseConfigYaml(`calendars: [a]\naccess: { admins: [a@b.org] }\nevent_types:\n  - id: big\n    match: { title_contains: [x] }\n    channel: C1\n    publish: { mode: lead_time, lead: 120d, at: "09:00" }\n  - id: w\n    match: { title_contains: [y] }\n    channel: C1\n    publish: { mode: weekly, day: monday, at: "09:00", horizon: 14d }\n`);
     if (!r.ok) throw new Error(r.errors.join());
-    expect(lookaheadMs(r.config)).toBe(90 * 86_400_000);
+    expect(lookaheadMs(r.config)).toBe(120 * 86_400_000);
   });
 });
 

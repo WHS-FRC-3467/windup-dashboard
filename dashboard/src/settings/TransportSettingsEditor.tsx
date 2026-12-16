@@ -84,7 +84,7 @@ export function TransportSettingsEditor({ t, appOff, set, edit, yaml }: Transpor
             hint="Google emails, one per line. They can manage buses, cars and sign-ups without being admins. They also need to be on the dashboard access list. Kept privately, like the access list (not saved to GitHub)."
           />
           <div>
-            <TextInput label="Look this far ahead in the calendar" mono value={t?.lookahead} onChange={(v) => set(p("lookahead"), v)} placeholder="60d" hint={DUR_HINT} />
+            <TextInput label="Look this far ahead in the calendar" mono value={t?.lookahead} onChange={(v) => set(p("lookahead"), v)} placeholder="90d" hint={DUR_HINT} />
             <Checkbox
               label="Show student drivers' phone numbers on the parent page"
               checked={!!t?.parent_view?.show_student_driver_phone}
