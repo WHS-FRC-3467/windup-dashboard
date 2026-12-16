@@ -267,7 +267,7 @@ transport:
   parent_view:
     show_student_driver_phone: false # student drivers' phones stay off the no-login parent page for now
     expires_after: 3d # parent links stop working 3 days after the event
-  lookahead: 60d # how far ahead to look in the calendar
+  lookahead: 90d # how far ahead to look in the calendar
   # Which calendar events need transport. First matching rule wins.
   rules:
     - id: competition

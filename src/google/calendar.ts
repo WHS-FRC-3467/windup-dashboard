@@ -48,7 +48,9 @@ export interface GoogleEvent {
 }
 
 const DAY = 86_400_000;
-const MIN_LOOKAHEAD = 60 * DAY;
+/** Far enough to see a season's competitions months ahead. Listing an event never posts it: publishing
+ * follows each type's lead time or weekly horizon (src/jobs/publish.ts). */
+const MIN_LOOKAHEAD = 90 * DAY;
 
 function toMs(t: GoogleEventTime | undefined, tz: string): { ms: number; allDay: boolean } | null {
   if (!t) return null;
@@ -88,7 +90,7 @@ export function normalizeEvent(raw: GoogleEvent, calendarId: string, tz: string)
 
 /**
  * How far ahead to poll: the max over event types of the lead time (lead_time mode) or
- * horizon + 7 days (weekly mode), and at least 60 days.
+ * horizon + 7 days (weekly mode), and at least 90 days.
  */
 export function lookaheadMs(cfg: AppConfig): number {
   let max = MIN_LOOKAHEAD;

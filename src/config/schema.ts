@@ -220,7 +220,7 @@ export const TransportConfig = z.object({
     })
     .prefault({}),
   /** How far ahead to look in the calendar for events that need transport. */
-  lookahead: Duration.default("60d"),
+  lookahead: Duration.default("90d"),
   rules: z.array(TransportRule).default([]),
 });
 export type TransportConfig = z.infer<typeof TransportConfig>;

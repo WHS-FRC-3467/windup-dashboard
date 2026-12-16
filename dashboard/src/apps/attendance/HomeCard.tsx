@@ -10,14 +10,14 @@ const DAY = 86_400_000;
 export function AttendanceHomeCard() {
   const query = useMemo(() => {
     const now = Math.floor(Date.now() / 60_000) * 60_000;
-    return new URLSearchParams({ from: String(new Date(now).setHours(0, 0, 0, 0)), to: String(now + 60 * DAY) }).toString();
+    return new URLSearchParams({ from: String(new Date(now).setHours(0, 0, 0, 0)), to: String(now + 90 * DAY) }).toString();
   }, []);
   const { data, error, loading } = useApi<{ events: EventSummary[] }>(`/api/events?${query}`);
 
   if (loading) return <Loading />;
   if (error) return <p className="muted small">Couldn't load events: {error}</p>;
   const next = (data?.events ?? []).filter((e) => e.status === "scheduled").slice(0, 3);
-  if (!next.length) return <p className="muted small">No events in the next 60 days.</p>;
+  if (!next.length) return <p className="muted small">No events in the next 90 days.</p>;
   return (
     <ul className="home-list">
       {next.map((e) => (
