@@ -235,10 +235,10 @@ mcp:
       write: true
     # Events, check-ins, hours, permission slips: student data, off until your rules allow it.
     attendance:
-      enabled: false
+      enabled: true
     # Rides and drivers for events: student data, off until your rules allow it.
     transport:
-      enabled: false
+      enabled: true
     # Load DXF parts, generate G-code, read job history and renders. Off until switched on;
     # `write` lets admins generate and change the CAM config through Claude.
     cam:
