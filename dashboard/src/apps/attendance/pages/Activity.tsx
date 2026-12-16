@@ -205,6 +205,7 @@ export function ActivityPage() {
                   <time dateTime={new Date(a.at).toISOString()}>{fmtDateTime(a.at)}</time>
                   {a.source === "reminder_dm" && " · from reminder DM"}
                   {a.source === "checkin" && " · set by check-in"}
+                  {a.source === "slack_import" && " · imported from Slack history (before Windup Attendance)"}
                   {a.slip?.by && ` · by ${a.slip.by}`}
                   {a.kind === "slip_rejected" && a.slip?.note && <span className="block">“{a.slip.note}”</span>}
                   {a.kind === "rejected_late" && (

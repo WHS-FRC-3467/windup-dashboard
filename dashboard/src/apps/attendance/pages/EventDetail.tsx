@@ -6,6 +6,9 @@ import { Avatar, Badge, ErrorBox, Loading, PageHeader, useApi, useFlash, useIsAd
 import { fmtDateTime, fmtTime, fmtWhen, hoursCategoryLabel, relative } from "../../../format";
 import { EventStatusBadges } from "./Events";
 
+/** by_email on check-ins backfilled from Slack history (before Windup Attendance existed). */
+const SLACK_IMPORT = "Slack history import";
+
 /** Sentence about the Google Calendar edit for the flash message ("" when calendar edits are off). */
 function calendarNote(c: CalendarEditOutcome, done: string): string {
   return c.state === "updated" ? ` ${done}` : c.state === "failed" ? ` Google Calendar couldn't be updated: ${c.error}` : "";
@@ -482,11 +485,15 @@ function PersonRow(props: {
       <td data-label="Check-in">
         {p.checkin ? (
           <span className="badges">
-            <Badge tone="good" title={p.checkin.byEmail ? `Manual check-in by ${p.checkin.byEmail}` : undefined}>
+            <Badge tone="good" title={p.checkin.byEmail && p.checkin.byEmail !== SLACK_IMPORT ? `Manual check-in by ${p.checkin.byEmail}` : undefined}>
               ✔ {fmtTime(p.checkin.at)}
             </Badge>
             {p.checkin.late && <Badge tone="warn">Late</Badge>}
-            {p.checkin.method === "manual" && <Badge>Manual</Badge>}
+            {p.checkin.byEmail === SLACK_IMPORT ? (
+              <Badge title="Backfilled from Slack reactions and sign-in sheets from before Windup Attendance">Imported from Slack</Badge>
+            ) : (
+              p.checkin.method === "manual" && <Badge>Manual</Badge>
+            )}
             {canUndo && (
               <button type="button" className="btn-link small" disabled={busy} onClick={props.onUndo} aria-label={`Undo ${p.name}'s check-in`}>
                 Undo
