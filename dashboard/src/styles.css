@@ -1502,11 +1502,34 @@ legend {
 }
 .qr-names li {
   break-inside: avoid;
+  display: flex;
+  align-items: center;
+  gap: 8px;
   white-space: nowrap;
+  border-radius: 6px;
+  padding: 1px 4px;
+}
+.qr-name-text {
   overflow: hidden;
   text-overflow: ellipsis;
-  border-radius: 6px;
-  padding: 0 4px;
+  min-width: 0;
+}
+.qr-photo {
+  width: 1.6em;
+  height: 1.6em;
+  border-radius: 50%;
+  object-fit: cover;
+  flex: none;
+  background: var(--surface-2);
+}
+.qr-photo-none {
+  display: inline-grid;
+  place-items: center;
+  color: var(--fg);
+  font-weight: 700;
+}
+.qr-photo-none > span {
+  font-size: 0.6em;
 }
 .qr-late {
   margin-left: 6px;

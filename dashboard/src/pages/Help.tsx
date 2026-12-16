@@ -219,7 +219,8 @@ export function HelpPage() {
           <li>
             Beside the code, <strong>Coming</strong> lists who said they'd attend but hasn't checked in, and <strong>Checked in</strong> lists who has, newest
             first. Names move across within about 10 seconds of a scan. To hide the names, turn off <Ui>Show names on the check-in screen</Ui> in{" "}
-            {admin ? <Link to="/settings#s-checkin">Settings</Link> : "Settings"}.
+            {admin ? <Link to="/settings#s-checkin">Settings</Link> : "Settings"}. <Ui>Show Slack profile pictures next to the names</Ui> there adds a small
+            picture beside each one.
           </li>
           <li>
             Students open their phone camera, point it at the code and tap the link. The first time, they tap <strong>Sign in with Slack</strong>. After that

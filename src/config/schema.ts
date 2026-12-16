@@ -444,6 +444,8 @@ export const AppConfig = z
          * First name + last initial. Turn off for screens the public can see.
          */
         show_names: z.boolean().default(true),
+        /** With show_names: a small Slack profile picture beside each name. */
+        show_photos: z.boolean().default(false),
       })
       .prefault({}),
     /** First matching type wins. */
