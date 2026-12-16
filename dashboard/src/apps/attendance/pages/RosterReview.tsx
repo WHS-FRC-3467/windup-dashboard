@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import type { RosterReviewNote, RosterReviewPerson, RosterReviewResponse } from "../../../../../src/api/types";
 import { api, errorMessage } from "../../../api";
@@ -6,6 +6,52 @@ import { Avatar, ErrorBox, Loading, PageHeader, useApi, useFlash } from "../../.
 import { fmtDateTime, hrs, pct } from "../../../format";
 
 const NOTE_MAX = 2000;
+
+/**
+ * Where each rule comes from in Team 3467's Student and Parent Handbook (via the team knowledge base).
+ * Team-specific: another team changes these (docs/SETUP.md §11).
+ */
+const HANDBOOK = {
+  attendance: "Handbook section 5, Attendance and engagement",
+  membership: "Handbook section 5.1.1, Staying a member",
+  varsity: "Handbook section 5.6, Varsity letter",
+};
+
+/**
+ * A column heading with a small popup explaining it: shown on hover or keyboard focus, and toggled by a
+ * tap on touch screens. Escape or tapping elsewhere closes it.
+ */
+function HeaderTip({ id, label, title, last, children }: { id: string; label: string; title: string; last?: boolean; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: PointerEvent) => {
+      if (!ref.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    document.addEventListener("pointerdown", away);
+    document.addEventListener("keydown", esc);
+    return () => {
+      document.removeEventListener("pointerdown", away);
+      document.removeEventListener("keydown", esc);
+    };
+  }, [open]);
+  return (
+    <span ref={ref} className={`rr-tip${open ? " rr-tip-open" : ""}${last ? " rr-tip-end" : ""}`}>
+      <button type="button" className="rr-tip-btn" aria-expanded={open} aria-describedby={id} onClick={() => setOpen((o) => !o)}>
+        {label}
+        <span className="rr-tip-icon" aria-hidden="true">
+          ⓘ
+        </span>
+      </button>
+      <span role="tooltip" id={id} className="rr-tip-pop">
+        <strong>{title}</strong>
+        {children}
+      </span>
+    </span>
+  );
+}
 type Sel = { userId: string; month: string };
 
 /**
@@ -104,17 +150,52 @@ export function RosterReviewPage() {
                   </th>
                 ))}
                 <th scope="col" className="num rr-year">
-                  Season
+                  <HeaderTip id="rr-tip-season" label="Season" title="Season attendance">
+                    <p>
+                      Core attendance so far this season: check-ins ÷ the regular meetings and competitions the student was expected at. Flagged below{" "}
+                      {pct(data.threshold)}.
+                    </p>
+                    <p>Students must attend at least 50% of meetings across the whole year (Build, Competition and Offseason).</p>
+                    <p className="rr-tip-src">{HANDBOOK.attendance}</p>
+                  </HeaderTip>
                 </th>
-                <th scope="col" className="num" title="Months flagged">
-                  Flags
+                <th scope="col" className="num">
+                  <HeaderTip id="rr-tip-flags" label="Flags" title="Flagged months">
+                    <p>Months that ended below {pct(data.threshold)} core attendance.</p>
+                    <p>
+                      Students below the threshold are warned at the end-of-month roster review, in a check-in with at least two mentors. High engagement can
+                      make up for lower attendance; low attendance and engagement can mean an improvement plan or removal.
+                    </p>
+                    <p className="rr-tip-src">{HANDBOOK.attendance}</p>
+                  </HeaderTip>
                 </th>
-                <th scope="col" className="num" title="Membership requirements met this season">
-                  Member
+                <th scope="col" className="num">
+                  <HeaderTip id="rr-tip-member" label="Member" title="Membership, each season" last={!data.requirements.varsity}>
+                    <p>Requirements met this season, out of:</p>
+                    <ul>
+                      {data.requirements.membership.map((r) => (
+                        <li key={r}>{r}</li>
+                      ))}
+                    </ul>
+                    <p>Students must also stay in good academic standing, which Windup doesn't track.</p>
+                    <p className="rr-tip-src">{HANDBOOK.membership}</p>
+                  </HeaderTip>
                 </th>
-                {data.people.some((p) => p.varsity) && (
-                  <th scope="col" className="num" title="Varsity letter requirements met this season">
-                    Letter
+                {data.requirements.varsity && (
+                  <th scope="col" className="num">
+                    <HeaderTip id="rr-tip-letter" label="Letter" title="Varsity letter (WHS students)" last>
+                      <p>Requirements met this season, out of:</p>
+                      <ul>
+                        {data.requirements.varsity.map((r) => (
+                          <li key={r}>{r}</li>
+                        ))}
+                      </ul>
+                      <p>
+                        Hours count {data.requirements.letterHoursWindow}. WHS Advisors review the previous season and also check academic and behavioral
+                        standing and that there was no formal disciplinary action. Not available in a student's first year.
+                      </p>
+                      <p className="rr-tip-src">{HANDBOOK.varsity}</p>
+                    </HeaderTip>
                   </th>
                 )}
               </tr>

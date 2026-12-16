@@ -166,6 +166,10 @@ describe("roster review", () => {
     expect(u2.year).toMatchObject({ eligible: 7, attended: 1, flagged: true });
     expect(u2.flaggedMonths).toBe(3); // Oct, Feb (scrimmage), Mar (District Events)
     expect(r.seasons.map((s) => s.season)).toEqual([2026, 2025]);
+    // The wording for the column popups comes from the active config.
+    expect(r.requirements.membership).toEqual(["An outreach event", "Help with a fundraiser"]);
+    expect(r.requirements.varsity).toContain("400 qualified meeting hours");
+    expect(r.requirements.letterHoursWindow).toBe("September to May");
   });
 
   it("doesn't flag the month in progress", async () => {

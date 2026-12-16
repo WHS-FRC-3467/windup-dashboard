@@ -294,6 +294,8 @@ export interface RosterReviewResponse {
   months: { key: string; label: string; ended: boolean; started: boolean }[];
   people: RosterReviewPerson[];
   notes: RosterReviewNote[];
+  /** The requirement wording from the active config, for the column help popups. */
+  requirements: { membership: string[]; varsity: string[] | null; letterHoursWindow: string | null };
 }
 
 export interface PersonTimelineItem {
