@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { Hono } from "hono";
 import { makeEnv, insertEvent } from "./helpers/d1";
-import { seedConfig } from "./helpers/config";
+import { seedConfig, TEST_CONFIG_YAML } from "./helpers/config";
 import { checkinRoutes, qrApiRoutes } from "../src/checkin/routes";
 import { makeQrToken, verifyQrToken, makeScanTicket, verifyScanTicket, QR_SLOT_MS } from "../src/checkin/qr";
 import { recordCheckin } from "../src/checkin/record";
@@ -378,11 +378,55 @@ describe("admin QR API", () => {
     expect(actions).toEqual(["qr.start", "qr.stop"]);
   });
 
+  it("lists who's coming and who's checked in, by first name and last initial", async () => {
+    const start = Date.now() + 10 * MIN;
+    const id = await insertEvent(env, { start_at: start, end_at: start + 3_600_000 });
+    const now = Date.now();
+    const users: [string, string][] = [["U1", "Ada Lovelace"], ["U2", "Grace Hopper"], ["U3", "Alan Turing"], ["U4", "Alan Tate"], ["U5", "Linus"]];
+    for (const [u, n] of users) {
+      await env.DB.prepare("INSERT INTO slack_users (user_id, real_name, updated_at) VALUES (?1, ?2, ?3)").bind(u, n, now).run();
+    }
+    for (const [u, status] of [["U1", "attending"], ["U2", "attending"], ["U3", "attending"], ["U4", "attending"], ["U5", "not_attending"]]) {
+      await env.DB.prepare("INSERT INTO responses (event_id, user_id, status, first_responded_at, responded_at) VALUES (?1, ?2, ?3, ?4, ?4)").bind(id, u, status, now).run();
+    }
+    await recordCheckin(env, id, "U2", now, "qr");
+    await recordCheckin(env, id, "U5", now + 1000, "qr"); // said no, came anyway
+    const sid = await seedSession(env, "google", "admin@team3467.org");
+    const headers = { cookie: `att_dash=${sid}` };
+
+    const body: any = await (await app.request(`/api/qr/${id}/token`, { headers }, env)).json();
+    // Two Alan T.s get their full names; the rest are first name + last initial.
+    expect(body.expected.map((p: any) => p.name)).toEqual(["Ada L.", "Alan Tate", "Alan Turing"]);
+    expect(body.checkedIn.map((p: any) => [p.id, p.name])).toEqual([["U5", "Linus"], ["U2", "Grace H."]]);
+    expect(body.checkedInCount).toBe(2);
+  });
+
+  it("leaves the names out when qr.show_names is off", async () => {
+    await seedConfig(env, `${TEST_CONFIG_YAML}\nqr: { show_names: false }\n`);
+    const id = await insertEvent(env);
+    await recordCheckin(env, id, "U1", Date.now(), "qr");
+    const sid = await seedSession(env, "google", "admin@team3467.org");
+    const body: any = await (await app.request(`/api/qr/${id}/token`, { headers: { cookie: `att_dash=${sid}` } }, env)).json();
+    expect(body.expected).toBeNull();
+    expect(body.checkedIn).toBeNull();
+    expect(body.checkedInCount).toBe(1);
+  });
+
   it("404s for unknown events and 400s for cancelled ones", async () => {
     const sid = await seedSession(env, "google", "admin@team3467.org");
     const headers = { cookie: `att_dash=${sid}` };
     expect((await app.request(`/api/qr/nope/start`, { method: "POST", headers }, env)).status).toBe(404);
     const id = await insertEvent(env, { status: "cancelled" });
     expect((await app.request(`/api/qr/${id}/start`, { method: "POST", headers }, env)).status).toBe(400);
+  });
+});
+
+describe("QR display names", () => {
+  it("shortens to first name and last initial", async () => {
+    const { shortName } = await import("../src/checkin/board");
+    expect(shortName("Ada Lovelace")).toBe("Ada L.");
+    expect(shortName("  Mary Jo van dyke ")).toBe("Mary D.");
+    expect(shortName("Linus")).toBe("Linus");
+    expect(shortName("")).toBe("");
   });
 });

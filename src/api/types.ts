@@ -417,6 +417,19 @@ export interface QrTokenResponse {
   event: { id: string; title: string; start_at: number; end_at: number; all_day: boolean };
   window: { opensAt: number; closesAt: number; lateAfter: number };
   checkedInCount: number;
+  /** Said "I will attend" and not checked in yet, alphabetical. Null when `qr.show_names` is off. */
+  expected: QrBoardPerson[] | null;
+  /** Checked in, newest first. Null when `qr.show_names` is off. */
+  checkedIn: QrBoardPerson[] | null;
+}
+
+/** One name on the QR display: first name + last initial (full name if two would look the same). */
+export interface QrBoardPerson {
+  id: string;
+  name: string;
+  /** Check-in time (checkedIn only). */
+  at?: number;
+  late?: boolean;
 }
 
 export interface ResponsesOverrideResult {

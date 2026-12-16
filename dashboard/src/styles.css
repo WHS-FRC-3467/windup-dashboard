@@ -1438,6 +1438,113 @@ legend {
   border-radius: 12px;
   box-shadow: 0 0 0 4px var(--accent);
 }
+/* With names on: Coming | code | Checked in. The code keeps most of the height. */
+.qr-main {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+.qr-main > .qr-body {
+  flex: 1;
+}
+.qr-main-board {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) auto minmax(180px, 1fr);
+  gap: clamp(12px, 2vw, 32px);
+  align-items: stretch;
+  padding: 12px 0;
+}
+.qr-main-board .qr-img {
+  width: min(70vh, 46vw);
+}
+.qr-box {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: calc(100vh - 200px);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-top: 4px solid var(--muted);
+  border-radius: 12px;
+  padding: 12px 16px;
+}
+.qr-box-in {
+  border-top-color: var(--good);
+}
+.qr-box h2 {
+  margin: 0 0 8px;
+  font-size: clamp(1.1rem, 2vw, 1.6rem);
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+.qr-box-n {
+  font-weight: 900;
+  color: var(--heading);
+}
+.qr-box-empty {
+  color: var(--muted);
+  margin: 0;
+}
+.qr-names {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  font-size: clamp(0.95rem, 1.5vw, 1.35rem);
+  line-height: 1.5;
+}
+.qr-names-2 {
+  columns: 2;
+  column-gap: 16px;
+  font-size: clamp(0.85rem, 1.2vw, 1.15rem);
+}
+.qr-names li {
+  break-inside: avoid;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-radius: 6px;
+  padding: 0 4px;
+}
+.qr-late {
+  margin-left: 6px;
+  font-size: 0.75em;
+  color: var(--warn);
+}
+.qr-name-new {
+  animation: qr-flash 3s ease-out;
+}
+@keyframes qr-flash {
+  from {
+    background: var(--accent);
+    color: var(--accent-fg);
+  }
+  to {
+    background: transparent;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .qr-name-new {
+    animation: none;
+  }
+}
+@media (max-width: 900px) {
+  .qr-main-board {
+    grid-template-columns: 1fr 1fr;
+  }
+  .qr-main-board .qr-body {
+    grid-column: 1 / -1;
+    grid-row: 1;
+  }
+  .qr-main-board .qr-img {
+    width: min(60vh, 92vw);
+  }
+  .qr-box {
+    max-height: 40vh;
+  }
+}
 .qr-hint {
   font-size: clamp(1rem, 2vw, 1.4rem);
   color: var(--fg);

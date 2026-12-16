@@ -27,6 +27,7 @@ import { formatShort } from "../lib/time";
 import { SCAN_COOKIE, TICKET_TTL_MS, makeQrToken, makeScanTicket, verifyQrToken, verifyScanTicket, type ScanTicket } from "./qr";
 import { checkinWindow, ensureSlackUser, recordCheckin } from "./record";
 import { attendFromCheckin, runAfterResponse } from "./attend";
+import { loadBoard } from "./board";
 import { esc, LOGOUT_FORM, messagePage, page } from "./html";
 import { exchangeSlackCode, slackAuthorizeUrl, SlackSignInError } from "./slackOidc";
 import { completeSlackLink, SLACK_LINK_STATE } from "../api/auth";
@@ -232,7 +233,8 @@ checkinRoutes.post("/auth/logout", sameOriginOnly, async (c) => {
  *   GET  /api/qr/:eventId/token  -> heartbeat + current token (same shape)
  *   POST /api/qr/:eventId/stop   -> ends display
  * Response: { url, token, slotEndsAt, displayExpiresAt, event: {id,title,start_at,end_at},
- *             window: {opensAt, closesAt, lateAfter}, checkedInCount }
+ *             window: {opensAt, closesAt, lateAfter}, checkedInCount,
+ *             expected, checkedIn }  (name lists; null when qr.show_names is off)
  */
 export const qrApiRoutes = new Hono<AppEnv>();
 qrApiRoutes.use("*", sameOriginOnly);
@@ -260,7 +262,10 @@ async function displayResponse(c: Context<AppEnv>, isStart: boolean) {
   if (isStart) await audit(c.env, user.email, "qr.start", { eventId: ev.id, title: ev.title });
 
   const { token, slotEndsAt, rotationMs } = await makeQrToken(c.env, ev.id, now, cfg.qr.rotation_seconds * 1000);
-  const count = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM checkins WHERE event_id = ?1").bind(ev.id).first<number>("n");
+  const board = cfg.qr.show_names ? await loadBoard(c.env, ev.id) : null;
+  const count = board
+    ? board.checkedIn.length
+    : await c.env.DB.prepare("SELECT COUNT(*) AS n FROM checkins WHERE event_id = ?1").bind(ev.id).first<number>("n");
   return c.json({
     url: `${c.env.PUBLIC_BASE_URL}/checkin?t=${token}`,
     token,
@@ -270,6 +275,8 @@ async function displayResponse(c: Context<AppEnv>, isStart: boolean) {
     event: { id: ev.id, title: ev.title, start_at: ev.start_at, end_at: ev.end_at, all_day: !!ev.all_day },
     window: checkinWindow(cfg, ev),
     checkedInCount: count ?? 0,
+    expected: board?.expected ?? null,
+    checkedIn: board?.checkedIn ?? null,
   });
 }
 
