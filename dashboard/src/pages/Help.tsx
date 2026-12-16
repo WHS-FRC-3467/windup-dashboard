@@ -353,7 +353,8 @@ export function HelpPage() {
         </p>
         <p>
           The <Ui>Member</Ui> and <Ui>Letter</Ui> columns count the membership and varsity letter requirements a student has met this season. Click a
-          student for the full list. Letter hours are core and bonus meeting hours from September through May. District Events, fundraisers and outreach
+          student for the full list. Hover over (or tap) the <Ui>Season</Ui>, <Ui>Flags</Ui>, <Ui>Member</Ui> and <Ui>Letter</Ui> headings
+          for what each requirement is and where it comes from in the handbook. Letter hours are core and bonus meeting hours from September through May. District Events, fundraisers and outreach
           come from check-ins at event types marked with what they <Ui>Count as</Ui> (Settings → Event types). An admin ticks a student's leadership role
           and enters seasons from before Windup on the student's page. Students see their own progress on their home page and My events.
         </p>

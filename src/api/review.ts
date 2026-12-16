@@ -133,6 +133,14 @@ export async function rosterReview(env: Env, cfg: AppConfig, season: number | un
     months: shown,
     people,
     notes: notesR.results.map(toNote),
+    requirements: (() => {
+      const blank = buildProgress(cfg, undefined, noMarks(), want, now);
+      return {
+        membership: blank.membership.requirements.map((r) => r.label),
+        varsity: blank.varsity?.requirements.map((r) => r.label) ?? null,
+        letterHoursWindow: blank.varsity?.hoursWindow ?? null,
+      };
+    })(),
   };
 }
 

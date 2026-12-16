@@ -403,6 +403,7 @@ make it yours. (Searching the code for `3467` and `Windham` finds them all.)
 
 | What | Where |
 |---|---|
+| Handbook sections cited in the Roster review column popups | `HANDBOOK` in `dashboard/src/apps/attendance/pages/RosterReview.tsx` |
 | "NO 3467 Meeting" blackout example | `dashboard/src/pages/Help.tsx`, `dashboard/src/settings/EventTypeEditor.tsx` |
 | `@team3467.org` placeholder emails | `dashboard/src/pages/Settings.tsx`, `dashboard/src/settings/GroupTest.tsx`, `dashboard/src/apps/transport/pages/Board.tsx` |
 | "Windham High School" placeholder pickup spot | `dashboard/src/settings/TransportSettingsEditor.tsx`, `dashboard/src/apps/transport/pages/My.tsx` |
