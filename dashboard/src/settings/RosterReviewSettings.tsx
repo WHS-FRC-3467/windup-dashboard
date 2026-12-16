@@ -1,5 +1,5 @@
 import type { Path } from "./yamlDoc";
-import { Checkbox, NumberInput, Select } from "./fields";
+import { Checkbox, MultiIdPicker, NumberInput, Select, type PickOption } from "./fields";
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const monthOptions = MONTHS.map((m, i) => ({ value: String(i + 1), label: m }));
@@ -18,7 +18,7 @@ function hoursSet(v: unknown): HoursSet {
 }
 
 /** Settings → Windup Attendance → Roster review and letters (config `roster_review`). */
-export function RosterReviewSettings({ rr, set }: { rr: any; set: (path: Path, value: unknown) => void }) {
+export function RosterReviewSettings({ rr, set, usergroups }: { rr: any; set: (path: Path, value: unknown) => void; usergroups: PickOption[] }) {
   const v = rr?.varsity ?? {};
   const m = rr?.membership ?? {};
   const p = (...k: (string | number)[]): Path => ["roster_review", ...k];
@@ -45,6 +45,14 @@ export function RosterReviewSettings({ rr, set }: { rr: any; set: (path: Path, v
           options={monthOptions}
           onChange={(x) => set(p("season_start_month"), x === "9" ? undefined : Number(x))}
           hint="A season runs twelve months from here."
+        />
+        <MultiIdPicker
+          label="Students to review (user groups)"
+          value={rr?.usergroups}
+          options={usergroups}
+          onChange={(x) => set(p("usergroups"), x.length ? x : undefined)}
+          placeholder="S0123ABCD"
+          hint="Only members of these groups are reviewed, so mentors are left out. Empty: the Roster's default user groups. Excluded Slack users are always left out."
         />
       </div>
 

@@ -72,19 +72,38 @@ function cell(b: BucketStats | undefined, threshold: number, canFlag: boolean): 
   return { eligible: x.eligibleEvents, attended: x.attendedEligible, rate, coreHours: x.coreHours, flagged: canFlag && rate !== null && rate < threshold };
 }
 
+/**
+ * Who the roster review covers: members of roster_review.usergroups (or, when that's empty,
+ * roster.default_usergroups), less roster.exclude_slack_users. Returns null for "everyone": no groups
+ * configured, or no members synced yet (so a fresh install still shows its people).
+ */
+export async function reviewedUserIds(env: Env, cfg: AppConfig): Promise<Set<string> | null> {
+  const groups = cfg.roster_review.usergroups.length ? cfg.roster_review.usergroups : cfg.roster.default_usergroups;
+  if (!groups.length) return null;
+  const rows = (
+    await env.DB.prepare(`SELECT DISTINCT user_id FROM usergroup_members WHERE usergroup_id IN (${groups.map((_, i) => `?${i + 1}`).join(", ")})`)
+      .bind(...groups)
+      .all<{ user_id: string }>()
+  ).results;
+  if (!rows.length) return null;
+  const excluded = new Set(cfg.roster.exclude_slack_users);
+  return new Set(rows.map((r) => r.user_id).filter((id) => !excluded.has(id)));
+}
+
 export async function rosterReview(env: Env, cfg: AppConfig, season: number | undefined, now = Date.now()): Promise<RosterReviewResponse> {
   const current = seasonOf(cfg, now);
   const want = season ?? current;
   const threshold = cfg.roster_review.threshold;
   const range = seasonMonths(cfg, want);
   // All seasons are loaded so earlier seasons of participation count toward the varsity letter.
-  const [{ stats }, marks, span, notesR] = await Promise.all([
+  const [{ stats }, marks, span, notesR, reviewed] = await Promise.all([
     computePeopleStats(env, cfg, { now, buckets: reviewBuckets(cfg) }),
     loadMarks(env),
     env.DB.prepare("SELECT MIN(start_at) AS lo FROM events WHERE published_at IS NOT NULL").first<{ lo: number | null }>(),
     env.DB.prepare("SELECT * FROM roster_notes WHERE month >= ?1 AND month <= ?2 ORDER BY month, user_id")
       .bind(range[0].key, range[11].key)
       .all<NoteRow>(),
+    reviewedUserIds(env, cfg),
   ]);
 
   const months = range.map((m) => ({
@@ -97,6 +116,7 @@ export async function rosterReview(env: Env, cfg: AppConfig, season: number | un
 
   const people: RosterReviewPerson[] = [];
   for (const s of stats) {
+    if (reviewed && !reviewed.has(s.userId)) continue;
     const yearB = s.buckets?.[`s:${want}`];
     const active = !!yearB && (yearB.eligibleEvents > 0 || yearB.checkins > 0);
     if (!active && !(s.rostered && want === current)) continue;

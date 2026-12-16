@@ -194,6 +194,10 @@ event_types:
 roster_review:
   threshold: 0.5
   season_start_month: 9
+  # Slack user groups reviewed (the students). Leave empty to use roster.default_usergroups.
+  # Mentors and anyone else outside these groups are left out of the review.
+  usergroups:
+    - S0CETT508CV
   varsity:
     enabled: true
     hours_required: 400

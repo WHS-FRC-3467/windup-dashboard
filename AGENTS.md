@@ -176,7 +176,7 @@ and `npm run build`; these are exactly what the deploy workflow runs.
   staff-only: the student API sends `notProductive: null`. Undoing the check-in removes the mark.
 - **Roster review and varsity letters** → `/attendance/review` (`src/api/review.ts`, `src/lib/review.ts`, config
   `roster_review`): each student's core attendance per month of the season, flagged below `threshold` once the month
-  ends, staff-only notes per student per month (D1 `roster_notes`, migration 0028; **mentors may write them**, since
+  ends (only members of `roster_review.usergroups`, else `roster.default_usergroups`, so mentors are left out: `reviewedUserIds`), staff-only notes per student per month (D1 `roster_notes`, migration 0028; **mentors may write them**, since
   check-ins are held by two mentors; never sent to the student API or the connector), and membership / varsity
   letter progress. Counts come from `computePeopleStats` with `buckets: reviewBuckets(cfg)` (month, season and the
   season's letter-hours window), so they follow the same rules as hours. District Events, fundraisers and outreach
