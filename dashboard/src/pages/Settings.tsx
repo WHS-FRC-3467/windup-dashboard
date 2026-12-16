@@ -260,6 +260,12 @@ export function SettingsPage() {
               step={5}
               hint="10–600, default 30. Shorter makes a photo of the code useless sooner; longer is more forgiving for slow phones. A scanned code stays valid for at least 60 seconds."
             />
+            <Checkbox
+              label="Show names on the check-in screen"
+              checked={r.qr?.show_names ?? true}
+              onChange={(v) => set(["qr", "show_names"], v)}
+              hint="Beside the QR code: who said they'd come but hasn't checked in, and who has, updated every few seconds. Shown as first name and last initial. Turn it off when the screen is somewhere the public can see it."
+            />
           </section>
 
           <section className="card" id="s-slips">

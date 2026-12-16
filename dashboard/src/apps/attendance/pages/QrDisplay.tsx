@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import QRCode from "qrcode";
-import type { QrTokenResponse } from "../../../../../src/api/types";
+import type { QrBoardPerson, QrTokenResponse } from "../../../../../src/api/types";
 import { api, ApiError, errorMessage } from "../../../api";
 import { fmtTime, fmtWhen } from "../../../format";
 
@@ -84,6 +84,8 @@ export function QrDisplayPage() {
     navigate(`/attendance/events/${encodeURIComponent(id)}`);
   };
 
+  const showBoard = !!data && !closed && data.expected !== null && data.checkedIn !== null;
+
   return (
     <div className="qr-page">
       <header className="qr-top">
@@ -107,6 +109,8 @@ export function QrDisplayPage() {
         </div>
       </header>
 
+      <div className={showBoard ? "qr-main qr-main-board" : "qr-main"}>
+        {showBoard && <NameBox title="Coming" empty="Everyone who said yes is here." people={data!.expected!} className="qr-box-coming" />}
       <div className="qr-body">
         {closed ? (
           <div className="qr-message" role="alert">
@@ -127,6 +131,8 @@ export function QrDisplayPage() {
           </p>
         )}
       </div>
+        {showBoard && <NameBox title="Checked in" empty="No one yet." people={data!.checkedIn!} className="qr-box-in" flashNew />}
+      </div>
 
       <footer className="qr-bottom" aria-live="polite">
         {data && !closed && (
@@ -137,5 +143,36 @@ export function QrDisplayPage() {
         {netError && <span className="qr-warn">Connection problem: {netError} — retrying…</span>}
       </footer>
     </div>
+  );
+}
+
+/** One of the name lists beside the code. With flashNew, names that appear after the first load glow briefly. */
+function NameBox({ title, empty, people, className, flashNew }: { title: string; empty: string; people: QrBoardPerson[]; className: string; flashNew?: boolean }) {
+  const seen = useRef<Set<string> | null>(null);
+  const [fresh, setFresh] = useState<Set<string>>(() => new Set());
+  useEffect(() => {
+    const prev = seen.current;
+    seen.current = new Set(people.map((p) => p.id));
+    if (flashNew && prev) setFresh(new Set(people.filter((p) => !prev.has(p.id)).map((p) => p.id)));
+  }, [people, flashNew]);
+
+  return (
+    <section className={`qr-box ${className}`} aria-label={title}>
+      <h2>
+        {title} <span className="qr-box-n">{people.length}</span>
+      </h2>
+      {people.length === 0 ? (
+        <p className="qr-box-empty">{empty}</p>
+      ) : (
+        <ul className={people.length > 18 ? "qr-names qr-names-2" : "qr-names"}>
+          {people.map((p) => (
+            <li key={p.id} className={fresh.has(p.id) ? "qr-name-new" : undefined}>
+              {p.name}
+              {p.late && <span className="qr-late">late</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }

@@ -439,6 +439,11 @@ export const AppConfig = z
       .object({
         /** The displayed code changes this often. Shorter = harder to share; longer = more forgiving on slow phones. */
         rotation_seconds: z.number().int().min(10).max(600).default(30),
+        /**
+         * Show names beside the code: who said they'd come but hasn't checked in, and who has.
+         * First name + last initial. Turn off for screens the public can see.
+         */
+        show_names: z.boolean().default(true),
       })
       .prefault({}),
     /** First matching type wins. */
