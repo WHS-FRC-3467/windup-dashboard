@@ -1988,12 +1988,43 @@ input[type="datetime-local"] {
   gap: 6px;
   width: 100%;
 }
-.tr-buckets {
+/* Event board: buses and cars on the left, everyone's answers (who still needs a ride) in a
+   column beside them, so a short board doesn't leave the page empty. Stacks on narrower screens. */
+.tr-layout {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
   align-items: start;
   margin-bottom: 14px;
+}
+.tr-main {
+  min-width: 0;
+}
+.tr-main > .tr-board:last-child {
+  margin-bottom: 0;
+}
+.tr-buckets {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 14px;
+  align-items: start;
+}
+@media (min-width: 1100px) {
+  .tr-layout {
+    grid-template-columns: minmax(0, 1fr) clamp(340px, 28%, 440px);
+  }
+  .tr-buckets {
+    grid-template-columns: minmax(0, 1fr);
+    position: sticky;
+    top: calc(var(--topbar-h, 64px) + 12px);
+    max-height: calc(100vh - var(--topbar-h, 64px) - 24px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+}
+/* "0 answered · 30 no answer · 60 seats left" wraps between items, never inside one. */
+.tr-answer-counts > span {
+  white-space: nowrap;
 }
 .tr-bucket {
   margin: 0;

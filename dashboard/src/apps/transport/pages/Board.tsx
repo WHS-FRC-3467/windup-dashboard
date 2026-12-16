@@ -114,7 +114,9 @@ export function TransportBoardPage() {
         <div>
           <dt>Answers</dt>
           <dd>
-            {ev.counts.answered} answered · {ev.counts.noAnswer} no answer · {ev.counts.seatsLeft} seats left
+            <span className="tr-answer-counts">
+              <span>{ev.counts.answered} answered</span> · <span>{ev.counts.noAnswer} no answer</span> · <span>{plural(ev.counts.seatsLeft, "seat")} left</span>
+            </span>
             {ev.counts.slipsMissing > 0 && <span className="block">{plural(ev.counts.slipsMissing, "slip")} missing</span>}
           </dd>
         </div>
@@ -216,70 +218,73 @@ export function TransportBoardPage() {
         </section>
       )}
 
-      <div className="tr-board">
-        {onThisLeg.length === 0 && <div className="empty tr-board-empty">No buses or cars {leg === "to" ? "going to the event" : "coming home"} yet.</div>}
-        {onThisLeg.map((v) => (
-          <VehicleCard key={v.id} v={v} leg={leg} board={board} vehicles={onThisLeg} busy={busy} run={run} assign={assign} clear={clear} />
-        ))}
-      </div>
-      {shuttles.length > 0 && <ShuttleSection shuttles={shuttles} board={board} busy={busy} run={run} />}
-      {cancelledCount > 0 && <p className="muted small">{plural(cancelledCount, "cancelled vehicle")} not shown.</p>}
-
-      <div className="tr-buckets">
-        {buckets
-          .filter((b) => b.people.length > 0)
-          .map((b) => (
-            <section key={b.mode} className="card tr-bucket" aria-labelledby={`tr-b-${b.mode}`}>
-              <h3 id={`tr-b-${b.mode}`}>
-                {MODE_LABELS[b.mode]} <span className="muted small">{b.people.length}</span>
-              </h3>
-              <ul className="tr-people">
-                {b.people.map((p) => (
-                  <li key={p.userId} className="tr-person-row">
-                    <PersonCell p={p}>
-                      {!p.approved && <Badge tone="warn">Needs approval</Badge>}
-                      {p.note && <span className="muted small block">“{p.note}”</span>}
-                    </PersonCell>
-                    {can && <MoveMenu p={p} leg={leg} vehicles={onThisLeg} current={`m:${b.mode}`} onMove={assign} onClear={clear} busy={busy} />}
-                  </li>
-                ))}
-              </ul>
-            </section>
-          ))}
-        <section className="card tr-bucket tr-noanswer" aria-labelledby="tr-noanswer-h">
-          <h3 id="tr-noanswer-h">
-            No answer yet <span className="muted small">{noAnswer.length}</span>
-          </h3>
-          {noAnswer.length === 0 ? (
-            <p className="muted small">Everyone on the roster has answered for this leg.</p>
-          ) : noAnswerGroups ? (
-            noAnswerGroups.map((g) => (
-              <div key={g.key} className="tr-pickup-group">
-                <h4 className="tr-pickup-h">
-                  {g.label} <span className="muted small">{g.people.length}</span>{" "}
-                  <MapLink url={board.pickupLocations.find((l) => l.id === g.key)?.mapUrl} />
-                </h4>
+      <div className="tr-layout">
+        <div className="tr-main">
+          <div className="tr-board">
+            {onThisLeg.length === 0 && <div className="empty tr-board-empty">No buses or cars {leg === "to" ? "going to the event" : "coming home"} yet.</div>}
+            {onThisLeg.map((v) => (
+              <VehicleCard key={v.id} v={v} leg={leg} board={board} vehicles={onThisLeg} busy={busy} run={run} assign={assign} clear={clear} />
+            ))}
+          </div>
+          {shuttles.length > 0 && <ShuttleSection shuttles={shuttles} board={board} busy={busy} run={run} />}
+          {cancelledCount > 0 && <p className="muted small">{plural(cancelledCount, "cancelled vehicle")} not shown.</p>}
+        </div>
+        <aside className="tr-buckets" aria-label="Everyone's answers for this leg">
+          {buckets
+            .filter((b) => b.people.length > 0)
+            .map((b) => (
+              <section key={b.mode} className="card tr-bucket" aria-labelledby={`tr-b-${b.mode}`}>
+                <h3 id={`tr-b-${b.mode}`}>
+                  {MODE_LABELS[b.mode]} <span className="muted small">{b.people.length}</span>
+                </h3>
                 <ul className="tr-people">
-                  {g.people.map((p) => (
+                  {b.people.map((p) => (
                     <li key={p.userId} className="tr-person-row">
-                      <PersonCell p={p} />
-                      {can && <MoveMenu p={p} leg={leg} vehicles={onThisLeg} current="" onMove={assign} busy={busy} />}
+                      <PersonCell p={p}>
+                        {!p.approved && <Badge tone="warn">Needs approval</Badge>}
+                        {p.note && <span className="muted small block">“{p.note}”</span>}
+                      </PersonCell>
+                      {can && <MoveMenu p={p} leg={leg} vehicles={onThisLeg} current={`m:${b.mode}`} onMove={assign} onClear={clear} busy={busy} />}
                     </li>
                   ))}
                 </ul>
-              </div>
-            ))
-          ) : (
-            <ul className="tr-people">
-              {noAnswer.map((p) => (
-                <li key={p.userId} className="tr-person-row">
-                  <PersonCell p={p} />
-                  {can && <MoveMenu p={p} leg={leg} vehicles={onThisLeg} current="" onMove={assign} busy={busy} />}
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
+              </section>
+            ))}
+          <section className="card tr-bucket tr-noanswer" aria-labelledby="tr-noanswer-h">
+            <h3 id="tr-noanswer-h">
+              No answer yet <span className="muted small">{noAnswer.length}</span>
+            </h3>
+            {noAnswer.length === 0 ? (
+              <p className="muted small">Everyone on the roster has answered for this leg.</p>
+            ) : noAnswerGroups ? (
+              noAnswerGroups.map((g) => (
+                <div key={g.key} className="tr-pickup-group">
+                  <h4 className="tr-pickup-h">
+                    {g.label} <span className="muted small">{g.people.length}</span>{" "}
+                    <MapLink url={board.pickupLocations.find((l) => l.id === g.key)?.mapUrl} />
+                  </h4>
+                  <ul className="tr-people">
+                    {g.people.map((p) => (
+                      <li key={p.userId} className="tr-person-row">
+                        <PersonCell p={p} />
+                        {can && <MoveMenu p={p} leg={leg} vehicles={onThisLeg} current="" onMove={assign} busy={busy} />}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ))
+            ) : (
+              <ul className="tr-people">
+                {noAnswer.map((p) => (
+                  <li key={p.userId} className="tr-person-row">
+                    <PersonCell p={p} />
+                    {can && <MoveMenu p={p} leg={leg} vehicles={onThisLeg} current="" onMove={assign} busy={busy} />}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </aside>
       </div>
 
       {can && (
