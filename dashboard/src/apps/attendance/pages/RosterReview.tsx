@@ -21,7 +21,21 @@ const HANDBOOK = {
  * A column heading with a small popup explaining it: shown on hover or keyboard focus, and toggled by a
  * tap on touch screens. Escape or tapping elsewhere closes it.
  */
-function HeaderTip({ id, label, title, last, children }: { id: string; label: string; title: string; last?: boolean; children: ReactNode }) {
+function HeaderTip({
+  id,
+  label,
+  title,
+  last,
+  sort,
+  children,
+}: {
+  id: string;
+  label: string;
+  title: string;
+  last?: boolean;
+  sort: SortProps;
+  children: ReactNode;
+}) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLSpanElement>(null);
   useEffect(() => {
@@ -39,8 +53,8 @@ function HeaderTip({ id, label, title, last, children }: { id: string; label: st
   }, [open]);
   return (
     <span ref={ref} className={`rr-tip${open ? " rr-tip-open" : ""}${last ? " rr-tip-end" : ""}`}>
-      <button type="button" className="rr-tip-btn" aria-expanded={open} aria-describedby={id} onClick={() => setOpen((o) => !o)}>
-        {label}
+      <SortButton label={label} {...sort} describedBy={id} />
+      <button type="button" className="rr-tip-btn" aria-expanded={open} aria-label={`About ${label}`} onClick={() => setOpen((o) => !o)}>
         <span className="rr-tip-icon" aria-hidden="true">
           ⓘ
         </span>
@@ -54,6 +68,41 @@ function HeaderTip({ id, label, title, last, children }: { id: string; label: st
 }
 type Sel = { userId: string; month: string };
 
+/** Sort keys: "name", "season", "flags", "member", "letter", or a month ("YYYY-MM"). */
+type SortKey = string;
+type Sort = { key: SortKey; desc: boolean };
+type SortProps = { active: boolean; desc: boolean; onClick: () => void };
+
+function SortButton({ label, active, desc, onClick, describedBy }: SortProps & { label: ReactNode; describedBy?: string }) {
+  return (
+    <button type="button" className="sort-btn" onClick={onClick} aria-describedby={describedBy}>
+      {label}
+      <span aria-hidden="true">{active ? (desc ? " ▾" : " ▴") : ""}</span>
+    </button>
+  );
+}
+
+/** The value a column sorts by; null (no core events, letter off) always goes last. */
+function sortValue(p: RosterReviewPerson, key: SortKey): number | null {
+  if (key === "season") return p.year.rate;
+  if (key === "flags") return p.flaggedMonths;
+  if (key === "member") return p.membership.met;
+  if (key === "letter") return p.varsity?.met ?? null;
+  return p.months[key]?.rate ?? null;
+}
+
+function sortPeople(list: RosterReviewPerson[], sort: Sort): RosterReviewPerson[] {
+  const byName = (a: RosterReviewPerson, b: RosterReviewPerson) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
+  const dir = sort.desc ? -1 : 1;
+  return [...list].sort((a, b) => {
+    if (sort.key === "name") return dir * byName(a, b);
+    const av = sortValue(a, sort.key);
+    const bv = sortValue(b, sort.key);
+    if (av === null || bv === null) return av === bv ? byName(a, b) : av === null ? 1 : -1;
+    return dir * (av - bv) || byName(a, b);
+  });
+}
+
 /**
  * Monthly roster review: each student's core attendance per month of the season, flagged below the threshold,
  * with staff-only notes per student per month (e.g. from a check-in with two mentors). Also each student's
@@ -65,6 +114,14 @@ export function RosterReviewPage() {
   const [filter, setFilter] = useState("");
   const [flaggedOnly, setFlaggedOnly] = useState(false);
   const [sel, setSel] = useState<Sel | null>(null);
+  const [sort, setSort] = useState<Sort>({ key: "name", desc: false });
+  // First click: lowest attendance first (who needs a check-in), but most flags first; again to reverse.
+  const sortBy = (key: SortKey): SortProps => ({
+    active: sort.key === key,
+    desc: sort.desc,
+    onClick: () => setSort((s) => ({ key, desc: s.key === key ? !s.desc : key === "flags" })),
+  });
+  const ariaSort = (key: SortKey) => (sort.key === key ? (sort.desc ? "descending" : "ascending") : "none") as "ascending" | "descending" | "none";
 
   const notes = useMemo(() => {
     const m = new Map<string, RosterReviewNote>();
@@ -74,12 +131,13 @@ export function RosterReviewPage() {
 
   const people = useMemo(() => {
     const f = filter.trim().toLowerCase();
-    return (data?.people ?? []).filter(
+    const list = (data?.people ?? []).filter(
       (p) =>
         (!f || p.name.toLowerCase().includes(f) || p.usergroups.some((g) => g.toLowerCase().includes(f))) &&
         (!flaggedOnly || p.flaggedMonths > 0 || p.year.flagged),
     );
-  }, [data, filter, flaggedOnly]);
+    return sortPeople(list, sort);
+  }, [data, filter, flaggedOnly, sort]);
 
   const flaggedCount = (data?.people ?? []).filter((p) => p.flaggedMonths > 0 || p.year.flagged).length;
   const selPerson = sel ? data?.people.find((p) => p.userId === sel.userId) : undefined;
@@ -142,15 +200,16 @@ export function RosterReviewPage() {
           <table className="table rr-table">
             <thead>
               <tr>
-                <th scope="col">Name</th>
+                <th scope="col" aria-sort={ariaSort("name")}>
+                  <SortButton label="Name" {...sortBy("name")} />
+                </th>
                 {data.months.map((m) => (
-                  <th key={m.key} scope="col" className="num" title={m.ended ? undefined : "This month so far"}>
-                    {m.label}
-                    {!m.ended && "*"}
+                  <th key={m.key} scope="col" className="num" title={m.ended ? undefined : "This month so far"} aria-sort={ariaSort(m.key)}>
+                    <SortButton label={`${m.label}${m.ended ? "" : "*"}`} {...sortBy(m.key)} />
                   </th>
                 ))}
-                <th scope="col" className="num rr-year">
-                  <HeaderTip id="rr-tip-season" label="Season" title="Season attendance">
+                <th scope="col" className="num rr-year" aria-sort={ariaSort("season")}>
+                  <HeaderTip id="rr-tip-season" label="Season" sort={sortBy("season")} title="Season attendance">
                     <p>
                       Core attendance so far this season: check-ins ÷ the regular meetings and competitions the student was expected at. Flagged below{" "}
                       {pct(data.threshold)}.
@@ -159,8 +218,8 @@ export function RosterReviewPage() {
                     <p className="rr-tip-src">{HANDBOOK.attendance}</p>
                   </HeaderTip>
                 </th>
-                <th scope="col" className="num">
-                  <HeaderTip id="rr-tip-flags" label="Flags" title="Flagged months">
+                <th scope="col" className="num" aria-sort={ariaSort("flags")}>
+                  <HeaderTip id="rr-tip-flags" label="Flags" sort={sortBy("flags")} title="Flagged months">
                     <p>Months that ended below {pct(data.threshold)} core attendance.</p>
                     <p>
                       Students below the threshold are warned at the end-of-month roster review, in a check-in with at least two mentors. High engagement can
@@ -169,8 +228,8 @@ export function RosterReviewPage() {
                     <p className="rr-tip-src">{HANDBOOK.attendance}</p>
                   </HeaderTip>
                 </th>
-                <th scope="col" className="num">
-                  <HeaderTip id="rr-tip-member" label="Member" title="Membership, each season" last={!data.requirements.varsity}>
+                <th scope="col" className="num" aria-sort={ariaSort("member")}>
+                  <HeaderTip id="rr-tip-member" label="Member" sort={sortBy("member")} title="Membership, each season" last={!data.requirements.varsity}>
                     <p>Requirements met this season, out of:</p>
                     <ul>
                       {data.requirements.membership.map((r) => (
@@ -182,8 +241,8 @@ export function RosterReviewPage() {
                   </HeaderTip>
                 </th>
                 {data.requirements.varsity && (
-                  <th scope="col" className="num">
-                    <HeaderTip id="rr-tip-letter" label="Letter" title="Varsity letter (WHS students)" last>
+                  <th scope="col" className="num" aria-sort={ariaSort("letter")}>
+                    <HeaderTip id="rr-tip-letter" label="Letter" sort={sortBy("letter")} title="Varsity letter (WHS students)" last>
                       <p>Requirements met this season, out of:</p>
                       <ul>
                         {data.requirements.varsity.map((r) => (

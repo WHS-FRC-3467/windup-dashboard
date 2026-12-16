@@ -3604,6 +3604,9 @@ input[type="color"] {
   position: relative;
   display: inline-block;
 }
+.rr-tip .sort-btn {
+  margin-right: 4px;
+}
 .rr-tip-btn {
   all: unset;
   cursor: help;
@@ -3653,7 +3656,7 @@ input[type="color"] {
   transform: none;
 }
 .rr-tip:hover .rr-tip-pop,
-.rr-tip:focus-within .rr-tip-pop,
+.rr-tip-btn:focus-visible + .rr-tip-pop,
 .rr-tip-open .rr-tip-pop {
   display: block;
 }
