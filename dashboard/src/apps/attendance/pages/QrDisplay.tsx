@@ -167,12 +167,31 @@ function NameBox({ title, empty, people, className, flashNew }: { title: string;
         <ul className={people.length > 18 ? "qr-names qr-names-2" : "qr-names"}>
           {people.map((p) => (
             <li key={p.id} className={fresh.has(p.id) ? "qr-name-new" : undefined}>
-              {p.name}
+              {p.photo !== undefined && <QrPhoto src={p.photo} name={p.name} />}
+              <span className="qr-name-text">{p.name}</span>
               {p.late && <span className="qr-late">late</span>}
             </li>
           ))}
         </ul>
       )}
     </section>
+  );
+}
+
+/** Small round Slack picture; initials when there's none or it fails to load. */
+function QrPhoto({ src, name }: { src: string | null; name: string }) {
+  const [broken, setBroken] = useState(false);
+  if (src && !broken) return <img className="qr-photo" src={src} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setBroken(true)} />;
+  const initials = name
+    .split(/\s+/)
+    .map((w) => w.replace(/[^\p{L}\p{N}]/gu, "")[0])
+    .filter(Boolean)
+    .slice(0, 2)
+    .join("")
+    .toUpperCase();
+  return (
+    <span className="qr-photo qr-photo-none" aria-hidden="true">
+      <span>{initials || "?"}</span>
+    </span>
   );
 }

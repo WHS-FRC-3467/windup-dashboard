@@ -401,6 +401,24 @@ describe("admin QR API", () => {
     expect(body.checkedInCount).toBe(2);
   });
 
+  it("adds Slack pictures only when qr.show_photos is on", async () => {
+    const id = await insertEvent(env);
+    const now = Date.now();
+    await env.DB.prepare("INSERT INTO slack_users (user_id, real_name, avatar_url, updated_at) VALUES ('U1', 'Ada Lovelace', 'https://avatars.slack-edge.com/ada_72.png', ?1), ('U2', 'Grace Hopper', NULL, ?1)").bind(now).run();
+    await env.DB.prepare("INSERT INTO responses (event_id, user_id, status, first_responded_at, responded_at) VALUES (?1, 'U2', 'attending', ?2, ?2)").bind(id, now).run();
+    await recordCheckin(env, id, "U1", now, "qr");
+    const sid = await seedSession(env, "google", "admin@team3467.org");
+    const headers = { cookie: `att_dash=${sid}` };
+
+    let body: any = await (await app.request(`/api/qr/${id}/token`, { headers }, env)).json();
+    expect(body.checkedIn[0]).not.toHaveProperty("photo");
+
+    await seedConfig(env, `${TEST_CONFIG_YAML}\nqr: { show_photos: true }\n`);
+    body = await (await app.request(`/api/qr/${id}/token`, { headers }, env)).json();
+    expect(body.checkedIn[0]).toMatchObject({ name: "Ada L.", photo: "https://avatars.slack-edge.com/ada_72.png" });
+    expect(body.expected[0]).toMatchObject({ name: "Grace H.", photo: null });
+  });
+
   it("leaves the names out when qr.show_names is off", async () => {
     await seedConfig(env, `${TEST_CONFIG_YAML}\nqr: { show_names: false }\n`);
     const id = await insertEvent(env);

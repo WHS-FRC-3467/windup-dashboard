@@ -427,6 +427,8 @@ export interface QrTokenResponse {
 export interface QrBoardPerson {
   id: string;
   name: string;
+  /** Slack profile picture URL, null if they have none. Only sent when `qr.show_photos` is on. */
+  photo?: string | null;
   /** Check-in time (checkedIn only). */
   at?: number;
   late?: boolean;

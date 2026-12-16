@@ -262,7 +262,7 @@ async function displayResponse(c: Context<AppEnv>, isStart: boolean) {
   if (isStart) await audit(c.env, user.email, "qr.start", { eventId: ev.id, title: ev.title });
 
   const { token, slotEndsAt, rotationMs } = await makeQrToken(c.env, ev.id, now, cfg.qr.rotation_seconds * 1000);
-  const board = cfg.qr.show_names ? await loadBoard(c.env, ev.id) : null;
+  const board = cfg.qr.show_names ? await loadBoard(c.env, ev.id, cfg.qr.show_photos) : null;
   const count = board
     ? board.checkedIn.length
     : await c.env.DB.prepare("SELECT COUNT(*) AS n FROM checkins WHERE event_id = ?1").bind(ev.id).first<number>("n");

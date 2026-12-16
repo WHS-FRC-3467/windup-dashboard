@@ -266,6 +266,14 @@ export function SettingsPage() {
               onChange={(v) => set(["qr", "show_names"], v)}
               hint="Beside the QR code: who said they'd come but hasn't checked in, and who has, updated every few seconds. Shown as first name and last initial. Turn it off when the screen is somewhere the public can see it."
             />
+            {(r.qr?.show_names ?? true) && (
+              <Checkbox
+                label="Show Slack profile pictures next to the names"
+                checked={!!r.qr?.show_photos}
+                onChange={(v) => set(["qr", "show_photos"], v)}
+                hint="A small round picture from each person's Slack profile. People without one get their initials."
+              />
+            )}
           </section>
 
           <section className="card" id="s-slips">
