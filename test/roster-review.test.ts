@@ -179,6 +179,25 @@ describe("roster review", () => {
     expect(u2.months["2025-10"]).toMatchObject({ attended: 0, eligible: 1, flagged: false });
   });
 
+  it("reviews only the students: members of the roster groups, never mentors or excluded users", async () => {
+    const member = (g: string, u: string) => env.DB.prepare("INSERT INTO usergroup_members (usergroup_id, user_id) VALUES (?1, ?2)").bind(g, u).run();
+    // A mentor (in the mentor group only) and an excluded user who both checked in.
+    const s = await ev("meeting", "Team meeting", at(2025, 9, 22), at(2025, 9, 22) + 3 * HOUR);
+    await checkin(s, "U_MENTOR");
+    await checkin(s, "U_EXCLUDED");
+    await member("S_STUDENTS", "U1");
+    await member("S_STUDENTS", "U2");
+    await member("S_STUDENTS", "U_EXCLUDED");
+    await member("S_MENTORS", "U_MENTOR");
+    const ids = async (c: AppConfig) => (await rosterReview(env, c, 2025, NOW)).people.map((p) => p.userId).sort();
+    // Default: roster.default_usergroups, less roster.exclude_slack_users.
+    expect(await ids(cfg)).toEqual(["U1", "U2"]);
+    // roster_review.usergroups wins over the roster's groups.
+    expect(await ids(config(`${YAML}\nroster_review: { usergroups: [S_MENTORS] }\n`))).toEqual(["U_MENTOR"]);
+    // Nobody in the groups yet (roster not synced): everyone, as before.
+    expect(await ids(config(`${YAML}\nroster_review: { usergroups: [S_EMPTY] }\n`))).toEqual(["U1", "U2", "U_EXCLUDED", "U_MENTOR"]);
+  });
+
   it("the connector tool returns flagged students without notes", async () => {
     await env.DB.prepare("INSERT INTO roster_notes (user_id, month, note, updated_by, updated_at) VALUES ('U2', '2025-10', 'private note', ?1, 1)").bind(ADMIN).run();
     const tool = attendanceMcpTools.find((t) => t.name === "attendance_roster_review")!;

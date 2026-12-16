@@ -348,6 +348,12 @@ export const RosterReviewConfig = z.object({
   threshold: z.number().min(0).max(1).default(0.5),
   /** First month (1-12) of a season; a season runs twelve months from here. */
   season_start_month: z.number().int().min(1).max(12).default(9),
+  /**
+   * Slack user groups (S...) whose members are reviewed: the students. Empty means the members of
+   * roster.default_usergroups. Anyone outside them (mentors, parents, alumni) is left out of the review,
+   * and so is anyone in roster.exclude_slack_users.
+   */
+  usergroups: z.array(z.string()).default([]),
   varsity: z
     .object({
       enabled: z.boolean().default(true),

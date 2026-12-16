@@ -207,6 +207,15 @@ describe("attendance MCP tools", () => {
     expect(r.ambiguous).toBe(true);
     expect(r.candidates.map((c: any) => c.userId).sort()).toEqual(["U1", "U3"]);
 
+    // A one-word exact name doesn't settle it: "Jake" is also Jake Kistler's first name. Exact match first.
+    await user("U4", "jake", "Jake", null);
+    await user("U5", "jkistler", "Jake Kistler", null);
+    const jake = await call("attendance_person", { name: "jake" });
+    expect(jake.ambiguous).toBe(true);
+    expect(jake.candidates.map((c: any) => c.userId)).toEqual(["U4", "U5"]);
+    // A full name does.
+    expect((await call("attendance_person", { name: "jake kistler" })).person.userId).toBe("U5");
+
     const none = await call("attendance_person", { name: "Nobody" });
     expect(none.found).toBe(false);
   });
@@ -222,6 +231,14 @@ describe("attendance MCP tools", () => {
     expect(titles).toContain("Cancelled meeting");
     expect(r.timeline.find((t: any) => t.eventId === ids.cancelled).hours).toBe(0);
     expect(r.timeline.find((t: any) => t.eventId === ids.comp).slip).toMatchObject({ status: "verified", verified: true });
+
+    // Events that haven't started go under upcoming, never in the history.
+    const future = await insertEvent(env, { title: "Next week meeting", start_at: Date.now() + 7 * D, end_at: Date.now() + 7 * D + 2 * H, published_at: Date.now() - D });
+    await rsvp(future, "U1", "attending", Date.now() - H);
+    const withFuture = await call("attendance_person", { slackUserId: "U1" });
+    expect(withFuture.timeline.map((t: any) => t.eventId)).not.toContain(future);
+    expect(withFuture.timeline.map((t: any) => t.eventId)).toContain(ids.past);
+    expect(withFuture.upcoming).toMatchObject([{ eventId: future, rsvp: "yes" }]);
 
     const byId = await call("attendance_person", { slackUserId: "U1" });
     expect(byId.stats.hours).toBe(18);

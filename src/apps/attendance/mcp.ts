@@ -24,6 +24,7 @@ import type { EventDetail, EventSummary, SlipInfo } from "../../api/types";
 
 const MAX_ROWS = 100;
 const MAX_TIMELINE = 50;
+const MAX_UPCOMING = 5;
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -150,7 +151,11 @@ interface PersonMatch {
   realName: string | null;
 }
 
-/** Find people by name in slack_users (case-insensitive). Exact matches win over partial ones. */
+/**
+ * Find people by name in slack_users (case-insensitive), exact matches first. An exact match settles it
+ * only for a full name ("Sam Smith"): a one-word name like "Jake" can be one account's whole name and
+ * another's first name, so then every match comes back and the caller asks which one.
+ */
 async function findPeople(ctx: McpToolContext, name: string): Promise<PersonMatch[]> {
   const q = name.trim().replace(/^@/, "").toLowerCase();
   if (!q) return [];
@@ -164,8 +169,9 @@ async function findPeople(ctx: McpToolContext, name: string): Promise<PersonMatc
       .bind(q)
       .all<Pick<SlackUserRow, "user_id" | "name" | "real_name" | "display_name">>()
   ).results;
-  const exact = rows.filter((r) => [r.display_name, r.real_name, r.name].some((v) => v?.toLowerCase() === q));
-  const pick = exact.length ? exact : rows;
+  const isExact = (r: (typeof rows)[number]) => [r.display_name, r.real_name, r.name].some((v) => v?.toLowerCase() === q);
+  const exact = rows.filter(isExact);
+  const pick = exact.length && /\s/.test(q) ? exact : [...exact, ...rows.filter((r) => !isExact(r))];
   return pick.map((r) => ({ userId: r.user_id, name: displayName(r, r.user_id), realName: r.real_name }));
 }
 
@@ -291,7 +297,8 @@ const person = defineTool({
   title: "Person's attendance",
   description:
     "One person's attendance record: hours, check-ins, RSVPs, attendance rate (attended ÷ eligible events) and a timeline of " +
-    "recent events (newest first, at most 50) with their answer, check-in (late or not), slip status and hours credited. " +
+    "events that have started (newest first, at most 50) with their answer, check-in (late or not), slip status and hours credited, " +
+    "plus the next few upcoming events and their answers. " +
     "Give a name (matched case-insensitively against Slack names; partial names work) or a Slack user id. If several people " +
     "match the name, it returns the candidates instead of guessing: ask the user which one, then call again with slackUserId. " +
     "Cancelled events never count. A check-in an admin marked \"Not Productive\" still counts as attended but credits no hours. " +
@@ -329,7 +336,30 @@ const person = defineTool({
       const u = await env.DB.prepare("SELECT user_id FROM slack_users WHERE user_id = ?1").bind(userId).first();
       if (!u) return { found: false, message: `No person with Slack id ${userId}.` };
     }
-    const tl = timeline ?? [];
+    // The timeline holds every published event, future ones included; keep those out of the history
+    // so they don't crowd out what already happened, and show only the next few.
+    const now = Date.now();
+    const all = timeline ?? [];
+    const tl = all.filter((t) => t.startAt <= now);
+    const upcoming = all.filter((t) => t.startAt > now).sort((a, b) => a.startAt - b.startAt).slice(0, MAX_UPCOMING);
+    const row = (t: (typeof all)[number]) => ({
+      eventId: t.eventId,
+      title: t.title,
+      typeName: t.typeName,
+      start: iso(cfg, t.startAt),
+      allDay: t.allDay,
+      status: t.status,
+      onRoster: t.expected,
+      countsForRate: t.eligible,
+      rsvp: t.rsvp === "attending" ? "yes" : t.rsvp === "not_attending" ? "no" : null,
+      answerChanges: t.changes,
+      checkedInAt: iso(cfg, t.checkin?.at),
+      late: t.checkin ? t.checkin.late : null,
+      notProductive: t.checkin ? !!t.checkin.notProductive : null,
+      slip: t.slipRequired ? (slipOut(cfg, t.slip) ?? { status: "missing" }) : null,
+      hours: t.hours,
+      hoursCategory: t.hoursCategory,
+    });
     return {
       found: true,
       timezone: cfg.timezone,
@@ -350,24 +380,8 @@ const person = defineTool({
       },
       timelineTotal: tl.length,
       timelineTruncated: tl.length > MAX_TIMELINE,
-      timeline: tl.slice(0, MAX_TIMELINE).map((t) => ({
-        eventId: t.eventId,
-        title: t.title,
-        typeName: t.typeName,
-        start: iso(cfg, t.startAt),
-        allDay: t.allDay,
-        status: t.status,
-        onRoster: t.expected,
-        countsForRate: t.eligible,
-        rsvp: t.rsvp === "attending" ? "yes" : t.rsvp === "not_attending" ? "no" : null,
-        answerChanges: t.changes,
-        checkedInAt: iso(cfg, t.checkin?.at),
-        late: t.checkin ? t.checkin.late : null,
-        notProductive: t.checkin ? !!t.checkin.notProductive : null,
-        slip: t.slipRequired ? (slipOut(cfg, t.slip) ?? { status: "missing" }) : null,
-        hours: t.hours,
-        hoursCategory: t.hoursCategory,
-      })),
+      timeline: tl.slice(0, MAX_TIMELINE).map(row),
+      upcoming: upcoming.map(row),
     };
   },
 });

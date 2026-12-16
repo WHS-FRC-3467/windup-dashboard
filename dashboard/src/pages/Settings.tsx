@@ -333,7 +333,7 @@ export function SettingsPage() {
             />
           </section>
 
-          <RosterReviewSettings rr={r.roster_review} set={set} />
+          <RosterReviewSettings rr={r.roster_review} set={set} usergroups={usergroups} />
 
           <h3 className="settings-subgroup" id="s-event-types">
             Event types
