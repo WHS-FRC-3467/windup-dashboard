@@ -45,7 +45,8 @@ slips:
     title: 4-H Activity Youth Permission and Release Form
     club: Windup Robotics 4-H Club
     activity: "{event} with the {club} (FIRST Robotics Competition Team 3467)."
-    no_transport: No transportation provided to/from event. Families are responsible before/after event.
+    no_transport: No transportation provided to/from event. Families are responsible
+      before/after event.
 
 # Check-in QR codes: the code on screen changes this often (10-600 seconds).
 # show_names lists, beside the code, who said they'd come but hasn't checked in and who has
@@ -54,7 +55,7 @@ slips:
 qr:
   rotation_seconds: 240
   show_names: true
-  show_photos: false
+  show_photos: true
 
 # Cancelling an event on the dashboard can also mark it on Google Calendar: the title becomes
 # "❌ CANCELLED: ..." and the reason goes at the top of the description (reinstating undoes it).
