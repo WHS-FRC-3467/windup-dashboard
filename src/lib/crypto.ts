@@ -21,8 +21,17 @@ export function base64urlDecodeToString(s: string): string {
   return new TextDecoder().decode(base64urlDecode(s));
 }
 
-async function hmacKey(secret: string): Promise<CryptoKey> {
-  return crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+/** Imported keys, kept per isolate: every QR token, scan ticket and Slack request signs with one. */
+const hmacKeys = new Map<string, Promise<CryptoKey>>();
+function hmacKey(secret: string): Promise<CryptoKey> {
+  let k = hmacKeys.get(secret);
+  if (!k) {
+    k = crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+    k.catch(() => hmacKeys.delete(secret));
+    if (hmacKeys.size > 16) hmacKeys.clear();
+    hmacKeys.set(secret, k);
+  }
+  return k;
 }
 
 /** HMAC-SHA256, base64url. */

@@ -70,7 +70,15 @@ export function visibleTools(cfg: AppConfig, caller: McpCaller, apps: readonly H
   return out;
 }
 
+/** Tool descriptions are fixed per tool, so the zod → JSON Schema conversion is done once per isolate. */
+const described = new WeakMap<McpTool, ReturnType<typeof buildDescription>>();
 function describeTool(tool: McpTool) {
+  let d = described.get(tool);
+  if (!d) described.set(tool, (d = buildDescription(tool)));
+  return d;
+}
+
+function buildDescription(tool: McpTool) {
   return {
     name: tool.name,
     title: tool.title,

@@ -46,13 +46,18 @@ function getIn(obj: unknown, path: readonly string[]): unknown {
 
 /** The people lists written in a YAML text (missing or invalid → empty). Never throws. */
 export function peopleInYaml(text: string): People {
-  const out = emptyPeople();
   let raw: unknown;
   try {
     raw = YAML.parse(text);
   } catch {
-    return out;
+    return emptyPeople();
   }
+  return peopleInRaw(raw);
+}
+
+/** The people lists in an already-parsed YAML value (missing or invalid → empty). */
+export function peopleInRaw(raw: unknown): People {
+  const out = emptyPeople();
   for (const k of LISTS) {
     const v = getIn(raw, PEOPLE_PATHS[k]);
     if (SCALARS.has(k)) {
@@ -97,6 +102,37 @@ export function withPeople(text: string, people: People): string {
     } else if (v.length || doc.hasIn(path)) doc.setIn(path, doc.createNode(v));
   }
   return doc.toString();
+}
+
+/**
+ * withPeople for an already-parsed YAML value: writes the lists into `raw` in place, with the
+ * same rules (an empty list only where the key exists; an empty single value removes its key).
+ * Used to build the active config without parsing and printing the YAML text again.
+ */
+export function setPeopleInRaw(raw: unknown, people: People): void {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return;
+  for (const k of LISTS) {
+    const path = PEOPLE_PATHS[k];
+    const v = people[k] ?? [];
+    const parentPath = path.slice(0, -1);
+    const leaf = path[path.length - 1];
+    const parent = getIn(raw, parentPath);
+    const has = !!parent && typeof parent === "object" && Object.prototype.hasOwnProperty.call(parent, leaf);
+    if (!v.length) {
+      if (!has) continue;
+      if (SCALARS.has(k)) {
+        delete (parent as Record<string, unknown>)[leaf];
+        continue;
+      }
+    }
+    let cur = raw as Record<string, unknown>;
+    for (const p of parentPath) {
+      const next = cur[p];
+      if (!next || typeof next !== "object" || Array.isArray(next)) cur[p] = {};
+      cur = cur[p] as Record<string, unknown>;
+    }
+    cur[leaf] = SCALARS.has(k) ? v[0] : [...v];
+  }
 }
 
 /** The YAML with every people list emptied: what gets stored and committed. */

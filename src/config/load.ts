@@ -11,11 +11,12 @@
  * so they are stored apart in the private `private_people` table and never in the `config`
  * row or the committed YAML (see src/config/people.ts).
  */
+import YAML from "yaml";
 import bundledYaml from "../../config/config.yaml";
 import type { Env } from "../env";
 import { sha256Hex } from "../lib/crypto";
-import { emptyPeople, mergePeople, peopleInYaml, withPeople, withoutPeople, type People } from "./people";
-import { parseConfigYaml, type AppConfig } from "./schema";
+import { emptyPeople, mergePeople, peopleInRaw, peopleInYaml, setPeopleInRaw, withPeople, withoutPeople, type People } from "./people";
+import { parseConfigYaml, validateConfig, type AppConfig } from "./schema";
 
 export interface ActiveConfig {
   config: AppConfig;
@@ -36,41 +37,90 @@ interface ConfigRow {
   commit_url: string | null;
 }
 
+/**
+ * Per-isolate cache. Building the config (YAML parse + schema check of ~16 KB) costs several
+ * milliseconds of CPU, which on the free plan's 10 ms limit is enough to push an ordinary request
+ * over ("Worker exceeded resource limits", error 1102). So the built config is kept for the life of
+ * the isolate and rebuilt only when the stored text or people lists change; every CACHE_MS the
+ * isolate just re-reads the row (one D1 subrequest) to notice saves made in other isolates.
+ */
+interface Built {
+  /** The `config` row's YAML and the raw `private_people` JSON this was built from. */
+  rowYaml: string;
+  peopleRaw: string | null;
+  config: AppConfig;
+  yaml: () => string;
+}
+let built: Built | null = null;
 let cache: { at: number; value: ActiveConfig } | null = null;
+/** Concurrent requests after the cache expires share one reload instead of each doing it. */
+const inflight = new WeakMap<object, Promise<ActiveConfig>>();
 const CACHE_MS = 15_000;
+
+let bundledHashMemo: Promise<string> | null = null;
+function bundledHash(): Promise<string> {
+  bundledHashMemo ??= sha256Hex(bundledYaml);
+  return bundledHashMemo;
+}
 
 export function clearConfigCache(): void {
   cache = null;
+  built = null;
 }
 
 /** Load the active config, applying a newer bundled repo config if one was deployed. */
 export async function getActiveConfig(env: Env): Promise<ActiveConfig> {
   if (cache && Date.now() - cache.at < CACHE_MS) return cache.value;
+  const key = env.DB as unknown as object;
+  let p = inflight.get(key);
+  if (!p) {
+    p = loadActiveConfig(env).finally(() => inflight.delete(key));
+    inflight.set(key, p);
+  }
+  return p;
+}
 
-  const bundledHash = await sha256Hex(bundledYaml);
-  let row = await env.DB.prepare("SELECT yaml, version, repo_hash, updated_by, updated_at, commit_url FROM config WHERE id = 1").first<ConfigRow>();
+const ROW_SQL = "SELECT yaml, version, repo_hash, updated_by, updated_at, commit_url FROM config WHERE id = 1";
+
+function parsePeople(raw: string): People {
+  return mergePeople(emptyPeople(), { ...emptyPeople(), ...(JSON.parse(raw) as Partial<People>) });
+}
+
+async function loadActiveConfig(env: Env): Promise<ActiveConfig> {
+  const hash = await bundledHash();
+  // One batch, so the periodic re-check costs a single subrequest.
+  const [rowRes, peopleRes] = await env.DB.batch([env.DB.prepare(ROW_SQL), env.DB.prepare("SELECT people FROM private_people WHERE id = 1")]);
+  let row = ((rowRes.results ?? [])[0] as ConfigRow | undefined) ?? null;
+  let peopleRaw = ((peopleRes.results ?? [])[0] as { people: string } | undefined)?.people ?? null;
+
+  // Nothing changed since the last build: reuse it (the common case, no parsing at all).
+  if (row && peopleRaw !== null && row.repo_hash === hash && built && built.rowYaml === row.yaml && built.peopleRaw === peopleRaw) {
+    return remember(built, row);
+  }
 
   // First run with the private store: copy the lists from the active config before a
   // newer bundled config (without them) replaces it, so nobody loses access.
-  let people = await getPrivatePeople(env);
+  let people = peopleRaw === null ? null : parsePeople(peopleRaw);
   if (!people) {
     people = row ? peopleInYaml(row.yaml) : emptyPeople();
+    peopleRaw = JSON.stringify(people);
     await env.DB.prepare("INSERT OR IGNORE INTO private_people (id, people, updated_by, updated_at) VALUES (1, ?1, 'migration', ?2)")
-      .bind(JSON.stringify(people), Date.now())
+      .bind(peopleRaw, Date.now())
       .run();
   }
 
-  if (!row || row.repo_hash !== bundledHash) {
+  if (!row || row.repo_hash !== hash) {
     // A private value that so far lives only in the active YAML (saved before it became
     // private) moves to the private store before the bundled config replaces that YAML.
     if (row) {
       const kept = mergePeople(people, peopleInYaml(row.yaml));
       if (JSON.stringify(kept) !== JSON.stringify(people)) {
+        peopleRaw = JSON.stringify(kept);
         await env.DB.prepare(
           `INSERT INTO private_people (id, people, updated_by, updated_at) VALUES (1, ?1, 'migration', ?2)
            ON CONFLICT(id) DO UPDATE SET people = ?1, updated_by = 'migration', updated_at = ?2`,
         )
-          .bind(JSON.stringify(kept), Date.now())
+          .bind(peopleRaw, Date.now())
           .run();
         people = kept;
       }
@@ -85,19 +135,19 @@ export async function getActiveConfig(env: Env): Promise<ActiveConfig> {
       // it: an admin saved twice and the first save's deploy landed before the second's. Keep
       // the newer save (its own deploy brings a bundle that matches) and record the hash.
       if (row && row.yaml !== bundledYaml && (await bundleIsEarlierSave(env, row, bundledYaml, now))) {
-        await env.DB.prepare("UPDATE config SET repo_hash = ?1 WHERE id = 1").bind(bundledHash).run();
+        await env.DB.prepare("UPDATE config SET repo_hash = ?1 WHERE id = 1").bind(hash).run();
       } else if (!row || row.yaml !== bundledYaml) {
         await env.DB.batch([
           env.DB.prepare(
             `INSERT INTO config (id, yaml, version, repo_hash, updated_by, updated_at) VALUES (1, ?1, ?2, ?3, 'repo', ?4)
              ON CONFLICT(id) DO UPDATE SET yaml = ?1, version = ?2, repo_hash = ?3, updated_by = 'repo', updated_at = ?4, commit_sha = NULL, commit_url = NULL`,
-          ).bind(bundledYaml, version, bundledHash, now),
+          ).bind(bundledYaml, version, hash, now),
           env.DB.prepare("INSERT INTO config_history (yaml, version, source, updated_by, updated_at) VALUES (?1, ?2, 'repo', 'repo', ?3)").bind(bundledYaml, version, now),
         ]);
       } else {
-        await env.DB.prepare("UPDATE config SET repo_hash = ?1 WHERE id = 1").bind(bundledHash).run();
+        await env.DB.prepare("UPDATE config SET repo_hash = ?1 WHERE id = 1").bind(hash).run();
       }
-      row = await env.DB.prepare("SELECT yaml, version, repo_hash, updated_by, updated_at, commit_url FROM config WHERE id = 1").first<ConfigRow>();
+      row = await env.DB.prepare(ROW_SQL).first<ConfigRow>();
     } else if (!row) {
       throw new Error(`Bundled config/config.yaml is invalid and no saved config exists:\n${parsed.errors.join("\n")}`);
     } else {
@@ -105,19 +155,47 @@ export async function getActiveConfig(env: Env): Promise<ActiveConfig> {
     }
   }
 
-  // Lists written in the YAML itself (a fresh install's first admin) count too.
-  const inYaml = peopleInYaml(row!.yaml);
+  if (!(built && built.rowYaml === row!.yaml && built.peopleRaw === peopleRaw)) built = buildConfig(row!.yaml, peopleRaw, people);
+  return remember(built, row!);
+}
+
+/**
+ * Parse the stored YAML once, merge in the private lists and check it against the schema.
+ * Lists written in the YAML itself (a fresh install's first admin) count too. The full YAML
+ * text (only the Settings page needs it) is printed on first use.
+ */
+function buildConfig(rowYaml: string, peopleRaw: string | null, people: People): Built {
+  let raw: unknown;
+  try {
+    raw = YAML.parse(rowYaml);
+  } catch (e) {
+    throw new Error(`Active config is invalid:\nYAML syntax error: ${(e as Error).message}`);
+  }
+  const inYaml = peopleInRaw(raw);
   const merged = mergePeople(inYaml, people);
-  const yaml = JSON.stringify(merged) === JSON.stringify(inYaml) ? row!.yaml : withPeople(row!.yaml, merged);
-  const parsed = parseConfigYaml(yaml);
+  const same = JSON.stringify(merged) === JSON.stringify(inYaml);
+  if (!same) setPeopleInRaw(raw, merged);
+  const parsed = validateConfig(raw);
   if (!parsed.ok) throw new Error(`Active config is invalid:\n${parsed.errors.join("\n")}`);
-  const value: ActiveConfig = {
+  let text: string | null = same ? rowYaml : null;
+  return {
+    rowYaml,
+    peopleRaw,
     config: parsed.config,
-    yaml,
-    version: row!.version,
-    updatedBy: row!.updated_by,
-    updatedAt: row!.updated_at,
-    commitUrl: row!.commit_url,
+    yaml: () => (text ??= withPeople(rowYaml, merged)),
+  };
+}
+
+function remember(b: Built, row: ConfigRow): ActiveConfig {
+  const value: ActiveConfig = {
+    config: b.config,
+    get yaml() {
+      return b.yaml();
+    },
+    version: row.version,
+    updatedBy: row.updated_by,
+    updatedAt: row.updated_at,
+    commitUrl: row.commit_url,
   };
   cache = { at: Date.now(), value };
   return value;
@@ -146,8 +224,7 @@ export async function getConfig(env: Env): Promise<AppConfig> {
 /** The private people lists, or null if the store hasn't been filled yet. */
 export async function getPrivatePeople(env: Env): Promise<People | null> {
   const row = await env.DB.prepare("SELECT people FROM private_people WHERE id = 1").first<{ people: string }>();
-  if (!row) return null;
-  return mergePeople(emptyPeople(), { ...emptyPeople(), ...(JSON.parse(row.people) as Partial<People>) });
+  return row ? parsePeople(row.people) : null;
 }
 
 /**
