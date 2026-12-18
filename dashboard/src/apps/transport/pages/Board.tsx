@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useMemo, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
 import { Link, useParams } from "react-router";
 import type {
   AssignInput,
@@ -218,7 +218,7 @@ export function TransportBoardPage() {
         </section>
       )}
 
-      <div className="tr-layout">
+      <div className="tr-layout" style={{ "--tr-cols": Math.max(1, onThisLeg.length, shuttles.length > 0 ? 2 : 0) } as CSSProperties}>
         <div className="tr-main">
           <div className="tr-board">
             {onThisLeg.length === 0 && <div className="empty tr-board-empty">No buses or cars {leg === "to" ? "going to the event" : "coming home"} yet.</div>}

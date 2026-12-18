@@ -1944,6 +1944,9 @@ input[type="datetime-local"] {
   padding: 6px 0;
 }
 .tr-person {
+  /* Grow from a fixed basis, not the name's own width, so whether the "Move to…" menu fits beside
+     the name depends only on the column's width: every row in a list wraps the same way. */
+  flex: 1 1 13rem;
   min-width: 0;
   align-items: flex-start;
 }
@@ -2033,8 +2036,12 @@ input[type="datetime-local"] {
   align-items: start;
 }
 @media (min-width: 1100px) {
+  /* The board column is only as wide as its cards need (--tr-cols cards of 280 px + gap, set by
+     Board.tsx), so one bus doesn't leave a wide empty gap; the answers column takes the rest. */
   .tr-layout {
-    grid-template-columns: minmax(0, 1fr) clamp(340px, 28%, 440px);
+    grid-template-columns:
+      minmax(0, min(calc(var(--tr-cols, 3) * 294px), calc(100% - 394px)))
+      minmax(380px, 1fr);
   }
   .tr-buckets {
     grid-template-columns: minmax(0, 1fr);
@@ -2055,6 +2062,23 @@ input[type="datetime-local"] {
 }
 .tr-bucket h3 {
   margin-top: 0;
+}
+/* A wide answers column lists people in several columns instead of one long one. */
+@media (min-width: 1100px) {
+  .tr-bucket .tr-people {
+    columns: 21rem;
+    column-gap: 28px;
+  }
+  .tr-bucket .tr-people li {
+    break-inside: avoid;
+  }
+  /* Lines under rows, not over them, so no column starts with a stray line. */
+  .tr-bucket .tr-people li + li {
+    border-top: 0;
+  }
+  .tr-bucket .tr-people li:not(:last-child) {
+    border-bottom: 1px solid var(--border);
+  }
 }
 .tr-noanswer {
   border-left: 4px solid var(--warn);
