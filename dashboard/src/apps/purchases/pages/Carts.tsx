@@ -185,7 +185,17 @@ function CartCard({ o, meta, onChange, onPlaced, flash, reload }: { o: OrderDto;
       )}
 
       <div className="table-wrap">
-        <table className="table pu-table">
+        <table className="table pu-table pu-cart-table">
+          {/* Fixed widths so every vendor's cart lines up the same way. */}
+          <colgroup>
+            <col />
+            <col className="pu-cart-for" />
+            <col className="pu-cart-stock" />
+            <col className="pu-cart-qty" />
+            <col className="pu-cart-each" />
+            <col className="pu-cart-total" />
+            {admin && <col className="pu-cart-act no-print" />}
+          </colgroup>
           <thead>
             <tr>
               <th scope="col">Part</th>
@@ -214,8 +224,10 @@ function CartCard({ o, meta, onChange, onPlaced, flash, reload }: { o: OrderDto;
                   <ItemName i={i} showVendor={false} />
                 </td>
                 <td data-label="For">
-                  {i.requesterName ?? "—"}
-                  <TagList tags={i.tags} />
+                  <span className="pu-for">
+                    <span>{i.requesterName ?? "—"}</span>
+                    <TagList tags={i.tags} />
+                  </span>
                 </td>
                 <td data-label="Stock">
                   <span className="badges">
