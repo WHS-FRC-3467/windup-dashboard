@@ -570,6 +570,11 @@ export function parseConfigYaml(text: string): ParseResult {
   } catch (e) {
     return { ok: false, errors: [`YAML syntax error: ${(e as Error).message}`] };
   }
+  return validateConfig(raw);
+}
+
+/** Validate an already-parsed config object (what parseConfigYaml does after YAML.parse). */
+export function validateConfig(raw: unknown): ParseResult {
   const r = AppConfig.safeParse(raw);
   if (!r.success) {
     return { ok: false, errors: r.error.issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`) };

@@ -119,6 +119,11 @@ and `npm run build`; these are exactly what the deploy workflow runs.
   with the number of people or events: batch its D1 writes, and queue DMs instead of sending them
   (below). `publishDue` posts at most `MAX_PUBLISH_PER_TICK` events per run and leaves the rest for
   the next one; the roster refresh waits for a run that published nothing.
+- **Free-plan CPU budget: 10 ms per request.** Going over answers error 1102 ("Worker exceeded
+  resource limits"). Keep per-request work small: `getConfig` builds the config (YAML parse + schema
+  check, several ms) once per isolate and rebuilds it only when the stored text or people lists
+  change, so never parse `config.yaml` or other large text on a request path; cache what is fixed
+  per isolate (imported HMAC keys, MCP tool schemas) at module level.
 - **DM outbox** → a second cron trigger, every minute (`DM_OUTBOX_CRON` in `src/slack/outbox.ts`, listed in
   `wrangler.toml`), runs only `drainDmOutbox` (`src/slack/outbox.ts`): it sends up to 20 queued DMs
   with its own 50-subrequest budget. A DM is tried once; a row whose send may have happened is
