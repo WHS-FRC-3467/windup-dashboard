@@ -2988,9 +2988,50 @@ input[type="color"] {
   margin-top: 0;
 }
 
+/* Open carts: one set of column widths for every vendor's table */
+.pu-cart-table {
+  table-layout: fixed;
+}
+.pu-cart-table .pu-cart-for {
+  width: 22%;
+}
+.pu-cart-table .pu-cart-stock {
+  width: 150px;
+}
+.pu-cart-table .pu-cart-qty {
+  width: 90px;
+}
+.pu-cart-table .pu-cart-each {
+  width: 100px;
+}
+.pu-cart-table .pu-cart-total {
+  width: 110px;
+}
+.pu-cart-table .pu-cart-act {
+  width: 96px;
+}
+.pu-cart-table td {
+  overflow-wrap: anywhere;
+}
+/* Name and tags side by side with a gap, wrapping when the column is narrow */
+.pu-for {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+.pu-for .pu-tags {
+  margin-top: 0;
+}
+/* A total row is one bar across the whole table, not just its label */
+.table tfoot th ~ td {
+  background: var(--black);
+}
+
 /* Purchases tables become stacked rows on phones */
 @media (max-width: 640px) {
-  .pu-table thead {
+  .pu-table thead,
+  .pu-table colgroup {
     display: none;
   }
   .pu-table,
@@ -3019,6 +3060,13 @@ input[type="color"] {
     content: attr(data-label) ": ";
     color: var(--muted);
     font-size: 0.8rem;
+  }
+  /* Keep a long name on the "For:" line; tags follow it */
+  .pu-for {
+    display: inline;
+  }
+  .pu-for .pu-tags {
+    margin-left: 8px;
   }
   .pu-table td[data-label="Part"]::before,
   .pu-table td[data-label="Name"]::before {
