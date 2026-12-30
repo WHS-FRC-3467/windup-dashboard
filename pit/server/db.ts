@@ -23,6 +23,11 @@ const MIGRATIONS = [
    CREATE TABLE loans (
      id INTEGER PRIMARY KEY, team TEXT NOT NULL, item TEXT NOT NULL, qty INTEGER NOT NULL,
      status TEXT NOT NULL, borrowed_at INTEGER NOT NULL, returned_at INTEGER)`,
+  // What the robot's own battery history file says about a use, kept apart from what we saw live.
+  `ALTER TABLE battery_uses ADD COLUMN enabled_history REAL NOT NULL DEFAULT 0;
+   ALTER TABLE battery_uses ADD COLUMN energy_history REAL NOT NULL DEFAULT 0;
+   ALTER TABLE battery_uses ADD COLUMN history_key TEXT;
+   CREATE UNIQUE INDEX battery_uses_history ON battery_uses (history_key)`,
 ];
 
 /** Yesterday's data helps on the second morning of an event. Last week's would be wrong. */

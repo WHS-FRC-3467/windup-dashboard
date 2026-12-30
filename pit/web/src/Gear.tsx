@@ -6,7 +6,7 @@ import { moveRow, useSend } from "./send.ts";
 
 const EMPTY = { team: "", item: "", qty: "1" };
 
-/** Tools and parts other teams have borrowed from us. */
+/** Tools and parts other teams have borrowed from us, or that we gave them. */
 export function GearScreen({ state, crew, event }: { state: PitState; crew: CrewState; event: EventData | null }) {
   const { error, run: request } = useSend();
   const [form, setForm] = useState(EMPTY);
@@ -20,31 +20,33 @@ export function GearScreen({ state, crew, event }: { state: PitState; crew: Crew
     setForm((f) => ({ ...f, [key]: e.target.value }));
     setProblem("");
   };
-  const add = async (e: FormEvent) => {
+  const add = async (e: FormEvent, given = false) => {
     e.preventDefault();
-    const loan = newLoanSchema.safeParse({ ...form, qty: form.qty.trim() === "" ? NaN : Number(form.qty) });
+    const loan = newLoanSchema.safeParse({ ...form, given, qty: form.qty.trim() === "" ? NaN : Number(form.qty) });
     if (!loan.success) return setProblem(loan.error.issues[0].message);
     if (!(await request("POST", "/loans", loan.data))) return;
     setForm(EMPTY);
     team.current?.focus();
   };
   const mark = (l: Loan, status: LoanStatus) => request("PUT", "/loans", { id: l.id, status });
-  const out = crew.loans.filter((l) => l.status !== "returned");
+  const out = crew.loans.filter((l) => l.status === "out" || l.status === "needed");
   const back = crew.loans.filter((l) => l.status === "returned");
+  const given = crew.loans.filter((l) => l.status === "given");
+  const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   const pit = (t: string) => event?.pits[t];
 
   return (
     <div className="gear">
       <form className="gear-form" onSubmit={add} onKeyDown={(e) => e.key === "Escape" && (document.activeElement as HTMLElement).blur()}>
         <h2>
-          Lend a tool <small className="muted">Esc, then a number key, changes screens</small>
+          Lend or give <small className="muted">Esc, then a number key, changes screens</small>
         </h2>
         <label>
           Team
           <input ref={team} className="gear-team" value={form.team} maxLength={20} autoComplete="off" onChange={set("team")} />
         </label>
         <label className="gear-grow">
-          What they borrowed
+          What they took
           <input value={form.item} maxLength={80} autoComplete="off" onChange={set("item")} />
         </label>
         <label>
@@ -52,7 +54,10 @@ export function GearScreen({ state, crew, event }: { state: PitState; crew: Crew
           <input className="gear-qty" value={form.qty} inputMode="numeric" maxLength={3} autoComplete="off" onFocus={(e) => e.target.select()} onChange={set("qty")} />
         </label>
         <button type="submit" className="btn btn-primary">
-          Add
+          Lend
+        </button>
+        <button type="button" className="btn" onClick={(e) => add(e, true)} title="Theirs to keep">
+          Give
         </button>
         <span role="alert" className="panel-error">
           {problem || error}
@@ -75,6 +80,9 @@ export function GearScreen({ state, crew, event }: { state: PitState; crew: Crew
               <button type="button" className="btn" aria-pressed={l.status === "needed"} onClick={() => mark(l, l.status === "needed" ? "out" : "needed")}>
                 {l.status === "needed" ? "No rush" : "Need it back"}
               </button>
+              <button type="button" className="btn" onClick={() => mark(l, "given")}>
+                Theirs to keep
+              </button>
               <button type="button" className="btn btn-primary" data-row onClick={() => mark(l, "returned")}>
                 Returned
               </button>
@@ -82,26 +90,36 @@ export function GearScreen({ state, crew, event }: { state: PitState; crew: Crew
           ))}
         </ul>
       </section>
-      {back.length > 0 && (
-        <section className="gear-back" aria-label="Returned">
-          <h2>Returned</h2>
-          <ul>
-            {back.map((l) => (
-              <li key={l.id}>
-                <strong className="loan-team">{l.team}</strong>
-                <span className="loan-item">
-                  {l.qty > 1 && `${l.qty} × `}
-                  {l.item}
-                </span>
-                <span className="loan-time">{new Date(l.returnedAt!).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span>
-                <button type="button" className="btn" onClick={() => mark(l, "out")}>
-                  Undo
-                </button>
-              </li>
-            ))}
-          </ul>
-        </section>
+      {(back.length > 0 || given.length > 0) && (
+        <div className="gear-history">
+          <History title="Returned" rows={back} time={(l) => clock(l.returnedAt!)} action="Undo" act={(l) => mark(l, "out")} />
+          <History title={`Given away ${crew.givenCount || ""}`} rows={given} time={(l) => clock(l.borrowedAt)} action="Expect it back" act={(l) => mark(l, "out")} />
+        </div>
       )}
     </div>
+  );
+}
+
+function History(props: { title: string; rows: Loan[]; time: (l: Loan) => string; action: string; act: (l: Loan) => void }) {
+  return (
+    <section aria-label={props.title}>
+      <h2>{props.title}</h2>
+      <ul onKeyDown={moveRow}>
+        {props.rows.map((l) => (
+          <li key={l.id}>
+            <strong className="loan-team">{l.team}</strong>
+            <span className="loan-item">
+              {l.qty > 1 && `${l.qty} × `}
+              {l.item}
+            </span>
+            <span className="loan-time">{props.time(l)}</span>
+            <button type="button" className="btn" data-row onClick={() => props.act(l)}>
+              {props.action}
+            </button>
+          </li>
+        ))}
+        {!props.rows.length && <li>None yet</li>}
+      </ul>
+    </section>
   );
 }

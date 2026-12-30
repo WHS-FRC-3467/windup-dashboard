@@ -14,7 +14,7 @@ const MIN = 60_000;
 function setup(path = ":memory:") {
   const clock = { now: 1_000_000 };
   const db = new PitDb(path);
-  const store = new PitStore({ team: 3467, port: 3467, streamUrl: "" }, () => clock.now);
+  const store = new PitStore({ team: 3467, port: 3467, streamUrl: "", robotUser: "u", robotPassword: "p" }, () => clock.now);
   const crew = new Crew(db.db, store, () => clock.now);
   const app = createApp(store, crew, () => {});
   const call = async (method: string, path: string, body: unknown) => {
@@ -25,7 +25,8 @@ function setup(path = ":memory:") {
     const r: RobotReport = {
       codeConnected: true, systemConnected: true, enabled: false, fmsAttached: false, robotCodeRunning: true,
       battery: { volts: 12.6, name, restingVolts: 12.9, minVolts: null, enabledSeconds: 0, energyWattHours: 0, ...over },
-      system: { cpuPercent: null, tempC: null, storageFreeBytes: null, storageTotalBytes: null, osVersion: null }, ...top,
+      system: { cpuPercent: null, tempC: null, storageFreeBytes: null, storageTotalBytes: null, osVersion: null },
+      devices: [], buses: [], alerts: [], ...top,
     };
     store.setReport(r);
     crew.onReport(r);
@@ -166,6 +167,19 @@ describe("borrowed tools", () => {
     expect(crew.snapshot().loans.at(-1)).toMatchObject({ item: "Zip ties", status: "returned", returnedAt: clock.now });
     await call("PUT", "/loans", { id: ties.id, status: "out" });
     expect(crew.snapshot().loans.at(-1)).toMatchObject({ status: "out", returnedAt: null });
+  });
+  it("keeps gifts apart from loans, and can change its mind", async () => {
+    const { crew, call } = setup();
+    await call("POST", "/loans", { team: "254", item: "Polycarb", qty: 1, given: true });
+    await call("POST", "/loans", { team: "9907", item: "Bolts", qty: 8 });
+    const find = (item: string) => crew.snapshot().loans.find((l) => l.item === item)!;
+    expect(find("Polycarb")).toMatchObject({ status: "given", returnedAt: null });
+    expect(find("Bolts").status).toBe("out");
+    await call("PUT", "/loans", { id: find("Bolts").id, status: "given" });
+    expect(crew.snapshot().givenCount).toBe(2);
+    await call("PUT", "/loans", { id: find("Bolts").id, status: "out" });
+    expect(crew.snapshot().givenCount).toBe(1);
+    expect(find("Bolts").status).toBe("out");
   });
   it.each([
     [{ team: "", item: "Tap", qty: 1 }, "Type the team that borrowed it"],

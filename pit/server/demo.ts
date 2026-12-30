@@ -4,6 +4,7 @@
  */
 import type { DatabaseSync } from "node:sqlite";
 import type { Crew } from "./crew.ts";
+import type { RobotReport } from "../shared/state.ts";
 import { BRACKET_8, type EventData, type Match, type Side } from "../shared/event.ts";
 
 const MIN = 60_000;
@@ -224,6 +225,27 @@ export function demoEvent(t: number, startedAt: number, ourTeam: string): EventD
   };
 }
 
+/** A made-up robot in the pit with one unplugged motor. */
+export function demoRobot(): RobotReport {
+  const modules = ["FrontLeft", "FrontRight", "BackLeft", "BackRight"].flatMap((m) => ["Drive", "Steer"].map((d) => `Drive/Module${m}/${d}`));
+  const names = [...modules, "Drive/Gyro", "Flywheel", "Hood", "Indexer", "Intake Linear", "Intake Roller", "Tower", "left", "right"];
+  return {
+    codeConnected: true,
+    systemConnected: true,
+    enabled: false,
+    fmsAttached: false,
+    robotCodeRunning: true,
+    battery: { volts: 12.8, name: "Battery 6", restingVolts: 12.9, minVolts: null, enabledSeconds: 0, energyWattHours: 0.4 },
+    system: { cpuPercent: 22, tempC: 46, storageFreeBytes: 18.2e9, storageTotalBytes: 32e9, osVersion: "demo" },
+    devices: names.map((name) => ({ name, connected: name !== "Intake Roller" })),
+    buses: [{ name: "can_s0", up: true, load: 34, newErrors: 0 }],
+    alerts: [
+      { level: "high", text: "Intake Roller is disconnected!" },
+      { level: "medium", text: "Battery: Battery 6 already ran for 152 s and was not swapped. Ignore if it was recharged" },
+    ],
+  };
+}
+
 /** Made-up batteries and loans, so the Crew and Gear screens have something to show. */
 export function addDemoCrew(db: DatabaseSync, crew: Crew): void {
   const now = Date.now();
@@ -246,5 +268,6 @@ export function addDemoCrew(db: DatabaseSync, crew: Crew): void {
   crew.moveBattery("Battery 6", "robot");
   crew.addLoan({ team: "9907", item: "10-32 tap", qty: 1 });
   crew.addLoan({ team: "9921", item: "Zip ties", qty: 20 });
+  crew.addLoan({ team: "9914", item: "1/8 in polycarb sheet", qty: 1, given: true });
   crew.setLoan(1, "needed");
 }

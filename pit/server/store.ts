@@ -1,5 +1,5 @@
 import type { EventData } from "../shared/event.ts";
-import type { EventSource, InternetState, NetworkState, PitState, RobotReport } from "../shared/state.ts";
+import type { EventSource, InternetState, LogReport, NetworkState, PitState, RobotReport } from "../shared/state.ts";
 import { robotAddress, type Config } from "./config.ts";
 
 /** Without a report from the robot link for this long, its data is no longer live. */
@@ -15,6 +15,7 @@ export class PitStore {
   eventVersion = 0;
   eventSource: EventSource = "none";
   eventClock: () => number;
+  logs: LogReport | null = null;
   private report: RobotReport | null = null;
   private reportAt = -Infinity;
   private robotLastSeenAt: number | null = null;
@@ -63,6 +64,7 @@ export class PitStore {
       linkRunning,
       robot: r && (r.codeConnected || r.systemConnected) ? r : null,
       robotLastSeenAt: this.robotLastSeenAt,
+      logs: linkRunning ? this.logs : null,
       internet: this.internet,
       network: this.network,
     };

@@ -1,10 +1,10 @@
 # Windup Pit
 
 The pit half of Windup Dashboard. It runs on the pit Mac mini, shows on the TV and reads the robot
-over Ethernet. Working now: Setup (phase 0), Match (phase 1), and Crew and Gear (phase 2).
+over Ethernet. Working now: Setup (phase 0), Match (phase 1), Crew and Gear (phase 2), and Robot (phase 3).
 
 **The Match screen has no live data yet.** It needs the Nexus and Blue Alliance connections, which need API
-keys. Until then, try it with the demo event below. Robot and Logs are placeholders.
+keys. Until then, try it with the demo event below. Logs is a placeholder.
 
 It never controls the robot. It only reads, and it stops reading when the robot is on the field.
 
@@ -91,13 +91,39 @@ says "Practice"; use **Start over** for a new one. **Edit list** changes the ite
   that held its voltage best, then the least used.
 - A battery counts as weak if it started below 12.3 V last time, or its lowest voltage averaged under 7.5 V over its last
   3 matches. These are our own starting limits, at the top of `shared/crew.ts`. Adjust them to your batteries.
-- A match counts when the robot is plugged in afterward without being turned off. If it was turned off first, that match's
-  numbers are only in the robot's own history file, which Windup Pit doesn't read yet.
+- Matches played while the robot wasn't plugged in come from the robot's own history file, so it doesn't matter if the
+  robot was turned off first.
+
+## Robot screen
+
+The top line says **Ready**, or names what to fix. It never says Ready if something couldn't be checked, and it goes gray
+when the robot is unplugged or on the field.
+
+| Tile | Red or orange when |
+|---|---|
+| Robot code | It isn't running |
+| Battery | Below 12.3 V while disabled, or the tag wasn't read |
+| Devices | A motor, encoder, gyro or camera isn't connected |
+| CAN buses | SystemCore's own bus is down, over 80% busy, or has new errors since the robot was plugged in |
+| Alerts | Robot code raised one. This is where a follower motor that comes unplugged shows up |
+| Storage | Less than 2 GB free on SystemCore |
+| Checklist | Not finished |
+
+The limits are at the top of `shared/ready.ts`. No robot code changes are needed: it reads what W8-Library and AdvantageKit
+already publish. CANivore buses, like `Drivetrain`, have no load or error figures, but the devices on them are listed.
+
+**Robot logs** are copied to `robot-logs` in the settings folder, newest first, whenever the robot is plugged in and disabled.
+Each copy is compared with the original. Nothing on the robot is changed or deleted, so clear old logs yourself when storage
+runs low. AdvantageKit keeps writing one log until robot code restarts, so **a match's log is copied after the next
+restart or battery swap.** If you changed SystemCore's password, set `robotPassword` in `config.json`.
 
 ## Gear screen
 
 Type the team, what they borrowed and how many, then press Enter. **Need it back** moves an item to the top and shows a count
-at the bottom of every screen. **Returned** moves it to the returned list, where **Undo** brings it back. The latest 10 returns are shown.
+at the bottom of every screen. **Returned** moves it to the returned list, where **Undo** brings it back.
+
+For things you don't expect back, like raw material or cheap parts, press **Give** instead of Lend, or **Theirs to keep** on
+something already lent. The latest 10 returns and gifts are shown, with a count of all gifts.
 
 ## Demo event
 
@@ -116,8 +142,8 @@ npm run demo -- --from playoffs --speed 60     # or practice, quals, selection, 
 npm ci && npm run build
 python3 -m venv robot/.venv && robot/.venv/bin/pip install -r robot/requirements-dev.txt
 npm start                                                        # terminal 1
-(cd robot && .venv/bin/python tests/fake_robot.py)               # terminal 2 (--battery "Battery 8", --fms, --enabled, --no-code)
-(cd robot && .venv/bin/python -m windup_robot --robot 127.0.0.1) # terminal 3
+(cd robot && .venv/bin/python tests/fake_robot.py)               # terminal 2 (--battery "Battery 8", --missing Hood, --fms, --enabled, --no-code)
+(cd robot && .venv/bin/python -m windup_robot --robot 127.0.0.1 --no-logs) # terminal 3
 ```
 
 Open <http://localhost:3467>. Before a pull request, run `npm run typecheck`, `npm test`, `npm run build` and,
@@ -132,13 +158,14 @@ in `robot/`, `.venv/bin/python -m pytest`.
 | `web/` | TV screens (React), using the dashboard's theme |
 | `shared/event.ts` | One event in our own shape, plus the match, countdown and bracket rules |
 | `server/crew.ts` | Checklist, batteries and borrowed tools. The rules are in `shared/crew.ts` |
+| `shared/ready.ts` | The readiness rules behind the Robot screen |
 | `server/db.ts` | Local storage (SQLite, `pit.db` in the settings folder). Keeps the last event data for a day |
-| `robot/` | Robot link (Python). Reads NetworkTables ports 5810 (robot code) and 6810 (SystemCore) |
+| `robot/` | Robot link (Python). Reads NetworkTables ports 5810 (robot code) and 6810 (SystemCore), and copies logs over SSH |
 | `scripts/` | Mac installer and network test |
 
 ## Credits
 
-`robot/windup_robot/nt4.py`, the control word layouts and the SystemCore topic names come from
+`robot/windup_robot/nt4.py`, the control word layouts, the SystemCore topic names and the rules for copying logs safely come from
 [HOTWire](https://github.com/HOTprogramming/HOTWire) by FRC Team 67, under the MIT license
 ([robot/LICENSE-HOTWire](robot/LICENSE-HOTWire)).
 

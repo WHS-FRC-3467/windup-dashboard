@@ -1,12 +1,12 @@
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
-import { relative } from "node:path";
+import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import { robotReportSchema } from "../shared/state.ts";
+import { logReportSchema, robotReportSchema } from "../shared/state.ts";
 import { embedUrl } from "../shared/stream.ts";
-import { saveConfig, type Config } from "./config.ts";
+import { pitHome, saveConfig, type Config } from "./config.ts";
 import type { Crew } from "./crew.ts";
 import { crewApi } from "./crewApi.ts";
 import type { PitStore } from "./store.ts";
@@ -64,10 +64,37 @@ export function createApp(store: PitStore, crew: Crew, save: (c: Config) => void
   );
 
   app.post("/api/robot", async (c) => {
+    // The demo has its own made-up robot.
+    if (store.eventSource === "demo") return c.json({ ok: true });
     const parsed = robotReportSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: z.prettifyError(parsed.error) }, 400);
     store.setReport(parsed.data);
     crew.onReport(parsed.data);
+    return c.json({ ok: true });
+  });
+
+  // For the robot link only: how to reach the robot, and where to put its logs.
+  app.get("/api/robot/settings", (c) =>
+    c.json({
+      host: store.snapshot().robotHost,
+      user: store.config.robotUser,
+      password: store.config.robotPassword,
+      logFolder: join(pitHome(), "robot-logs"),
+    }),
+  );
+
+  app.post("/api/robot/logs", async (c) => {
+    const parsed = logReportSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: z.prettifyError(parsed.error) }, 400);
+    if (store.eventSource !== "demo") store.logs = parsed.data;
+    store.changed();
+    return c.json({ ok: true });
+  });
+
+  app.post("/api/robot/battery-history", async (c) => {
+    const parsed = z.object({ csv: z.string().max(5_000_000) }).safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: "Send the history file" }, 400);
+    if (store.eventSource !== "demo") crew.importHistory(parsed.data.csv);
     return c.json({ ok: true });
   });
 

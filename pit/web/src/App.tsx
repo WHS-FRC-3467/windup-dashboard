@@ -7,12 +7,13 @@ import { CrewScreen } from "./CrewScreen.tsx";
 import { GearScreen } from "./Gear.tsx";
 import { MATCH_VIEWS, MatchScreen, type MatchView } from "./Match.tsx";
 import { Setup } from "./Setup.tsx";
+import { RobotScreen } from "./RobotScreen.tsx";
 import { usePitState, type Live } from "./usePitState.ts";
 
 const SCREENS = [
   { key: "1", name: "Match", coming: "", phase: 1 },
   { key: "2", name: "Crew", coming: "", phase: 2 },
-  { key: "3", name: "Robot", coming: "CAN devices, readiness tiles and pit tests", phase: 3 },
+  { key: "3", name: "Robot", coming: "", phase: 3 },
   { key: "4", name: "Logs", coming: "Match reports, field replay and the 3D model", phase: 5 },
   { key: "5", name: "Gear", coming: "", phase: 2 },
   { key: "0", name: "Setup", coming: "", phase: 0 },
@@ -74,6 +75,8 @@ export function App() {
           <MatchScreen state={state} event={live.event} view={view} streamOn={streamOn} />
         ) : screen === "2" && live.crew ? (
           <CrewScreen state={state} crew={live.crew} />
+        ) : screen === "3" ? (
+          <RobotScreen state={state} crew={live.crew} />
         ) : screen === "5" && live.crew ? (
           <GearScreen state={state} crew={live.crew} event={live.event} />
         ) : (

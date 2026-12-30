@@ -115,8 +115,11 @@ export function durationText(ms: number): string {
 
 // ---------------------------------------------------------------- borrowed tools
 
-/** out: they have it. needed: they have it and we want it back. returned: we have it. */
-export const loanStatus = z.enum(["out", "needed", "returned"]);
+/**
+ * out: they have it. needed: they have it and we want it back. returned: we have it.
+ * given: theirs to keep, like raw material or cheap parts.
+ */
+export const loanStatus = z.enum(["out", "needed", "returned", "given"]);
 export type LoanStatus = z.infer<typeof loanStatus>;
 
 export interface Loan {
@@ -133,6 +136,8 @@ export interface Loan {
 export const newLoanSchema = z.object({
   team: z.string().trim().min(1, "Type the team that borrowed it").max(20, "That team name is too long"),
   item: z.string().trim().min(1, "Type what they borrowed").max(80, "Use a shorter name for the item"),
+  /** Theirs to keep. */
+  given: z.boolean().default(false),
   qty: z.number("Quantity must be a whole number").int("Quantity must be a whole number").min(1, "Quantity must be at least 1").max(999, "Quantity is too big"),
 });
 
@@ -142,6 +147,8 @@ export interface CrewState {
   checklist: string;
   run: ChecklistRun;
   batteries: Battery[];
-  /** Everything still out, plus the latest returns. Ones we need back come first. */
+  /** Everything still out, plus the latest returns and gifts. Ones we need back come first. */
   loans: Loan[];
+  /** All gifts, including ones too old to be in `loans`. */
+  givenCount: number;
 }

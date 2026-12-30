@@ -32,8 +32,38 @@ export const robotReportSchema = z.object({
     storageTotalBytes: num,
     osVersion: z.string().nullable(),
   }),
+  /** Everything robot code reports as connected or not: motors, encoders, the gyro and cameras. */
+  devices: z.array(z.object({ name: z.string(), connected: z.boolean() })).default([]),
+  /** SystemCore's own CAN buses that have something on them. */
+  buses: z
+    .array(
+      z.object({
+        name: z.string(),
+        up: z.boolean(),
+        /** Percent of the bus in use. */
+        load: num,
+        /** Errors since this program connected to the robot. */
+        newErrors: z.number(),
+      }),
+    )
+    .default([]),
+  /** Alerts that are on now. */
+  alerts: z.array(z.object({ level: z.enum(["high", "medium", "low"]), text: z.string() })).default([]),
 });
 export type RobotReport = z.infer<typeof robotReportSchema>;
+
+/** Copying logs off the robot, reported by the robot link. */
+export const logReportSchema = z.object({
+  phase: z.enum(["waiting", "copying", "done", "error"]),
+  /** Plain words about what is happening or what went wrong. */
+  detail: z.string(),
+  /** Files left in this round, and how much of the current one has arrived. */
+  left: z.number().int().nonnegative(),
+  percent: z.number().min(0).max(100).nullable(),
+  /** Newest log on this computer. */
+  latest: z.string().nullable(),
+});
+export type LogReport = z.infer<typeof logReportSchema>;
 
 export interface InternetTarget {
   name: string;
@@ -73,6 +103,8 @@ export interface PitState {
   /** Live robot data, or null whenever it isn't live. Old values are never sent. */
   robot: RobotReport | null;
   robotLastSeenAt: number | null;
+  /** null until the robot link has looked for logs. */
+  logs: LogReport | null;
   internet: InternetState;
   network: NetworkState;
 }

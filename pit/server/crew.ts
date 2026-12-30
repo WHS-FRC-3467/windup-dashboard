@@ -13,12 +13,13 @@ import {
   type LoanStatus,
 } from "../shared/crew.ts";
 import type { RobotReport } from "../shared/state.ts";
+import { readBatteryHistory } from "./batteryHistory.ts";
 import type { PitStore } from "./store.ts";
 
 /** A request that can't be done, with words for the person who asked. */
 export class CrewError extends Error {}
 
-const RETURNS_SHOWN = 10;
+const HISTORY_SHOWN = 10;
 
 interface UseRow {
   id: number;
@@ -51,7 +52,7 @@ export class Crew {
   }
 
   snapshot(): CrewState {
-    return { checklist: this.checklist(), run: this.run(), batteries: this.batteries(), loans: this.loans() };
+    return { checklist: this.checklist(), run: this.run(), batteries: this.batteries(), loans: this.loans(), givenCount: this.givenCount() };
   }
 
   private changed(): void {
@@ -133,9 +134,9 @@ export class Crew {
 
   private batteries(): Battery[] {
     const rows = this.db.prepare("SELECT name, status, since FROM batteries").all() as { name: string; status: BatteryStatus; since: number }[];
-    const latest = this.db.prepare("SELECT used_for, resting_volts FROM battery_uses WHERE battery = ? ORDER BY id DESC LIMIT 1");
+    const latest = this.db.prepare("SELECT used_for, resting_volts FROM battery_uses WHERE battery = ? ORDER BY started_at DESC, id DESC LIMIT 1");
     const real = this.db.prepare(
-      "SELECT min_volts, COUNT(*) OVER () AS total FROM battery_uses WHERE battery = ? AND enabled_before + enabled_boot >= ? ORDER BY id DESC LIMIT 3",
+      "SELECT min_volts, COUNT(*) OVER () AS total FROM battery_uses WHERE battery = ? AND MAX(enabled_before + enabled_boot, enabled_history) >= ? ORDER BY started_at DESC, id DESC LIMIT 3",
     );
     return rows
       .map((b): Battery => {
@@ -216,6 +217,47 @@ export class Crew {
     if (changed) this.changed();
   }
 
+  /**
+   * Fills in what happened while the robot wasn't plugged in, from its own history file. Reading the same file
+   * again changes nothing. A robot run belongs to the use it happened during; if the battery went in
+   * and out without us seeing it, it becomes a use of its own.
+   */
+  importHistory(csv: string): void {
+    const totals = new Map<number, { enabled: number; energy: number; min: number | null; resting: number | null }>();
+    let changed = false;
+    this.transaction(() => {
+      for (const run of readBatteryHistory(csv)) {
+        // A robot clock that is wrong puts runs in the future; there is no telling where they belong.
+        if (run.enabledSeconds <= 0 || run.at > this.now() + 5 * 60_000) continue;
+        const find = this.db.prepare(
+          "SELECT id FROM battery_uses WHERE history_key = ? OR (battery = ? AND started_at <= ? AND (ended_at IS NULL OR ended_at >= ?)) ORDER BY history_key = ? DESC, id DESC LIMIT 1",
+        );
+        let use = find.get(run.key, run.name, run.at, run.at, run.key) as { id: number } | undefined;
+        if (!use) {
+          if (!this.db.prepare("SELECT 1 FROM batteries WHERE name = ?").get(run.name)) this.setStatus(run.name, "empty");
+          const { lastInsertRowid } = this.db
+            .prepare("INSERT INTO battery_uses (battery, used_for, started_at, ended_at, history_key) VALUES (?, ?, ?, ?, ?)")
+            .run(run.name, run.match, run.at, run.at, run.key);
+          use = { id: Number(lastInsertRowid) };
+          changed = true;
+        }
+        const t = totals.get(use.id) ?? { enabled: 0, energy: 0, min: null, resting: null };
+        t.enabled += run.enabledSeconds;
+        t.energy += run.energyWattHours;
+        if (run.minVolts !== null) t.min = Math.min(run.minVolts, t.min ?? Infinity);
+        t.resting ??= run.restingVolts;
+        totals.set(use.id, t);
+      }
+      const update = this.db.prepare(
+        `UPDATE battery_uses SET enabled_history = MAX(enabled_history, ?1), energy_history = MAX(energy_history, ?2),
+           min_volts = MIN(COALESCE(min_volts, ?3), COALESCE(?3, min_volts)), resting_volts = COALESCE(resting_volts, ?4)
+         WHERE id = ?5 AND (enabled_history < ?1 OR energy_history < ?2 OR (?3 IS NOT NULL AND (min_volts IS NULL OR min_volts > ?3)) OR (resting_volts IS NULL AND ?4 IS NOT NULL))`,
+      );
+      for (const [id, t] of totals) if (update.run(t.enabled, t.energy, t.min, t.resting, id).changes) changed = true;
+    });
+    if (changed) this.changed();
+  }
+
   addBattery(name: string): void {
     const clean = name.trim();
     if (!clean || clean.length > 30) throw new CrewError("Type a battery name, up to 30 letters");
@@ -244,13 +286,18 @@ export class Crew {
   private loans(): Loan[] {
     const pick = "SELECT id, team, item, qty, status, borrowed_at AS borrowedAt, returned_at AS returnedAt FROM loans";
     return [
-      ...this.db.prepare(`${pick} WHERE status <> 'returned' ORDER BY status = 'needed' DESC, id`).all(),
-      ...this.db.prepare(`${pick} WHERE status = 'returned' ORDER BY returned_at DESC, id DESC LIMIT ${RETURNS_SHOWN}`).all(),
+      ...this.db.prepare(`${pick} WHERE status IN ('out', 'needed') ORDER BY status = 'needed' DESC, id`).all(),
+      ...this.db.prepare(`${pick} WHERE status = 'returned' ORDER BY returned_at DESC, id DESC LIMIT ${HISTORY_SHOWN}`).all(),
+      ...this.db.prepare(`${pick} WHERE status = 'given' ORDER BY borrowed_at DESC, id DESC LIMIT ${HISTORY_SHOWN}`).all(),
     ] as unknown as Loan[];
   }
 
-  addLoan(loan: { team: string; item: string; qty: number }): void {
-    this.db.prepare("INSERT INTO loans (team, item, qty, status, borrowed_at) VALUES (?, ?, ?, 'out', ?)").run(loan.team, loan.item, loan.qty, this.now());
+  private givenCount(): number {
+    return (this.db.prepare("SELECT COUNT(*) AS n FROM loans WHERE status = 'given'").get() as { n: number }).n;
+  }
+
+  addLoan(loan: { team: string; item: string; qty: number; given?: boolean }): void {
+    this.db.prepare("INSERT INTO loans (team, item, qty, status, borrowed_at) VALUES (?, ?, ?, ?, ?)").run(loan.team, loan.item, loan.qty, loan.given ? "given" : "out", this.now());
     this.changed();
   }
 

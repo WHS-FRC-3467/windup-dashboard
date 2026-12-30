@@ -22,6 +22,9 @@ const schema = z.object({
   robotHost: z.string().min(1).optional(),
   port: z.number().int().min(1).max(65535).default(3467),
   streamUrl: z.string().default(""),
+  /** SystemCore's login for copying logs. These are its factory settings. */
+  robotUser: z.string().default("systemcore"),
+  robotPassword: z.string().default("systemcore"),
 });
 export type Config = z.infer<typeof schema>;
 

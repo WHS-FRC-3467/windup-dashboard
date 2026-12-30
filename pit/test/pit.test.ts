@@ -19,12 +19,15 @@ const report = (over: Partial<RobotReport> = {}): RobotReport => ({
   robotCodeRunning: true,
   battery: { volts: 12.7, name: "Battery 7", restingVolts: 12.9, minVolts: null, enabledSeconds: 0, energyWattHours: 1.5 },
   system: { cpuPercent: 14, tempC: 41, storageFreeBytes: 21.4e9, storageTotalBytes: 32e9, osVersion: "x" },
+  devices: [],
+  buses: [],
+  alerts: [],
   ...over,
 });
 
 function setup() {
   let now = 1_000_000;
-  const store = new PitStore({ team: 3467, port: 3467, streamUrl: "" }, () => now);
+  const store = new PitStore({ team: 3467, port: 3467, streamUrl: "", robotUser: "u", robotPassword: "p" }, () => now);
   const saved: unknown[] = [];
   const app = createApp(store, new Crew(new PitDb(":memory:").db, store), (c) => saved.push(c));
   const check = (id: Check["id"]) => setupChecks(store.snapshot()).find((c) => c.id === id)!;

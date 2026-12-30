@@ -155,7 +155,7 @@ describe("storage", () => {
 });
 
 it("sends the event once, then only state, until the event changes", async () => {
-  const store = new PitStore({ team: 3467, port: 3467, streamUrl: "" });
+  const store = new PitStore({ team: 3467, port: 3467, streamUrl: "", robotUser: "u", robotPassword: "p" });
   store.setEvent(event([match()]));
   const res = await createApp(store, new Crew(new PitDb(":memory:").db, store), () => {}).request("http://localhost/api/events");
   const reader = res.body!.getReader();

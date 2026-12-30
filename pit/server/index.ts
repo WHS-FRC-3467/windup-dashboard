@@ -4,7 +4,7 @@ import { createApp } from "./app.ts";
 import { loadConfig } from "./config.ts";
 import { Crew } from "./crew.ts";
 import { PitDb } from "./db.ts";
-import { DEMO_LENGTH, DEMO_STARTS, addDemoCrew, demoEvent } from "./demo.ts";
+import { DEMO_LENGTH, DEMO_STARTS, addDemoCrew, demoEvent, demoRobot } from "./demo.ts";
 import { checkInternet } from "./internet.ts";
 import { readNetwork } from "./network.ts";
 import { PitStore } from "./store.ts";
@@ -29,7 +29,11 @@ if (args.demo) {
   const startedAt = began - from;
   store.eventSource = "demo";
   store.eventClock = () => startedAt + elapsed();
-  const tick = () => store.setEvent(demoEvent(elapsed(), startedAt, String(store.config.team)));
+  store.logs = { phase: "done", detail: "Latest: DEMO Qual 4", left: 0, percent: null, latest: "DEMO Qual 4" };
+  const tick = () => {
+    store.setReport(demoRobot());
+    store.setEvent(demoEvent(elapsed(), startedAt, String(store.config.team)));
+  };
   tick();
   setInterval(tick, 1000);
   console.log(`Demo event at ${speed} times normal speed, from ${args.from}`);
