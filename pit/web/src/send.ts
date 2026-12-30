@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 /** Sends a change to the pit server. Returns an error message, or null if it was saved. */
 export async function send(method: "POST" | "PUT", path: string, body: unknown): Promise<string | null> {
   try {
-    const res = await fetch(`/api/crew${path}`, {
+    const res = await fetch(path.startsWith("/api/") ? path : `/api/crew${path}`, {
       method,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),

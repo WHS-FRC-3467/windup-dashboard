@@ -1,12 +1,14 @@
 # Windup Pit
 
 The pit half of Windup Dashboard. It runs on the pit Mac mini, shows on the TV and reads the robot
-over Ethernet. Working now: Setup (phase 0), Match (phase 1), Crew and Gear (phase 2), and Robot (phase 3).
+over Ethernet. Working now: Setup (phase 0), Match (phase 1), Crew and Gear (phase 2), Robot (phase 3) and the
+pit test (phase 4).
 
 **The Match screen has no live data yet.** It needs the Nexus and Blue Alliance connections, which need API
 keys. Until then, try it with the demo event below. Logs is a placeholder.
 
-It never controls the robot. It only reads, and it stops reading when the robot is on the field.
+It never controls the robot. It only reads, and it stops reading when the robot is on the field. The pit test is run by robot
+code, from the Driver Station.
 
 ## Set up the Mac mini
 
@@ -64,6 +66,7 @@ wasn't read, but the network test can still pass.
 | V | Video on or off. From another Match view, goes back to the video |
 | B, R, S, M | On the Match screen: bracket, rankings, schedule, pit map. The same key again goes back |
 
+| T | On the Robot screen: pit test steps or the device list |
 | Up, Down, Space | On Crew and Gear: move through a list and press the button |
 
 On the pit map, type a team number to find its pit, then press Enter or Esc to use the keys again.
@@ -108,6 +111,7 @@ when the robot is unplugged or on the field.
 | Alerts | Robot code raised one. This is where a follower motor that comes unplugged shows up |
 | Storage | Less than 2 GB free on SystemCore |
 | Checklist | Not finished |
+| Pit test | The last run failed, stopped early or was unusual. A test that was never run doesn't hold back Ready |
 
 The limits are at the top of `shared/ready.ts`. No robot code changes are needed: it reads what W8-Library and AdvantageKit
 already publish. CANivore buses, like `Drivetrain`, have no load or error figures, but the devices on them are listed.
@@ -116,6 +120,25 @@ already publish. CANivore buses, like `Drivetrain`, have no load or error figure
 Each copy is compared with the original. Nothing on the robot is changed or deleted, so clear old logs yourself when storage
 runs low. AdvantageKit keeps writing one log until robot code restarts, so **a match's log is copied after the next
 restart or battery swap.** If you changed SystemCore's password, set `robotPassword` in `config.json`.
+
+## Pit test
+
+Moves each mechanism slowly in turn and says what passed. It needs the pit test code from W8-Library on the robot.
+
+1. **Put the robot on blocks with the wheels off the ground, and keep hands clear.** The intake extends past the frame.
+2. On the Driver Station, choose Utility and enable.
+3. Hold both triggers on the driver controller until the TV says it's done, about 25 seconds. **Letting go stops everything**;
+   holding again restarts that step. The robot won't run it while connected to the field.
+
+The TV switches to the test by itself, unless someone is typing.
+
+A step fails if a motor or its follower is disconnected, doesn't turn, turns backwards or misses its position. After a run on a
+robot you know is good, press **Save as healthy run**. From then on, unusual current, speed and time are flagged too, which
+is what finds a rubbing bearing or a belt that came off. Limits are the average of the newest 3 healthy runs. Press **Reset
+limits** after rebuilding a mechanism.
+
+How far from normal is too far is at the top of `checkChannel` in `shared/pitTest.ts`. These are our own starting limits, so
+expect to adjust them. Each mechanism's steps are in its `pitTestSteps()` in robot code.
 
 ## Gear screen
 
@@ -142,7 +165,7 @@ npm run demo -- --from playoffs --speed 60     # or practice, quals, selection, 
 npm ci && npm run build
 python3 -m venv robot/.venv && robot/.venv/bin/pip install -r robot/requirements-dev.txt
 npm start                                                        # terminal 1
-(cd robot && .venv/bin/python tests/fake_robot.py)               # terminal 2 (--battery "Battery 8", --missing Hood, --fms, --enabled, --no-code)
+(cd robot && .venv/bin/python tests/fake_robot.py)               # terminal 2 (--battery "Battery 8", --missing Hood, --pit-test, --fms, --enabled, --no-code)
 (cd robot && .venv/bin/python -m windup_robot --robot 127.0.0.1 --no-logs) # terminal 3
 ```
 
@@ -159,6 +182,7 @@ in `robot/`, `.venv/bin/python -m pytest`.
 | `shared/event.ts` | One event in our own shape, plus the match, countdown and bracket rules |
 | `server/crew.ts` | Checklist, batteries and borrowed tools. The rules are in `shared/crew.ts` |
 | `shared/ready.ts` | The readiness rules behind the Robot screen |
+| `shared/pitTest.ts`, `server/pitTests.ts` | Pit test grading, and following and saving runs |
 | `server/db.ts` | Local storage (SQLite, `pit.db` in the settings folder). Keeps the last event data for a day |
 | `robot/` | Robot link (Python). Reads NetworkTables ports 5810 (robot code) and 6810 (SystemCore), and copies logs over SSH |
 | `scripts/` | Mac installer and network test |

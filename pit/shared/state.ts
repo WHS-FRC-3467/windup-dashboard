@@ -3,6 +3,7 @@
  * Both halves of the pit program check against these definitions.
  */
 import { z } from "zod";
+import { pitReportSchema } from "./pitTest.ts";
 
 const num = z.number().nullable();
 const flag = z.boolean().nullable();
@@ -49,6 +50,8 @@ export const robotReportSchema = z.object({
     .default([]),
   /** Alerts that are on now. */
   alerts: z.array(z.object({ level: z.enum(["high", "medium", "low"]), text: z.string() })).default([]),
+  /** Robot code's pit test. A report we can't read is dropped, so it never takes the rest of the robot's data with it. */
+  pitTest: pitReportSchema.nullable().catch(null).default(null),
 });
 export type RobotReport = z.infer<typeof robotReportSchema>;
 

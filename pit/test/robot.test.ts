@@ -3,9 +3,11 @@ import { createApp } from "../server/app.ts";
 import { historyMatch, readBatteryHistory } from "../server/batteryHistory.ts";
 import { Crew } from "../server/crew.ts";
 import { PitDb } from "../server/db.ts";
+import { PitTests } from "../server/pitTests.ts";
 import { demoRobot } from "../server/demo.ts";
 import { PitStore } from "../server/store.ts";
-import { deviceName, readyTiles, verdict, type Tile } from "../shared/ready.ts";
+import { deviceName } from "../shared/names.ts";
+import { readyTiles, verdict, type Tile } from "../shared/ready.ts";
 import type { RobotReport } from "../shared/state.ts";
 
 const MIN = 60_000;
@@ -13,7 +15,8 @@ const T0 = Date.parse("2027-03-05T15:00:00Z");
 function setup() {
   const clock = { now: T0 };
   const store = new PitStore({ team: 3467, port: 3467, streamUrl: "", robotUser: "u", robotPassword: "p" }, () => clock.now);
-  const crew = new Crew(new PitDb(":memory:").db, store, () => clock.now);
+  const { db } = new PitDb(":memory:");
+  const crew = new Crew(db, store, () => clock.now);
   const good: RobotReport = { ...demoRobot(), devices: [{ name: "Hood", connected: true }], alerts: [] };
   const show = (over: Partial<RobotReport> = {}) => {
     store.setReport({ ...good, ...over });
@@ -24,7 +27,7 @@ function setup() {
     crew.setChecklist("One");
     crew.tick(crew.snapshot().run.id, "One", true);
   };
-  return { clock, store, crew, show, finish, good, app: createApp(store, crew, () => {}) };
+  return { clock, store, crew, show, finish, good, app: createApp(store, crew, new PitTests(db, store, () => clock.now), () => {}) };
 }
 
 describe("readiness", () => {

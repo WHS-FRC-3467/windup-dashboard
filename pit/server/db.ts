@@ -28,6 +28,9 @@ const MIGRATIONS = [
    ALTER TABLE battery_uses ADD COLUMN energy_history REAL NOT NULL DEFAULT 0;
    ALTER TABLE battery_uses ADD COLUMN history_key TEXT;
    CREATE UNIQUE INDEX battery_uses_history ON battery_uses (history_key)`,
+  `CREATE TABLE pit_tests (
+     id INTEGER PRIMARY KEY, run INTEGER NOT NULL UNIQUE, at INTEGER NOT NULL, report TEXT NOT NULL, problems TEXT NOT NULL,
+     healthy INTEGER NOT NULL DEFAULT 0)`,
 ];
 
 /** Yesterday's data helps on the second morning of an event. Last week's would be wrong. */

@@ -1010,11 +1010,14 @@ body {
 }
 .robot-tiles {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 0.5rem;
   margin: 0;
   padding: 0;
   list-style: none;
+}
+.tile-pittest {
+  grid-column: span 2;
 }
 .robot-tiles li {
   display: flex;
@@ -1086,6 +1089,77 @@ body {
 .devices .tone-bad i {
   color: #fff;
 }
+.pit-test {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.pit-test header,
+.test-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.3rem 0.8rem;
+}
+.pit-test h2 {
+  margin: 0;
+  font-size: 1.3rem;
+}
+.pit-test h2 small {
+  margin-left: 0.4rem;
+  color: var(--tone);
+}
+.pit-test p {
+  margin: 0.2rem 0 0;
+  font-size: 1.2rem;
+}
+.test-steps {
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: repeat(5, auto);
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 0.35rem 0.6rem;
+  margin: 0.5rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+.test-steps li {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  min-height: 3.1rem;
+  padding: 0.2rem 0.8rem;
+  border-left: 0.35rem solid var(--tone);
+  border-radius: var(--radius);
+  background: var(--surface);
+  line-height: 1.25;
+}
+.test-steps li[aria-current] {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.test-steps i {
+  width: 1.2rem;
+  color: var(--tone);
+  font-size: 1.3rem;
+  font-style: normal;
+  font-weight: 900;
+  text-align: center;
+}
+.test-steps li[aria-current] i {
+  color: var(--accent);
+}
+.test-steps span,
+.test-steps small {
+  display: block;
+}
+.test-steps span {
+  color: var(--tone);
+}
+.test-steps small {
+  color: var(--muted);
+}
 .buses li {
   display: grid;
   grid-template-columns: 5rem 1fr 3.5rem 9rem;
@@ -1109,6 +1183,10 @@ body {
   .robot-tiles,
   .devices {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .test-steps {
+    grid-auto-flow: row;
+    grid-template-rows: none;
   }
   .robot-lists,
   .gear-history {

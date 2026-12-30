@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { CrewState } from "../../shared/crew.ts";
 import type { EventData } from "../../shared/event.ts";
+import type { PitTestState } from "../../shared/pitTest.ts";
 import type { PitState } from "../../shared/state.ts";
 
 /** The server sends at least once a second, so this much silence means it has stopped. */
@@ -13,12 +14,14 @@ export interface Live {
   event: EventData | null;
   /** Checklist, batteries and borrowed tools. */
   crew: CrewState | null;
+  pitTest: PitTestState | null;
 }
 
 export function usePitState(): Live {
   const [state, setState] = useState<PitState | null>(null);
   const [event, setEvent] = useState<EventData | null>(null);
   const [crew, setCrew] = useState<CrewState | null>(null);
+  const [pitTest, setPitTest] = useState<PitTestState | null>(null);
   useEffect(() => {
     let source: EventSource;
     let timer: number;
@@ -26,6 +29,7 @@ export function usePitState(): Live {
       source = new EventSource("/api/events");
       source.addEventListener("event", (e) => setEvent(JSON.parse(e.data)));
       source.addEventListener("crew", (e) => setCrew(JSON.parse(e.data)));
+      source.addEventListener("pitTest", (e) => setPitTest(JSON.parse(e.data)));
       source.addEventListener("state", (e) => {
         setState(JSON.parse(e.data));
         arm();
@@ -46,5 +50,5 @@ export function usePitState(): Live {
       source.close();
     };
   }, []);
-  return { state, event, crew };
+  return { state, event, crew, pitTest };
 }

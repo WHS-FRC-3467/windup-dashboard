@@ -9,12 +9,13 @@ import { embedUrl } from "../shared/stream.ts";
 import { pitHome, saveConfig, type Config } from "./config.ts";
 import type { Crew } from "./crew.ts";
 import { crewApi } from "./crewApi.ts";
+import type { PitTests } from "./pitTests.ts";
 import type { PitStore } from "./store.ts";
 
 const dist = relative(process.cwd(), fileURLToPath(new URL("../web/dist", import.meta.url))) || ".";
 const LOCAL = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
-export function createApp(store: PitStore, crew: Crew, save: (c: Config) => void = saveConfig) {
+export function createApp(store: PitStore, crew: Crew, pitTests: PitTests, save: (c: Config) => void = saveConfig) {
   const app = new Hono();
 
   // The server only listens on this computer. Checking the host as well stops a web page open in
@@ -34,6 +35,7 @@ export function createApp(store: PitStore, crew: Crew, save: (c: Config) => void
     streamSSE(c, async (stream) => {
       let sentVersion = -1;
       let sentCrew = -1;
+      let sentTest = -1;
       let wake = () => {};
       const off = store.onChange(() => wake());
       stream.onAbort(() => {
@@ -57,6 +59,10 @@ export function createApp(store: PitStore, crew: Crew, save: (c: Config) => void
           sentCrew = crew.version;
           await stream.writeSSE({ event: "crew", data: JSON.stringify(crew.snapshot()) });
         }
+        if (sentTest !== pitTests.version) {
+          sentTest = pitTests.version;
+          await stream.writeSSE({ event: "pitTest", data: JSON.stringify(pitTests.snapshot()) });
+        }
         await stream.writeSSE({ event: "state", data: JSON.stringify(store.snapshot()) });
         await next;
       }
@@ -70,6 +76,7 @@ export function createApp(store: PitStore, crew: Crew, save: (c: Config) => void
     if (!parsed.success) return c.json({ error: z.prettifyError(parsed.error) }, 400);
     store.setReport(parsed.data);
     crew.onReport(parsed.data);
+    pitTests.onReport(parsed.data);
     return c.json({ ok: true });
   });
 
@@ -95,6 +102,20 @@ export function createApp(store: PitStore, crew: Crew, save: (c: Config) => void
     const parsed = z.object({ csv: z.string().max(5_000_000) }).safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: "Send the history file" }, 400);
     if (store.eventSource !== "demo") crew.importHistory(parsed.data.csv);
+    return c.json({ ok: true });
+  });
+
+  app.get("/api/pit-test", (c) => c.json(pitTests.snapshot()));
+
+  app.put("/api/pit-test/healthy", async (c) => {
+    const parsed = z.object({ id: z.number().int(), healthy: z.boolean() }).safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: "Send the run and whether it was healthy" }, 400);
+    if (!pitTests.setHealthy(parsed.data.id, parsed.data.healthy)) return c.json({ error: "Only a complete run with no failures can be saved as healthy" }, 409);
+    return c.json({ ok: true });
+  });
+
+  app.post("/api/pit-test/forget", (c) => {
+    pitTests.forgetHealthy();
     return c.json({ ok: true });
   });
 

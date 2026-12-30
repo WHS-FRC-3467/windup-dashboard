@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { createApp } from "../server/app.ts";
 import { Crew } from "../server/crew.ts";
 import { PitDb } from "../server/db.ts";
+import { PitTests } from "../server/pitTests.ts";
 import { PitStore } from "../server/store.ts";
 import { FULL_CHARGE_MS, durationText, parseChecklist, progress, suggestBattery, weakReason, type Battery } from "../shared/crew.ts";
 import type { EventData, Match } from "../shared/event.ts";
@@ -16,7 +17,7 @@ function setup(path = ":memory:") {
   const db = new PitDb(path);
   const store = new PitStore({ team: 3467, port: 3467, streamUrl: "", robotUser: "u", robotPassword: "p" }, () => clock.now);
   const crew = new Crew(db.db, store, () => clock.now);
-  const app = createApp(store, crew, () => {});
+  const app = createApp(store, crew, new PitTests(db.db, store), () => {});
   const call = async (method: string, path: string, body: unknown) => {
     const res = await app.request(`http://localhost/api/crew${path}`, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     return { status: res.status, ...((await res.json()) as { error?: string }) };
@@ -26,7 +27,7 @@ function setup(path = ":memory:") {
       codeConnected: true, systemConnected: true, enabled: false, fmsAttached: false, robotCodeRunning: true,
       battery: { volts: 12.6, name, restingVolts: 12.9, minVolts: null, enabledSeconds: 0, energyWattHours: 0, ...over },
       system: { cpuPercent: null, tempC: null, storageFreeBytes: null, storageTotalBytes: null, osVersion: null },
-      devices: [], buses: [], alerts: [], ...top,
+      devices: [], buses: [], alerts: [], pitTest: null, ...top,
     };
     store.setReport(r);
     crew.onReport(r);
@@ -195,7 +196,7 @@ describe("borrowed tools", () => {
 it("keeps everything after a restart, and opens a phase 1 file", () => {
   const file = join(mkdtempSync(join(tmpdir(), "pit-")), "pit.db");
   const old = new PitDb(file);
-  for (const t of ["settings", "checklist_ticks", "checklist_runs", "battery_uses", "batteries", "loans"]) old.db.exec(`DROP TABLE ${t}`);
+  for (const t of ["settings", "checklist_ticks", "checklist_runs", "battery_uses", "batteries", "loans", "pit_tests"]) old.db.exec(`DROP TABLE ${t}`);
   old.db.exec("PRAGMA user_version = 1");
   old.close();
   const a = setup(file);

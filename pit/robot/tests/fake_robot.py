@@ -50,6 +50,38 @@ DEVICES = [f"Drive/Module{m}/{d}" for m in ("FrontLeft", "FrontRight", "BackLeft
 DEVICES += ["Drive/Gyro", "Flywheel", "Hood", "Indexer", "Intake Linear", "Intake Roller", "Tower"]
 
 
+def pit_report(run: int, elapsed: float, fail: str | None = None, held=True) -> dict:
+    """What robot code publishes `elapsed` seconds into a pit test whose steps take 2 seconds each."""
+    at = int(elapsed // 2)
+    steps = []
+    for i, (name, device, unit, target, value, amps) in enumerate(PIT_STEPS):
+        done = i < at
+        ok = device != fail
+        steps.append({
+            "name": name, "seconds": 2.0, "note": "",
+            "result": "done" if done else "running" if i == at and held else "waiting",
+            "channels": [{
+                "device": device, "unit": unit, "target": target, "tolerance": 2.0 if target is not None else None,
+                "min": 1.0 if target is None else None, "connected": ok if done else None,
+                "value": (value if ok else 0.0) if done else None, "amps": (amps if ok else 0.0) if done else None,
+                "peakAmps": amps * 2 if done else None, "reachedAfter": 0.8 if done and target is not None else None,
+            }],
+        })  # fmt: skip
+    state = "finished" if at >= len(PIT_STEPS) else "running" if held else "paused"
+    return {"run": run, "state": state, "step": min(at, len(PIT_STEPS)), "steps": steps}
+
+
+PIT_STEPS = [
+    ("Extend intake", "Intake Linear", "in", 11.1, 11.0, 9.0),
+    ("Run intake roller", "Intake Roller", "rot/s", None, 9.5, 6.0),
+    ("Run indexer", "Indexer", "rot/s", None, 11.0, 8.0),
+    ("Run tower", "Tower", "rot/s", None, 10.0, 7.0),
+    ("Raise hood", "Hood", "deg", 20.3, 20.0, 5.0),
+    ("Spin flywheel", "Flywheel", "rot/s", None, 18.0, 9.0),
+]
+PIT_TEST = "/AdvantageKit/RealOutputs/PitTest/Report"
+
+
 def bus(i, rate=0.0, load=0.0, errors=0) -> dict:
     root = f"/AdvantageKit/SystemStats/Network/CAN{i}"
     return {f"{root}/InterfaceUp": True, f"{root}/Utilization": load, f"{root}/Framerate": rate,
@@ -137,16 +169,26 @@ if __name__ == "__main__":
     parser.add_argument("--no-code", action="store_true", help="only SystemCore answers")
     parser.add_argument("--battery", default="Battery 7", help="the name on the battery's tag")
     parser.add_argument("--missing", action="append", default=[], help="a device to show as unplugged, like Hood")
+    parser.add_argument("--pit-test", action="store_true", help="run a pit test, pausing once partway")
     args = parser.parse_args()
     state = {"enabled": args.enabled, "fms": args.fms}
     if not args.no_code:
-        FakeServer(code_values(args.battery, args.missing, **state), 5810)
+        code = FakeServer(code_values(args.battery, args.missing, **state), 5810)
     alerts = {}
     for d in args.missing:
         alerts |= alert(0, f"motor_{d}_disconnect", f"{d} is disconnected!")
     FakeServer(system_values(**state) | alerts, 6810)
     print("Fake robot running on 127.0.0.1. Press Ctrl+C to stop.")
     try:
+        if args.pit_test and not args.no_code:
+            run, fail = int(time.time() * 1000), next(iter(args.missing), None)
+            for tick in range(2 * 2 * len(PIT_STEPS) + 1):
+                code.values[PIT_TEST] = json.dumps(pit_report(run, tick / 2, fail))
+                if tick == 9:
+                    code.values[PIT_TEST] = json.dumps(pit_report(run, tick / 2, fail, held=False))
+                    time.sleep(2)
+                time.sleep(0.5)
+            print("Pit test finished")
         threading.Event().wait()
     except KeyboardInterrupt:
         pass

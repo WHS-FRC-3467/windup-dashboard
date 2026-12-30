@@ -13,6 +13,7 @@ The control word layouts and the SystemCore topic names come from HOTWire (see n
 
 from __future__ import annotations
 
+import json
 import math
 import re
 
@@ -28,6 +29,7 @@ USER_CODE = "/Netcomm/Status/HasUserCode"
 OUTPUTS = "/AdvantageKit/RealOutputs"
 BATTERY = f"{OUTPUTS}/Battery"
 PROFILER_VOLTS = f"{OUTPUTS}/PowerProfiler/BatteryVoltageVolts"
+PIT_TEST = f"{OUTPUTS}/PitTest/Report"
 CODE_TOPICS = [
     f"{BATTERY}/BatteryName",
     f"{BATTERY}/RestingVoltageVolts",
@@ -35,6 +37,7 @@ CODE_TOPICS = [
     f"{BATTERY}/EnabledSeconds",
     f"{BATTERY}/EnergyWattHours",
     PROFILER_VOLTS,
+    PIT_TEST,
 ]
 # AdvantageKit logs every device's inputs with a "Connected" value. Its own list of dashboards doesn't count.
 AKIT = "/AdvantageKit/"
@@ -117,6 +120,15 @@ def number(value) -> float | None:
 
 def text(value) -> str | None:
     return value.strip() or None if isinstance(value, str) else None
+
+
+def json_object(value) -> dict | None:
+    """Robot code sends the whole pit test as one JSON text. The pit server checks what is in it."""
+    try:
+        parsed = json.loads(value) if isinstance(value, str) and len(value) < 200_000 else None
+    except (ValueError, RecursionError):
+        return None
+    return parsed if isinstance(parsed, dict) else None
 
 
 def is_device(topic: str) -> bool:
@@ -277,4 +289,5 @@ class RobotReader:
             "devices": self._devices(),
             "buses": self._buses(),
             "alerts": self._alerts(),
+            "pitTest": json_object(code.get(PIT_TEST)),
         }

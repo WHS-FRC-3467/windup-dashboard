@@ -3,7 +3,9 @@
  * `demoEvent(t)` is the whole event as it looks t milliseconds in, so any moment can be tested.
  */
 import type { DatabaseSync } from "node:sqlite";
+import type { PitReport } from "../shared/pitTest.ts";
 import type { Crew } from "./crew.ts";
+import type { PitTests } from "./pitTests.ts";
 import type { RobotReport } from "../shared/state.ts";
 import { BRACKET_8, type EventData, type Match, type Side } from "../shared/event.ts";
 
@@ -239,11 +241,51 @@ export function demoRobot(): RobotReport {
     system: { cpuPercent: 22, tempC: 46, storageFreeBytes: 18.2e9, storageTotalBytes: 32e9, osVersion: "demo" },
     devices: names.map((name) => ({ name, connected: name !== "Intake Roller" })),
     buses: [{ name: "can_s0", up: true, load: 34, newErrors: 0 }],
+    pitTest: null,
     alerts: [
       { level: "high", text: "Intake Roller is disconnected!" },
       { level: "medium", text: "Battery: Battery 6 already ran for 152 s and was not swapped. Ignore if it was recharged" },
     ],
   };
+}
+
+/** A healthy pit test, then one with the motor that demoRobot() shows as unplugged. */
+export function addDemoPitTests(tests: PitTests): void {
+  const step = (name: string, devices: string[], unit: string, value: number, amps: number, target = false) => ({
+    name,
+    seconds: 2,
+    result: "done" as const,
+    note: "",
+    channels: devices.map((device) => ({
+      device, unit, target: target ? value : null, tolerance: target ? 2 : null, min: target ? null : 1, connected: true as boolean, value, amps, peakAmps: amps * 2,
+      reachedAfter: target ? 0.9 : null,
+    })),
+  });
+  const wheels = ["FrontLeft", "FrontRight", "BackLeft", "BackRight"].flatMap((m) => [`Drive/Module${m}/Drive`, `Drive/Module${m}/Steer`]);
+  const report = (run: number): PitReport => ({
+    run,
+    state: "finished",
+    step: 10,
+    steps: [
+      step("Extend intake", ["Intake Linear"], "in", 11, 9, true),
+      step("Run intake roller", ["Intake Roller"], "rot/s", 9.6, 6),
+      step("Retract intake", ["Intake Linear"], "in", 0.1, 8, true),
+      step("Run indexer", ["Indexer"], "rot/s", 11, 8),
+      step("Run tower", ["Tower"], "rot/s", 10, 7),
+      step("Raise hood", ["Hood"], "deg", 20, 5, true),
+      step("Lower hood", ["Hood"], "deg", 0.3, 3, true),
+      step("Spin flywheel", ["Flywheel"], "rot/s", 18, 9),
+      step("Drive forward", wheels, "m/s", 0.5, 5, true),
+      step("Turn in place", wheels, "m/s", 0.5, 6, true),
+    ],
+  });
+  const robot = demoRobot();
+  tests.onReport({ ...robot, devices: [], alerts: [], pitTest: report(1) });
+  tests.setHealthy(tests.snapshot().last!.id!, true);
+  const now = report(2);
+  Object.assign(now.steps[1].channels[0], { connected: false, value: 0, amps: 0 });
+  Object.assign(now.steps[4].channels[0], { value: 9.4, amps: 13 });
+  tests.onReport({ ...robot, pitTest: now });
 }
 
 /** Made-up batteries and loans, so the Crew and Gear screens have something to show. */

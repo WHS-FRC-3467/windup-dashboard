@@ -26,6 +26,15 @@ export function App() {
   const [screen, setScreen] = useState<Key>("1");
   const [view, setView] = useState<MatchView>("video");
   const [streamOn, setStreamOn] = useState(true);
+  const [showTest, setShowTest] = useState(false);
+
+  // A pit test that starts brings itself up, unless someone is in the middle of typing.
+  const testing = state?.robot?.fmsAttached === false && live.pitTest?.current ? live.pitTest.current.report.run : null;
+  useEffect(() => {
+    if (testing === null) return;
+    setShowTest(true);
+    if (!document.activeElement?.matches("input, textarea, select")) setScreen("3");
+  }, [testing]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -41,7 +50,9 @@ export function App() {
         // From another view, V goes back to the video. On the video, it turns it on or off.
         if (screen === "1" && view !== "video") setView("video");
         else setStreamOn((on) => !on);
-      } else if (screen === "1" && key === "escape") setView("video");
+      } else if (screen === "3" && key === "t") setShowTest((on) => !on);
+      else if (screen === "3" && key === "escape") setShowTest(false);
+      else if (screen === "1" && key === "escape") setView("video");
       else if (screen === "1" && next) {
         // Otherwise the M that opens the map would be typed into its search box.
         e.preventDefault();
@@ -76,7 +87,7 @@ export function App() {
         ) : screen === "2" && live.crew ? (
           <CrewScreen state={state} crew={live.crew} />
         ) : screen === "3" ? (
-          <RobotScreen state={state} crew={live.crew} />
+          <RobotScreen state={state} crew={live.crew} pitTest={live.pitTest} showTest={showTest} />
         ) : screen === "5" && live.crew ? (
           <GearScreen state={state} crew={live.crew} event={live.event} />
         ) : (
@@ -101,6 +112,11 @@ export function App() {
                 <kbd>{v.key.toUpperCase()}</kbd> {v.name}
               </button>
             ))}
+          {screen === "3" && (
+            <button type="button" aria-pressed={showTest} onClick={() => setShowTest((on) => !on)}>
+              <kbd>T</kbd> Pit test
+            </button>
+          )}
           <button
             type="button"
             onClick={() => (screen === "1" && view !== "video" ? setView("video") : setStreamOn((on) => !on))}

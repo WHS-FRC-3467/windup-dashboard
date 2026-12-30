@@ -1,5 +1,7 @@
 /** Is the robot ready for its next match? The rules behind the Robot screen's tiles. */
 import { parseChecklist, progress, type CrewState } from "./crew.ts";
+import { deviceName, list, type TileTone } from "./names.ts";
+import { gradeRun, shownRun, type PitTestState } from "./pitTest.ts";
 import type { PitState, RobotReport } from "./state.ts";
 
 /** Our own limits, not a standard. */
@@ -7,28 +9,13 @@ export const READY_VOLTS = 12.3;
 export const BUSY_BUS_PERCENT = 80;
 export const LOW_STORAGE_BYTES = 2e9;
 
-export type TileTone = "good" | "warn" | "bad" | "off";
 export interface Tile {
-  id: "code" | "battery" | "devices" | "buses" | "alerts" | "storage" | "checklist" | "logs";
+  id: "code" | "battery" | "devices" | "buses" | "alerts" | "storage" | "checklist" | "pittest" | "logs";
   label: string;
   tone: TileTone;
   value: string;
   detail: string;
 }
-
-/** "Drive/ModuleFrontLeft/Steer" to "Front Left Steer", "Intake Linear" stays as it is. */
-export function deviceName(path: string): string {
-  return path
-    .replace(/^Drive\/Module/, "")
-    .replace(/^Drive\/(?=Gyro)/, "")
-    .replaceAll("/", " ")
-    .replace(/([a-z])([A-Z])/g, "$1 $2")
-    .replace(/^./, (c) => c.toUpperCase())
-    // W8-Library names its cameras only by side.
-    .replace(/^(Left|Right)$/, "$1 Camera");
-}
-
-const list = (names: string[], shown = 3) => names.slice(0, shown).join(", ") + (names.length > shown ? ` and ${names.length - shown} more` : "");
 
 /** The robot's live data, or null when it can't be trusted right now, with why. */
 function live(s: PitState): { robot: RobotReport | null; why: string } {
@@ -39,7 +26,7 @@ function live(s: PitState): { robot: RobotReport | null; why: string } {
   return { robot: s.robot, why: "" };
 }
 
-export function readyTiles(s: PitState, crew: CrewState | null): Tile[] {
+export function readyTiles(s: PitState, crew: CrewState | null, pit: PitTestState | null = null): Tile[] {
   const { robot: r, why } = live(s);
   const off = (id: Tile["id"], label: string, detail = why): Tile => ({ id, label, tone: "off", value: "–", detail });
   const code = r?.codeConnected ? r : null;
@@ -134,6 +121,14 @@ export function readyTiles(s: PitState, crew: CrewState | null): Tile[] {
     });
   }
 
+  // The result stays after the robot is unplugged: it says how the last test went, not how the robot is now.
+  const test = pit && shownRun(pit, r !== null);
+  if (test) {
+    const { tone, text, detail } = gradeRun(test, pit.normals);
+    const at = new Date(test.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    tiles.push({ id: "pittest", label: "Pit test", tone, value: test.id === null ? text : `${text} at ${at}`, detail });
+  } else tiles.push(off("pittest", "Pit test", "Not run yet"));
+
   const l = s.logs;
   tiles.push(
     !l
@@ -153,12 +148,15 @@ export interface Verdict {
   tone: TileTone;
   text: string;
 }
-/** Copying logs never decides whether the robot can play. */
+/**
+ * Copying logs never decides whether the robot can play. A pit test that hasn't been run doesn't either, because
+ * there isn't always time for one, but a failed one does until it is run again.
+ */
 export function verdict(s: PitState, tiles: Tile[]): Verdict {
   const { robot, why } = live(s);
   if (!robot) return { tone: "off", text: why };
   // Named, not counted: one loose cable shows up as both a missing device and an alert.
-  const named = (tone: TileTone) => list(tiles.filter((t) => t.id !== "logs" && t.tone === tone).map((t) => t.label.toLowerCase()));
+  const named = (tone: TileTone) => list(tiles.filter((t) => t.id !== "logs" && !(t.id === "pittest" && t.tone === "off") && t.tone === tone).map((t) => t.label.toLowerCase()));
   if (named("bad")) return { tone: "bad", text: `Not ready: ${named("bad")}` };
   // "Off" here means a check that couldn't be made, and that isn't the same as passing.
   if (named("off")) return { tone: "off", text: `Not checked: ${named("off")}` };

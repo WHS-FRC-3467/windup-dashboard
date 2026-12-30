@@ -1,0 +1,203 @@
+{
+ "idle": {
+  "run": 0,
+  "state": "idle",
+  "step": 0,
+  "steps": [
+   {
+    "name": "Extend intake",
+    "seconds": 2.5,
+    "result": "waiting",
+    "note": "",
+    "channels": [
+     {
+      "device": "Intake Linear",
+      "unit": "in",
+      "target": 11.1,
+      "tolerance": 2.0,
+      "min": null,
+      "connected": null,
+      "value": null,
+      "amps": null,
+      "peakAmps": null,
+      "reachedAfter": null
+     }
+    ]
+   },
+   {
+    "name": "Run intake roller",
+    "seconds": 2.0,
+    "result": "waiting",
+    "note": "",
+    "channels": [
+     {
+      "device": "Intake Roller",
+      "unit": "rot/s",
+      "target": null,
+      "tolerance": null,
+      "min": 1.0,
+      "connected": null,
+      "value": null,
+      "amps": null,
+      "peakAmps": null,
+      "reachedAfter": null
+     }
+    ]
+   },
+   {
+    "name": "Run tower",
+    "seconds": 2.0,
+    "result": "waiting",
+    "note": "",
+    "channels": [
+     {
+      "device": "Tower",
+      "unit": "rot/s",
+      "target": null,
+      "tolerance": null,
+      "min": 1.0,
+      "connected": null,
+      "value": null,
+      "amps": null,
+      "peakAmps": null,
+      "reachedAfter": null
+     }
+    ]
+   }
+  ]
+ },
+ "running": {
+  "run": 1772722800123,
+  "state": "running",
+  "step": 1,
+  "steps": [
+   {
+    "name": "Extend intake",
+    "seconds": 2.5,
+    "result": "done",
+    "note": "",
+    "channels": [
+     {
+      "device": "Intake Linear",
+      "unit": "in",
+      "target": 11.1,
+      "tolerance": 2.0,
+      "min": null,
+      "connected": true,
+      "value": 11.1,
+      "amps": 12.0,
+      "peakAmps": 12.0,
+      "reachedAfter": 1.2
+     }
+    ]
+   },
+   {
+    "name": "Run intake roller",
+    "seconds": 2.0,
+    "result": "running",
+    "note": "",
+    "channels": [
+     {
+      "device": "Intake Roller",
+      "unit": "rot/s",
+      "target": null,
+      "tolerance": null,
+      "min": 1.0,
+      "connected": null,
+      "value": null,
+      "amps": null,
+      "peakAmps": null,
+      "reachedAfter": null
+     }
+    ]
+   },
+   {
+    "name": "Run tower",
+    "seconds": 2.0,
+    "result": "waiting",
+    "note": "",
+    "channels": [
+     {
+      "device": "Tower",
+      "unit": "rot/s",
+      "target": null,
+      "tolerance": null,
+      "min": 1.0,
+      "connected": null,
+      "value": null,
+      "amps": null,
+      "peakAmps": null,
+      "reachedAfter": null
+     }
+    ]
+   }
+  ]
+ },
+ "finished": {
+  "run": 1772722800123,
+  "state": "finished",
+  "step": 3,
+  "steps": [
+   {
+    "name": "Extend intake",
+    "seconds": 2.5,
+    "result": "done",
+    "note": "",
+    "channels": [
+     {
+      "device": "Intake Linear",
+      "unit": "in",
+      "target": 11.1,
+      "tolerance": 2.0,
+      "min": null,
+      "connected": true,
+      "value": 11.1,
+      "amps": 12.0,
+      "peakAmps": 12.0,
+      "reachedAfter": 1.2
+     }
+    ]
+   },
+   {
+    "name": "Run intake roller",
+    "seconds": 2.0,
+    "result": "done",
+    "note": "",
+    "channels": [
+     {
+      "device": "Intake Roller",
+      "unit": "rot/s",
+      "target": null,
+      "tolerance": null,
+      "min": 1.0,
+      "connected": true,
+      "value": 9.0,
+      "amps": 6.5,
+      "peakAmps": 6.5,
+      "reachedAfter": null
+     }
+    ]
+   },
+   {
+    "name": "Run tower",
+    "seconds": 2.0,
+    "result": "skipped",
+    "note": "Not \"safe\"",
+    "channels": [
+     {
+      "device": "Tower",
+      "unit": "rot/s",
+      "target": null,
+      "tolerance": null,
+      "min": 1.0,
+      "connected": null,
+      "value": null,
+      "amps": null,
+      "peakAmps": null,
+      "reachedAfter": null
+     }
+    ]
+   }
+  ]
+ }
+}

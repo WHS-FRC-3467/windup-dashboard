@@ -5,6 +5,7 @@ import { Crew } from "../server/crew.ts";
 import { PitDb } from "../server/db.ts";
 import { checkInternet } from "../server/internet.ts";
 import { findRobotSide, parseDefaultRoute } from "../server/network.ts";
+import { PitTests } from "../server/pitTests.ts";
 import { LINK_TIMEOUT_MS, PitStore } from "../server/store.ts";
 import { setupChecks, type Check, type RobotReport } from "../shared/state.ts";
 import { embedUrl } from "../shared/stream.ts";
@@ -22,6 +23,7 @@ const report = (over: Partial<RobotReport> = {}): RobotReport => ({
   devices: [],
   buses: [],
   alerts: [],
+  pitTest: null,
   ...over,
 });
 
@@ -29,7 +31,8 @@ function setup() {
   let now = 1_000_000;
   const store = new PitStore({ team: 3467, port: 3467, streamUrl: "", robotUser: "u", robotPassword: "p" }, () => now);
   const saved: unknown[] = [];
-  const app = createApp(store, new Crew(new PitDb(":memory:").db, store), (c) => saved.push(c));
+  const { db } = new PitDb(":memory:");
+  const app = createApp(store, new Crew(db, store), new PitTests(db, store), (c) => saved.push(c));
   const check = (id: Check["id"]) => setupChecks(store.snapshot()).find((c) => c.id === id)!;
   return { store, app, saved, check, wait: (ms: number) => (now += ms) };
 }

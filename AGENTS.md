@@ -116,6 +116,8 @@ changes `pit/` doesn't deploy. It uses `dashboard/src/styles.css` and `dashboard
 the pit screens when you change those. Setup and layout are in [pit/README.md](pit/README.md). Rules that must hold:
 
 - **It never controls the robot.** `pit/robot` only subscribes to NetworkTables; never add publishing.
+- **The pit test is run by robot code.** `pit/` only reads the report W8-Library publishes, and grades it. If the report's format
+  changes, change `PitTest.java` there and `pitReportSchema` here together, and regenerate `pit/test/fixtures/`.
 - **It never changes anything on the robot.** Logs are copied, never moved or deleted, and only while the robot is disabled.
 - **It stops reading on the field.** With the FMS attached, only the topics that report that stay subscribed.
 - **Old robot data is never shown as current.** The server drops it after 3 seconds without a report.
