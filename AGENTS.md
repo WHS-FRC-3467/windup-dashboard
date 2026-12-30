@@ -108,6 +108,18 @@ and `npm run build`; these are exactly what the deploy workflow runs.
 | `config/config.yaml` | Bot settings (event types, channels, schedules, access lists) |
 | `test/` | Vitest suites; `test/helpers/d1.ts` (D1 shim) and `test/helpers/config.ts` (test config) |
 
+## Windup Pit (`pit/`)
+
+`pit/` is the half of Windup Pit that runs on the Mac mini in the pit and shows on the TV. It is **not** part of
+the Worker: it has its own `package.json`, tests and workflow (`.github/workflows/pit.yml`), and a push that only
+changes `pit/` doesn't deploy. It uses `dashboard/src/styles.css` and `dashboard/public/logo.png`, so check
+the pit screens when you change those. Setup and layout are in [pit/README.md](pit/README.md). Rules that must hold:
+
+- **It never controls the robot.** `pit/robot` only subscribes to NetworkTables; never add publishing.
+- **It stops reading on the field.** With the FMS attached, only the topics that report that stay subscribed.
+- **Old robot data is never shown as current.** The server drops it after 3 seconds without a report.
+- **The server listens on 127.0.0.1 only.**
+
 ## How the pieces fit
 
 - **Cron (every 5 min)** → `runScheduledJobs`: sync calendars → roster bootstrap → **each app's

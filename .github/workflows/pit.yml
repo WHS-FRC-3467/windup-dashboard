@@ -1,0 +1,41 @@
+name: Pit
+
+# Tests for Windup Pit, which runs on the pit Mac mini. Nothing here deploys.
+on:
+  pull_request:
+    paths:
+      - "pit/**"
+      - "dashboard/src/styles.css"
+      - "dashboard/public/logo.png"
+      - ".github/workflows/pit.yml"
+  push:
+    branches: [main]
+    paths:
+      - "pit/**"
+      - "dashboard/src/styles.css"
+      - "dashboard/public/logo.png"
+      - ".github/workflows/pit.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: pit
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: pit/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - run: python3 -m venv robot/.venv && robot/.venv/bin/pip install -q -r robot/requirements-dev.txt
+      - run: .venv/bin/python -m pytest -q
+        working-directory: pit/robot

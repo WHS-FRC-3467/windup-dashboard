@@ -1,0 +1,214 @@
+/* Pit TV layout. Colors and fonts come from the dashboard's styles.css.
+   Sizes follow the screen width: 1rem is 24px on a 1080p TV, readable from about 10 feet. */
+html {
+  font-size: clamp(14px, 1.25vw, 48px);
+}
+body {
+  font-size: 1rem;
+}
+.pit {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  height: 100vh;
+}
+.pit-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  padding: 0.4rem 1rem;
+  background: var(--surface);
+  border-bottom: 3px solid var(--accent);
+}
+.pit-bar h1 {
+  white-space: nowrap;
+}
+.pit-logo {
+  width: 2.6rem;
+  height: 2.6rem;
+  object-fit: contain;
+}
+.pit-clock {
+  font-size: 1.8rem;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.pit-chips {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pit-chips li {
+  padding: 0.25rem 0.7rem;
+  border-radius: var(--radius);
+  background: var(--tone-soft);
+  color: var(--tone);
+  white-space: nowrap;
+}
+.pit-chips span {
+  color: var(--fg);
+}
+.tone-good {
+  --tone: var(--good);
+  --tone-soft: var(--good-soft);
+}
+.tone-bad {
+  --tone: var(--bad);
+  --tone-soft: var(--bad-soft);
+}
+.tone-off {
+  --tone: var(--muted);
+  --tone-soft: var(--surface-2);
+}
+.pit-main {
+  min-height: 0;
+  padding: 0.8rem 1rem;
+  overflow: auto;
+}
+.pit-message {
+  display: grid;
+  place-content: center;
+  height: 100%;
+  font-size: 1.4rem;
+  text-align: center;
+}
+.pit-message h2 {
+  margin: 0;
+  font-size: 3rem;
+}
+.pit-message p {
+  margin: 0.4rem 0;
+}
+.setup {
+  display: grid;
+  grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr);
+  gap: 1rem;
+  height: 100%;
+}
+.setup-stream {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  min-width: 0;
+}
+.stream-box {
+  display: grid;
+  place-content: center;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--black);
+  color: var(--muted);
+}
+.stream-form {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+.stream-form label {
+  white-space: nowrap;
+}
+.stream-form input {
+  flex: 1;
+  min-width: 0;
+  padding: 0.35rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--fg);
+  font: inherit;
+}
+.stream-form .btn {
+  font-size: 1rem;
+}
+.setup-checks {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.setup-checks li {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  padding: 0.6rem 0.8rem;
+  border-left: 0.35rem solid var(--tone);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.setup-word {
+  flex: none;
+  width: 2.4rem;
+  color: var(--tone);
+  font-size: 1.2rem;
+  font-weight: 900;
+  text-align: center;
+}
+.setup-checks div {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.3;
+}
+.setup-checks strong {
+  font-size: 1.4rem;
+}
+.setup-label,
+.setup-detail {
+  color: var(--muted);
+}
+.setup-detail {
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+.pit-keys {
+  display: flex;
+  gap: 0.4rem;
+  padding: 0.3rem 1rem;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+}
+.pit-keys button {
+  padding: 0.2rem 0.7rem;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  cursor: pointer;
+}
+.pit-keys button[aria-current] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 700;
+}
+.pit-keys kbd {
+  color: var(--accent);
+  font: inherit;
+  font-weight: 900;
+}
+.pit-keys-end {
+  margin-left: auto;
+}
+@media (max-width: 900px) {
+  .pit {
+    height: auto;
+    min-height: 100vh;
+  }
+  .setup {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .pit-bar,
+  .pit-keys,
+  .stream-form {
+    flex-wrap: wrap;
+  }
+}

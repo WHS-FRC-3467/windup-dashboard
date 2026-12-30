@@ -5,6 +5,9 @@ name: Deploy
 on:
   push:
     branches: [main]
+    # Windup Pit runs on the pit Mac mini, not Cloudflare. A push that only changes it is
+    # tested by pit.yml and doesn't redeploy the live dashboard.
+    paths-ignore: ["pit/**", ".github/workflows/pit.yml"]
   workflow_dispatch:
 
 permissions:
