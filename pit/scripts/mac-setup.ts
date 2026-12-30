@@ -35,7 +35,7 @@ export function loginItems(opts: { pit: string; home: string; node: string; port
     {
       label: "com.team3467.pit.server",
       // caffeinate keeps the Mac and the TV awake while the server runs.
-      args: ["/usr/bin/caffeinate", "-dims", node, join(pit, "server/index.ts")],
+      args: ["/usr/bin/caffeinate", "-dims", node, "--disable-warning=ExperimentalWarning", join(pit, "server/index.ts")],
       cwd: pit,
       log: join(home, "logs/server.log"),
       keepAlive: true,

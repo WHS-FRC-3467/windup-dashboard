@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
 import logo from "../../../dashboard/public/logo.png";
+import { clockText, countdown, matchName, nextMatch, sideOf } from "../../shared/event.ts";
 import { setupChecks, type Check, type PitState } from "../../shared/state.ts";
+import { MATCH_VIEWS, MatchScreen, type MatchView } from "./Match.tsx";
 import { Setup } from "./Setup.tsx";
-import { usePitState } from "./usePitState.ts";
+import { usePitState, type Live } from "./usePitState.ts";
 
 const SCREENS = [
-  { key: "1", name: "Match", coming: "Next match, queue status, rankings, schedule and the event stream", phase: 1 },
+  { key: "1", name: "Match", coming: "", phase: 1 },
   { key: "2", name: "Crew", coming: "Checklist, batteries, shifts and call to pit", phase: 2 },
   { key: "3", name: "Robot", coming: "CAN devices, readiness tiles and pit tests", phase: 3 },
   { key: "4", name: "Logs", coming: "Match reports, field replay and the 3D model", phase: 5 },
@@ -15,20 +17,33 @@ const SCREENS = [
 type Key = (typeof SCREENS)[number]["key"];
 
 export function App() {
-  const state = usePitState();
-  const [screen, setScreen] = useState<Key>("0");
+  const live = usePitState();
+  const { state } = live;
+  const [screen, setScreen] = useState<Key>("1");
+  const [view, setView] = useState<MatchView>("video");
   const [streamOn, setStreamOn] = useState(true);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey || (e.target as HTMLElement).matches?.("input, textarea, select")) return;
-      const hit = SCREENS.find((s) => s.key === e.key);
+      const key = e.key.toLowerCase();
+      const hit = SCREENS.find((s) => s.key === key);
+      const next = MATCH_VIEWS.find((v) => v.key === key);
       if (hit) setScreen(hit.key);
-      else if (e.key.toLowerCase() === "v") setStreamOn((on) => !on);
+      else if (key === "v") {
+        // From another view, V goes back to the video. On the video, it turns it on or off.
+        if (screen === "1" && view !== "video") setView("video");
+        else setStreamOn((on) => !on);
+      } else if (screen === "1" && key === "escape") setView("video");
+      else if (screen === "1" && next) {
+        // Otherwise the M that opens the map would be typed into its search box.
+        e.preventDefault();
+        setView((v) => (v === next.view ? "video" : next.view));
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [screen, view]);
 
   const current = SCREENS.find((s) => s.key === screen)!;
   return (
@@ -36,7 +51,8 @@ export function App() {
       <header className="pit-bar">
         <img src={logo} alt="" className="pit-logo" />
         <h1>Windup Pit</h1>
-        <StatusChips state={state} />
+        {state?.eventSource === "demo" && <strong className="pit-demo">DEMO: not a real event</strong>}
+        <Chips live={live} showNext={screen !== "1" || view === "bracket"} />
         <Clock />
       </header>
       <main className="pit-main">
@@ -47,6 +63,8 @@ export function App() {
           </div>
         ) : screen === "0" ? (
           <Setup state={state} streamOn={streamOn} />
+        ) : screen === "1" ? (
+          <MatchScreen state={state} event={live.event} view={view} streamOn={streamOn} />
         ) : (
           <div className="pit-message">
             <h2>{current.name}</h2>
@@ -61,9 +79,20 @@ export function App() {
             <kbd>{s.key}</kbd> {s.name}
           </button>
         ))}
-        <button type="button" className="pit-keys-end" onClick={() => setStreamOn((on) => !on)}>
-          <kbd>V</kbd> Video {streamOn ? "off" : "on"}
-        </button>
+        <span className="pit-keys-end">
+          {screen === "1" &&
+            MATCH_VIEWS.map((v) => (
+              <button key={v.key} type="button" aria-pressed={v.view === view} onClick={() => setView(v.view === view ? "video" : v.view)}>
+                <kbd>{v.key.toUpperCase()}</kbd> {v.name}
+              </button>
+            ))}
+          <button
+            type="button"
+            onClick={() => (screen === "1" && view !== "video" ? setView("video") : setStreamOn((on) => !on))}
+          >
+            <kbd>V</kbd> Video{screen === "1" && view !== "video" ? "" : streamOn ? " off" : " on"}
+          </button>
+        </span>
       </nav>
     </div>
   );
@@ -71,10 +100,12 @@ export function App() {
 
 const CHIPS: Check["id"][] = ["robot", "battery", "internet"];
 
-function StatusChips({ state }: { state: PitState | null }) {
+function Chips({ live, showNext }: { live: Live; showNext: boolean }) {
+  const { state } = live;
   const checks = state ? setupChecks(state).filter((c) => CHIPS.includes(c.id)) : [];
   return (
     <ul className="pit-chips">
+      {state && showNext && <NextChip live={live} state={state} />}
       {checks.map((c) => (
         <li key={c.id} className={`tone-${c.tone}`}>
           {/* "Battery 7" already says it's a battery. */}
@@ -82,6 +113,18 @@ function StatusChips({ state }: { state: PitState | null }) {
         </li>
       ))}
     </ul>
+  );
+}
+
+function NextChip({ live, state }: { live: Live; state: PitState }) {
+  const team = String(state.team);
+  const m = live.event && nextMatch(live.event, team);
+  if (!m) return null;
+  const c = countdown(m, state.eventNow);
+  return (
+    <li className={`side-${sideOf(m, team)}`}>
+      <strong>{matchName(m)}</strong> {c.label} {c.left !== null && <strong>{clockText(c.left)}</strong>}
+    </li>
   );
 }
 

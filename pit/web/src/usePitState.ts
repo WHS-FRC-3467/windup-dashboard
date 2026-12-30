@@ -1,17 +1,26 @@
 import { useEffect, useState } from "react";
+import type { EventData } from "../../shared/event.ts";
 import type { PitState } from "../../shared/state.ts";
 
 /** The server sends at least once a second, so this much silence means it has stopped. */
 const SILENT_MS = 4000;
 
-/** Live state from the pit server, or null when it isn't answering. Never returns old state. */
-export function usePitState(): PitState | null {
+export interface Live {
+  /** null when the pit server isn't answering. Never old state. */
+  state: PitState | null;
+  /** The event as last received. It carries its own time, so the screen can say how old it is. */
+  event: EventData | null;
+}
+
+export function usePitState(): Live {
   const [state, setState] = useState<PitState | null>(null);
+  const [event, setEvent] = useState<EventData | null>(null);
   useEffect(() => {
     let source: EventSource;
     let timer: number;
     const open = () => {
       source = new EventSource("/api/events");
+      source.addEventListener("event", (e) => setEvent(JSON.parse(e.data)));
       source.addEventListener("state", (e) => {
         setState(JSON.parse(e.data));
         arm();
@@ -32,5 +41,5 @@ export function usePitState(): PitState | null {
       source.close();
     };
   }, []);
-  return state;
+  return { state, event };
 }

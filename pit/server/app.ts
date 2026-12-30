@@ -26,8 +26,11 @@ export function createApp(store: PitStore, save: (c: Config) => void = saveConfi
 
   app.get("/api/state", (c) => c.json(store.snapshot()));
 
+  app.get("/api/event", (c) => c.json(store.event));
+
   app.get("/api/events", (c) =>
     streamSSE(c, async (stream) => {
+      let sentVersion = -1;
       let wake = () => {};
       const off = store.onChange(() => wake());
       stream.onAbort(() => {
@@ -43,6 +46,10 @@ export function createApp(store: PitStore, save: (c: Config) => void = saveConfi
             resolve();
           };
         });
+        if (sentVersion !== store.eventVersion) {
+          sentVersion = store.eventVersion;
+          await stream.writeSSE({ event: "event", data: JSON.stringify(store.event) });
+        }
         await stream.writeSSE({ event: "state", data: JSON.stringify(store.snapshot()) });
         await next;
       }

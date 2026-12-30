@@ -57,8 +57,14 @@ export interface NetworkState {
   internetInterface: string | null;
 }
 
+export type EventSource = "none" | "demo" | "live";
+
 export interface PitState {
   now: number;
+  /** The time to compare event times with. Differs from `now` only in the demo, which runs fast. */
+  eventNow: number;
+  /** Where event data comes from. "none" until the Nexus and Blue Alliance connections are added. */
+  eventSource: EventSource;
   team: number;
   robotHost: string;
   streamUrl: string;

@@ -1,0 +1,223 @@
+/**
+ * A made-up event for trying the screens: `npm run demo`. Team numbers, scores and pits are invented.
+ * `demoEvent(t)` is the whole event as it looks t milliseconds in, so any moment can be tested.
+ */
+import { BRACKET_8, type EventData, type Match, type Side } from "../shared/event.ts";
+
+const MIN = 60_000;
+const CYCLE = 8 * MIN;
+/** Before the start: queue call, then on deck. Then time on the field. */
+const QUEUE = 18 * MIN;
+const DECK = 7 * MIN;
+const PLAY = 3 * MIN;
+
+/** Same numbers every run. */
+const rand = (seed: number) => {
+  const x = Math.sin(seed * 9301 + 49297) * 233280;
+  return x - Math.floor(x);
+};
+
+interface Planned {
+  level: Match["level"];
+  number: number;
+  /** Published time and when it is really played, from the start of the event. */
+  scheduled: number;
+  start: number;
+  breakAfter: string | null;
+}
+
+const PRACTICE = 4;
+const QUALS = 30;
+const plan: Planned[] = [];
+{
+  let clock = 20 * MIN;
+  let late = 0;
+  const add = (level: Match["level"], number: number, breakAfter: string | null, breakLength = 0) => {
+    plan.push({ level, number, scheduled: clock, start: clock + late, breakAfter });
+    clock += CYCLE + breakLength;
+  };
+  for (let i = 1; i <= PRACTICE; i++) add("practice", i, i === PRACTICE ? "Opening ceremony" : null, i === PRACTICE ? 20 * MIN : 0);
+  for (let i = 1; i <= QUALS; i++) {
+    const lunch = i === 15;
+    const last = i === QUALS;
+    add("qual", i, lunch ? "Lunch" : last ? "Alliance selection" : null, lunch || last ? 45 * MIN : 0);
+    late = lunch ? 0 : late + (i % 3 === 0 ? 2 * MIN : 0);
+  }
+  late = 0;
+  for (const s of BRACKET_8) add("playoff", s.number, null);
+  for (let i = 1; i <= 3; i++) add("final", i, null, 4 * MIN);
+}
+/** Alliances appear partway through the selection break. */
+const SELECTED = plan.find((p) => p.level === "playoff")!.start - 25 * MIN;
+const at = (level: Match["level"], number: number) => plan.find((p) => p.level === level && p.number === number)!;
+export const DEMO_STARTS: Record<string, number> = {
+  practice: 0,
+  quals: at("qual", 1).start - 25 * MIN,
+  selection: at("qual", QUALS).start + PLAY,
+  playoffs: SELECTED + MIN,
+  finals: at("final", 1).start - 12 * MIN,
+};
+export const DEMO_LENGTH = plan.at(-1)!.start + 15 * MIN;
+
+function playoffWinners(redOf: (n: number) => number, record: (n: number, winner: Side) => void) {
+  for (const s of BRACKET_8) record(s.number, rand(s.number + redOf(s.number)) > 0.45 ? "red" : "blue");
+}
+
+export function demoEvent(t: number, startedAt: number, ourTeam: string): EventData {
+  const teams = [ourTeam, ...Array.from({ length: 29 }, (_, i) => String(9901 + i))];
+
+  // Everyone plays once in every 5 matches, in a different order each round.
+  const lineup = (level: string, n: number): [string[], string[]] => {
+    const round = Math.floor((n - 1) / 5);
+    const order = [...teams].sort((a, b) => rand(Number(a) * 7 + round * 31 + level.length) - rand(Number(b) * 7 + round * 31 + level.length));
+    const six = order.slice(((n - 1) % 5) * 6, ((n - 1) % 5) * 6 + 6);
+    return [six.slice(0, 3), six.slice(3)];
+  };
+  const score = (seed: number) => 60 + Math.floor(rand(seed) * 120);
+
+  // Rankings from the qualification matches played so far.
+  const points = new Map(teams.map((x) => [x, { rp: 0, w: 0, l: 0 }]));
+  const quals = plan.filter((p) => p.level === "qual");
+  const tally = (until: number) => {
+    for (const v of points.values()) Object.assign(v, { rp: 0, w: 0, l: 0 });
+    for (const p of quals) {
+      if (p.start + PLAY > until) continue;
+      const sides = lineup("qual", p.number);
+      const redWon = score(p.number) >= score(p.number + 500);
+      sides.forEach((side, i) =>
+        side.forEach((x) => {
+          const v = points.get(x)!;
+          const won = (i === 0) === redWon;
+          v.rp += won ? 4 : 1;
+          v[won ? "w" : "l"]++;
+        }),
+      );
+    }
+    return [...points].sort(([a, x], [b, y]) => y.rp / Math.max(1, y.w + y.l) - x.rp / Math.max(1, x.w + x.l) || Number(a) - Number(b));
+  };
+
+  const final = tally(Infinity).map(([x]) => x);
+  // The best eight lead, then 8 to 1 pick backwards. Our team always gets picked so there is something to watch.
+  const picks = final.slice(8);
+  const captains = final.slice(0, 8);
+  if (!captains.includes(ourTeam)) picks.unshift(...picks.splice(picks.indexOf(ourTeam), 1));
+  const alliances = captains.map((c, i) => [c, picks[i], picks[15 - i]]);
+
+  const seat = new Map<number, { red: number; blue: number }>();
+  const winners = new Map<number, Side>();
+  const resolve = (source: (typeof BRACKET_8)[number]["red"]): number => {
+    if ("seed" in source) return source.seed;
+    const n = "winner" in source ? source.winner : source.loser;
+    const side = "winner" in source ? winners.get(n)! : winners.get(n) === "red" ? "blue" : "red";
+    return seat.get(n)![side];
+  };
+  playoffWinners(
+    (n) => {
+      const s = BRACKET_8[n - 1];
+      seat.set(n, { red: resolve(s.red), blue: resolve(s.blue) });
+      return seat.get(n)!.red;
+    },
+    (n, w) => winners.set(n, w),
+  );
+  const finalists = { red: resolve({ winner: 11 }), blue: resolve({ winner: 13 }) };
+  const finalWinners: Side[] = ["red", "blue", "red"];
+
+  const played = (p: Planned) => t >= p.start + PLAY;
+  const slotKnown = (n: number) => {
+    const s = BRACKET_8[n - 1];
+    return [s.red, s.blue].every((x) => "seed" in x || played(at("playoff", "winner" in x ? x.winner : x.loser)));
+  };
+
+  const shown = plan.filter((p) => p.level === "practice" || p.level === "qual" || t >= SELECTED);
+  const firstOpen = shown.find((p) => !played(p));
+  const matches = shown.map((p, i): Match => {
+    let red: string[] = [];
+    let blue: string[] = [];
+    let winner: Side;
+    if (p.level === "playoff") {
+      const s = seat.get(p.number)!;
+      if (slotKnown(p.number)) [red, blue] = [alliances[s.red - 1], alliances[s.blue - 1]];
+      winner = winners.get(p.number)!;
+    } else if (p.level === "final") {
+      if (played(at("playoff", 13))) [red, blue] = [alliances[finalists.red - 1], alliances[finalists.blue - 1]];
+      winner = finalWinners[p.number - 1];
+    } else {
+      [red, blue] = lineup(p.level, p.number);
+      winner = score(p.number) >= score(p.number + 500) ? "red" : "blue";
+    }
+    const until = p.start - t;
+    // Queuing stops at a break, or where the teams aren't known yet, like at a real event.
+    const blocked = shown.slice(0, i).some((q) => !played(q) && q.breakAfter) || red.length === 0;
+    const status: Match["status"] = played(p)
+      ? "done"
+      : until <= 0
+        ? "field"
+        : blocked
+          ? "scheduled"
+          : until <= DECK && shown[i - 1] !== undefined && (firstOpen === p || firstOpen === shown[i - 1])
+            ? "deck"
+            : until <= QUEUE
+              ? "queuing"
+              : until <= QUEUE + 2 * CYCLE
+                ? "soon"
+                : "scheduled";
+    const done = status === "done" && p.level !== "practice";
+    const base = p.level === "qual" ? p.number : p.number + (p.level === "final" ? 900 : 800);
+    const [hi, lo] = [Math.max(score(base), score(base + 500)) + 1, Math.min(score(base), score(base + 500))];
+    const published = p.level === "practice" || p.level === "qual";
+    return {
+      id: `${{ practice: "pm", qual: "qm", playoff: "sf", final: "f" }[p.level]}${p.number}`,
+      level: p.level,
+      number: p.number,
+      red,
+      blue,
+      status,
+      scheduledAt: published ? startedAt + p.scheduled : null,
+      queueAt: startedAt + p.start - QUEUE,
+      startAt: startedAt + p.start,
+      redScore: done ? (winner === "red" ? hi : lo) : null,
+      blueScore: done ? (winner === "blue" ? hi : lo) : null,
+      winner: done ? winner : null,
+      breakAfter: p.breakAfter,
+    };
+  });
+
+  // Three rows of ten pits, with the event areas on the right.
+  const pitTeams = [...teams].sort((a, b) => Number(a) - Number(b));
+  const pits = pitTeams.map((_, i) => ({
+    address: `${"ABC"[Math.floor(i / 10)]}${(i % 10) + 1}`,
+    x: 20 + (i % 10) * 70,
+    y: 30 + Math.floor(i / 10) * 130,
+    w: 64,
+    h: 64,
+  }));
+  const say = (minutes: number, kind: "announcement" | "parts", who: string | null, text: string) => ({
+    id: `m${minutes}`, kind, team: who, text, at: startedAt + minutes * MIN,
+  });
+  const ranked = tally(t);
+  return {
+    key: "demo",
+    name: "Demo event",
+    asOf: startedAt + t,
+    matches,
+    rankings: ranked[0][1].rp === 0 ? [] : ranked.map(([x, v], i) => ({ rank: i + 1, team: x, record: `${v.w}-${v.l}-0`, rp: v.rp / Math.max(1, v.w + v.l) })),
+    alliances: t >= SELECTED ? alliances : [],
+    messages: [
+      say(5, "announcement", null, "Drivers' meeting at the field in 10 minutes"),
+      say(70, "parts", "9907", "Needs a 10-32 tap"),
+      say(120, "parts", "9921", "Looking for a spare radio power cable"),
+      say(190, "announcement", null, "Lunch is in the cafeteria"),
+    ].filter((m) => m.at <= startedAt + t).reverse(),
+    pits: Object.fromEntries(pitTeams.map((x, i) => [x, pits[i].address])),
+    map: {
+      width: 920,
+      height: 390,
+      pits,
+      areas: [
+        { label: "Practice field", x: 740, y: 30, w: 160, h: 130 },
+        { label: "Inspection", x: 740, y: 180, w: 160, h: 80 },
+        { label: "Pit admin", x: 740, y: 280, w: 160, h: 80 },
+      ],
+    },
+  };
+}

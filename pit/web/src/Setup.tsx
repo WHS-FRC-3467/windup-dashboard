@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { setupChecks, type PitState, type Tone } from "../../shared/state.ts";
-import { embedUrl } from "../../shared/stream.ts";
+import { Stream } from "./Stream.tsx";
 
 const WORD: Record<Tone, string> = { good: "OK", bad: "Fix", off: "–" };
 
@@ -25,21 +25,6 @@ export function Setup({ state, streamOn }: { state: PitState; streamOn: boolean 
         ))}
       </ul>
     </div>
-  );
-}
-
-function Stream({ url, on }: { url: string; on: boolean }) {
-  const src = embedUrl(url, window.location.hostname);
-  if (!on) return <div className="stream-box">Video is off. Press V to turn it on.</div>;
-  if (!src) return <div className="stream-box">Paste a stream link below to test the video.</div>;
-  return (
-    <iframe
-      className="stream-box"
-      src={src}
-      title="Event stream"
-      allow="autoplay; encrypted-media; fullscreen"
-      referrerPolicy="strict-origin-when-cross-origin"
-    />
   );
 }
 

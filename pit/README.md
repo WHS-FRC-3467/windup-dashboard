@@ -1,8 +1,10 @@
 # Windup Pit
 
 The pit half of Windup Dashboard. It runs on the pit Mac mini, shows on the TV and reads the robot
-over Ethernet. This is **phase 0**: a Setup screen that proves the robot, internet and stream work
-together. The other screens are placeholders.
+over Ethernet. Working now: the Setup screen (phase 0) and the Match screen (phase 1).
+
+**The Match screen has no live data yet.** It needs the Nexus and Blue Alliance connections, which need API
+keys. Until then, try it with the demo event below. Crew, Robot, Logs and Gear are placeholders.
 
 It never controls the robot. It only reads, and it stops reading when the robot is on the field.
 
@@ -57,9 +59,12 @@ wasn't read, but the network test can still pass.
 
 | Key | Does |
 |---|---|
-| 1 to 5 | Match, Crew, Robot, Logs, Gear (placeholders for now) |
+| 1 to 5 | Match, Crew, Robot, Logs, Gear |
 | 0 | Setup |
-| V | Video on or off |
+| V | Video on or off. From another Match view, goes back to the video |
+| B, R, S, M | On the Match screen: bracket, rankings, schedule, pit map. The same key again goes back |
+
+On the pit map, type a team number to find its pit, then press Enter or Esc to use the keys again.
 
 ## Commands
 
@@ -71,6 +76,17 @@ wasn't read, but the network test can still pass.
 
 Settings and logs are in `~/Library/Application Support/Windup Pit`. To use another robot address or
 team, edit `config.json` there (`robotHost`, `team`) and run `npm run mac:install` again.
+
+## Demo event
+
+`npm run demo` runs a made-up event on the Match screen, 20 times faster than real life. A yellow DEMO label stays on
+the screen, and nothing is saved. Stop the installed copy first (`npm run mac:uninstall`), because both use the same port.
+
+```bash
+npm ci && npm run build
+npm run demo                                   # from the first qualification match
+npm run demo -- --from playoffs --speed 60     # or practice, quals, selection, finals
+```
 
 ## Try it without a robot
 
@@ -92,6 +108,8 @@ in `robot/`, `.venv/bin/python -m pytest`.
 | `server/` | Pit server (Hono). Only this computer can reach it |
 | `shared/` | Data formats and status rules used by the server, the TV and the tests |
 | `web/` | TV screens (React), using the dashboard's theme |
+| `shared/event.ts` | One event in our own shape, plus the match, countdown and bracket rules |
+| `server/db.ts` | Local storage (SQLite, `pit.db` in the settings folder). Keeps the last event data for a day |
 | `robot/` | Robot link (Python). Reads NetworkTables ports 5810 (robot code) and 6810 (SystemCore) |
 | `scripts/` | Mac installer and network test |
 
@@ -100,3 +118,14 @@ in `robot/`, `.venv/bin/python -m pytest`.
 `robot/windup_robot/nt4.py`, the control word layouts and the SystemCore topic names come from
 [HOTWire](https://github.com/HOTprogramming/HOTWire) by FRC Team 67, under the MIT license
 ([robot/LICENSE-HOTWire](robot/LICENSE-HOTWire)).
+
+## Adding the Nexus and Blue Alliance connections
+
+Each one should turn its data into `EventData` (`shared/event.ts`), then call `store.setEvent(event)` and
+`db.saveEvent(event)`, and set `store.eventSource = "live"`. Nothing else needs to change. Things to know about Nexus,
+recorded by [PitFUSION](https://github.com/mpking828/PitFUSION/blob/main/CLAUDE.md) at real events:
+
+- Played matches stay "On field" forever. Only the last one is really there; mark the others `done`.
+- A queue estimate that has passed is replaced with the current time. Send `queueAt` only when it is a real estimate.
+- Team order within an alliance isn't reliable, so don't show driver stations from it.
+- Teams can be missing from playoff matches until they are decided.

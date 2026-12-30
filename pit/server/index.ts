@@ -1,11 +1,41 @@
 import { serve } from "@hono/node-server";
+import { parseArgs } from "node:util";
 import { createApp } from "./app.ts";
 import { loadConfig } from "./config.ts";
+import { PitDb } from "./db.ts";
+import { DEMO_LENGTH, DEMO_STARTS, demoEvent } from "./demo.ts";
 import { checkInternet } from "./internet.ts";
 import { readNetwork } from "./network.ts";
 import { PitStore } from "./store.ts";
 
 const store = new PitStore(loadConfig());
+
+const { values: args } = parseArgs({
+  options: { demo: { type: "boolean" }, from: { type: "string", default: "quals" }, speed: { type: "string", default: "20" } },
+});
+if (args.demo) {
+  // The demo never touches saved data.
+  const from = DEMO_STARTS[args.from];
+  const speed = Number(args.speed);
+  if (from === undefined || !(speed > 0 && speed <= 600)) {
+    console.error(`Use --from ${Object.keys(DEMO_STARTS).join("|")} and --speed 1 to 600`);
+    process.exit(2);
+  }
+  const began = Date.now();
+  const elapsed = () => Math.min(from + (Date.now() - began) * speed, DEMO_LENGTH);
+  // The event's own clock starts at the real time and runs `speed` times as fast.
+  const startedAt = began - from;
+  store.eventSource = "demo";
+  store.eventClock = () => startedAt + elapsed();
+  const tick = () => store.setEvent(demoEvent(elapsed(), startedAt, String(store.config.team)));
+  tick();
+  setInterval(tick, 1000);
+  console.log(`Demo event at ${speed} times normal speed, from ${args.from}`);
+} else {
+  // Until the Nexus and Blue Alliance connections are added, nothing writes new event data.
+  const saved = new PitDb().loadEvent();
+  if (saved) store.setEvent(saved);
+}
 
 /** Runs `job` forever, waiting between runs. One failure is logged and never stops the next run. */
 async function every(ms: number, job: () => Promise<void>): Promise<never> {

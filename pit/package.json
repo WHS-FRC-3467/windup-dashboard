@@ -1,6 +1,6 @@
 {
   "name": "windup-pit",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "license": "MIT",
   "description": "Windup Pit: the pit half of Windup Dashboard. Runs on the pit Mac mini and shows on the TV.",
@@ -9,7 +9,8 @@
     "node": ">=22.18"
   },
   "scripts": {
-    "start": "node server/index.ts",
+    "start": "node --disable-warning=ExperimentalWarning server/index.ts",
+    "demo": "node --disable-warning=ExperimentalWarning server/index.ts --demo",
     "build": "vite build --config web/vite.config.ts",
     "dev:web": "vite --config web/vite.config.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",

@@ -1,4 +1,5 @@
-import type { InternetState, NetworkState, PitState, RobotReport } from "../shared/state.ts";
+import type { EventData } from "../shared/event.ts";
+import type { EventSource, InternetState, NetworkState, PitState, RobotReport } from "../shared/state.ts";
 import { robotAddress, type Config } from "./config.ts";
 
 /** Without a report from the robot link for this long, its data is no longer live. */
@@ -9,6 +10,11 @@ export class PitStore {
   config: Config;
   internet: InternetState = { online: null, targets: [], checkedAt: null, lastOnlineAt: null };
   network: NetworkState = { robotInterface: null, robotSideAddress: null, internetInterface: null };
+  event: EventData | null = null;
+  /** Goes up whenever the event changes, so the TV is only sent it when it is new. */
+  eventVersion = 0;
+  eventSource: EventSource = "none";
+  eventClock: () => number;
   private report: RobotReport | null = null;
   private reportAt = -Infinity;
   private robotLastSeenAt: number | null = null;
@@ -18,6 +24,13 @@ export class PitStore {
   constructor(config: Config, clock: () => number = Date.now) {
     this.config = config;
     this.clock = clock;
+    this.eventClock = clock;
+  }
+
+  setEvent(event: EventData | null): void {
+    this.event = event;
+    this.eventVersion++;
+    this.changed();
   }
 
   setReport(report: RobotReport): void {
@@ -42,6 +55,8 @@ export class PitStore {
     const r = linkRunning ? this.report : null;
     return {
       now,
+      eventNow: this.eventClock(),
+      eventSource: this.eventSource,
       team: this.config.team,
       robotHost: this.config.robotHost ?? robotAddress(this.config.team),
       streamUrl: this.config.streamUrl,
