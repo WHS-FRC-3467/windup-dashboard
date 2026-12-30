@@ -29,11 +29,11 @@ def system_control(enabled=False, fms=False) -> bytes:
     return bytes([5 << 3, word])
 
 
-def code_values(**state) -> dict:
+def code_values(battery="Battery 7", **state) -> dict:
     out = "/AdvantageKit/RealOutputs"
     return {
         "/DriverStation/ControlWord": control_word(**state),
-        f"{out}/Battery/BatteryName": "Battery 7",
+        f"{out}/Battery/BatteryName": battery,
         f"{out}/Battery/RestingVoltageVolts": 12.9,
         f"{out}/Battery/MinVoltageVolts": float("nan"),
         f"{out}/Battery/EnabledSeconds": 0.0,
@@ -109,10 +109,11 @@ if __name__ == "__main__":
     parser.add_argument("--fms", action="store_true")
     parser.add_argument("--enabled", action="store_true")
     parser.add_argument("--no-code", action="store_true", help="only SystemCore answers")
+    parser.add_argument("--battery", default="Battery 7", help="the name on the battery's tag")
     args = parser.parse_args()
     state = {"enabled": args.enabled, "fms": args.fms}
     if not args.no_code:
-        FakeServer(code_values(**state), 5810)
+        FakeServer(code_values(args.battery, **state), 5810)
     FakeServer(system_values(**state), 6810)
     print("Fake robot running on 127.0.0.1. Press Ctrl+C to stop.")
     try:

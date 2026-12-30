@@ -2,16 +2,19 @@ import { useEffect, useState } from "react";
 import logo from "../../../dashboard/public/logo.png";
 import { clockText, countdown, matchName, nextMatch, sideOf } from "../../shared/event.ts";
 import { setupChecks, type Check, type PitState } from "../../shared/state.ts";
+import { progress } from "../../shared/crew.ts";
+import { CrewScreen } from "./CrewScreen.tsx";
+import { GearScreen } from "./Gear.tsx";
 import { MATCH_VIEWS, MatchScreen, type MatchView } from "./Match.tsx";
 import { Setup } from "./Setup.tsx";
 import { usePitState, type Live } from "./usePitState.ts";
 
 const SCREENS = [
   { key: "1", name: "Match", coming: "", phase: 1 },
-  { key: "2", name: "Crew", coming: "Checklist, batteries, shifts and call to pit", phase: 2 },
+  { key: "2", name: "Crew", coming: "", phase: 2 },
   { key: "3", name: "Robot", coming: "CAN devices, readiness tiles and pit tests", phase: 3 },
   { key: "4", name: "Logs", coming: "Match reports, field replay and the 3D model", phase: 5 },
-  { key: "5", name: "Gear", coming: "Packing and borrowed tools", phase: 2 },
+  { key: "5", name: "Gear", coming: "", phase: 2 },
   { key: "0", name: "Setup", coming: "", phase: 0 },
 ] as const;
 type Key = (typeof SCREENS)[number]["key"];
@@ -29,8 +32,11 @@ export function App() {
       const key = e.key.toLowerCase();
       const hit = SCREENS.find((s) => s.key === key);
       const next = MATCH_VIEWS.find((v) => v.key === key);
-      if (hit) setScreen(hit.key);
-      else if (key === "v") {
+      if (hit) {
+        // Otherwise the 5 that opens Gear would be typed into its team box.
+        e.preventDefault();
+        setScreen(hit.key);
+      } else if (key === "v") {
         // From another view, V goes back to the video. On the video, it turns it on or off.
         if (screen === "1" && view !== "video") setView("video");
         else setStreamOn((on) => !on);
@@ -45,13 +51,14 @@ export function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [screen, view]);
 
+  const needed = live.crew?.loans.filter((l) => l.status === "needed").length ?? 0;
   const current = SCREENS.find((s) => s.key === screen)!;
   return (
     <div className="pit">
       <header className="pit-bar">
         <img src={logo} alt="" className="pit-logo" />
         <h1>Windup Pit</h1>
-        {state?.eventSource === "demo" && <strong className="pit-demo">DEMO: not a real event</strong>}
+        {state?.eventSource === "demo" && <strong className="pit-demo">DEMO EVENT</strong>}
         <Chips live={live} showNext={screen !== "1" || view === "bracket"} />
         <Clock />
       </header>
@@ -65,6 +72,10 @@ export function App() {
           <Setup state={state} streamOn={streamOn} />
         ) : screen === "1" ? (
           <MatchScreen state={state} event={live.event} view={view} streamOn={streamOn} />
+        ) : screen === "2" && live.crew ? (
+          <CrewScreen state={state} crew={live.crew} />
+        ) : screen === "5" && live.crew ? (
+          <GearScreen state={state} crew={live.crew} event={live.event} />
         ) : (
           <div className="pit-message">
             <h2>{current.name}</h2>
@@ -77,6 +88,7 @@ export function App() {
         {SCREENS.map((s) => (
           <button key={s.key} type="button" aria-current={s.key === screen ? "page" : undefined} onClick={() => setScreen(s.key)}>
             <kbd>{s.key}</kbd> {s.name}
+            {s.key === "5" && needed > 0 && <b className="pit-badge">{needed} needed back</b>}
           </button>
         ))}
         <span className="pit-keys-end">
@@ -102,10 +114,16 @@ const CHIPS: Check["id"][] = ["robot", "battery", "internet"];
 
 function Chips({ live, showNext }: { live: Live; showNext: boolean }) {
   const { state } = live;
+  const ticks = live.crew && progress(live.crew.checklist, live.crew.run);
   const checks = state ? setupChecks(state).filter((c) => CHIPS.includes(c.id)) : [];
   return (
     <ul className="pit-chips">
       {state && showNext && <NextChip live={live} state={state} />}
+      {state && ticks && (
+        <li className={ticks.done === ticks.total ? "tone-good" : "tone-off"}>
+          <span>Checklist</span> <strong>{ticks.done === ticks.total ? "Ready" : `${ticks.done}/${ticks.total}`}</strong>
+        </li>
+      )}
       {checks.map((c) => (
         <li key={c.id} className={`tone-${c.tone}`}>
           {/* "Battery 7" already says it's a battery. */}

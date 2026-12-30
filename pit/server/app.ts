@@ -7,12 +7,14 @@ import { z } from "zod";
 import { robotReportSchema } from "../shared/state.ts";
 import { embedUrl } from "../shared/stream.ts";
 import { saveConfig, type Config } from "./config.ts";
+import type { Crew } from "./crew.ts";
+import { crewApi } from "./crewApi.ts";
 import type { PitStore } from "./store.ts";
 
 const dist = relative(process.cwd(), fileURLToPath(new URL("../web/dist", import.meta.url))) || ".";
 const LOCAL = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
-export function createApp(store: PitStore, save: (c: Config) => void = saveConfig) {
+export function createApp(store: PitStore, crew: Crew, save: (c: Config) => void = saveConfig) {
   const app = new Hono();
 
   // The server only listens on this computer. Checking the host as well stops a web page open in
@@ -31,6 +33,7 @@ export function createApp(store: PitStore, save: (c: Config) => void = saveConfi
   app.get("/api/events", (c) =>
     streamSSE(c, async (stream) => {
       let sentVersion = -1;
+      let sentCrew = -1;
       let wake = () => {};
       const off = store.onChange(() => wake());
       stream.onAbort(() => {
@@ -50,6 +53,10 @@ export function createApp(store: PitStore, save: (c: Config) => void = saveConfi
           sentVersion = store.eventVersion;
           await stream.writeSSE({ event: "event", data: JSON.stringify(store.event) });
         }
+        if (sentCrew !== crew.version) {
+          sentCrew = crew.version;
+          await stream.writeSSE({ event: "crew", data: JSON.stringify(crew.snapshot()) });
+        }
         await stream.writeSSE({ event: "state", data: JSON.stringify(store.snapshot()) });
         await next;
       }
@@ -60,6 +67,7 @@ export function createApp(store: PitStore, save: (c: Config) => void = saveConfi
     const parsed = robotReportSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: z.prettifyError(parsed.error) }, 400);
     store.setReport(parsed.data);
+    crew.onReport(parsed.data);
     return c.json({ ok: true });
   });
 
@@ -74,6 +82,8 @@ export function createApp(store: PitStore, save: (c: Config) => void = saveConfi
     store.changed();
     return c.json({ ok: true });
   });
+
+  app.route("/api/crew", crewApi(crew));
 
   app.all("/api/*", (c) => c.json({ error: "Not found" }, 404));
   app.use("*", serveStatic({ root: dist }));

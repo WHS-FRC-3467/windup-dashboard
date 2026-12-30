@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import type { CrewState } from "../../shared/crew.ts";
 import type { EventData } from "../../shared/event.ts";
 import type { PitState } from "../../shared/state.ts";
 
@@ -10,17 +11,21 @@ export interface Live {
   state: PitState | null;
   /** The event as last received. It carries its own time, so the screen can say how old it is. */
   event: EventData | null;
+  /** Checklist, batteries and borrowed tools. */
+  crew: CrewState | null;
 }
 
 export function usePitState(): Live {
   const [state, setState] = useState<PitState | null>(null);
   const [event, setEvent] = useState<EventData | null>(null);
+  const [crew, setCrew] = useState<CrewState | null>(null);
   useEffect(() => {
     let source: EventSource;
     let timer: number;
     const open = () => {
       source = new EventSource("/api/events");
       source.addEventListener("event", (e) => setEvent(JSON.parse(e.data)));
+      source.addEventListener("crew", (e) => setCrew(JSON.parse(e.data)));
       source.addEventListener("state", (e) => {
         setState(JSON.parse(e.data));
         arm();
@@ -41,5 +46,5 @@ export function usePitState(): Live {
       source.close();
     };
   }, []);
-  return { state, event };
+  return { state, event, crew };
 }

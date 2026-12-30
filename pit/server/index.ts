@@ -2,8 +2,9 @@ import { serve } from "@hono/node-server";
 import { parseArgs } from "node:util";
 import { createApp } from "./app.ts";
 import { loadConfig } from "./config.ts";
+import { Crew } from "./crew.ts";
 import { PitDb } from "./db.ts";
-import { DEMO_LENGTH, DEMO_STARTS, demoEvent } from "./demo.ts";
+import { DEMO_LENGTH, DEMO_STARTS, addDemoCrew, demoEvent } from "./demo.ts";
 import { checkInternet } from "./internet.ts";
 import { readNetwork } from "./network.ts";
 import { PitStore } from "./store.ts";
@@ -13,8 +14,9 @@ const store = new PitStore(loadConfig());
 const { values: args } = parseArgs({
   options: { demo: { type: "boolean" }, from: { type: "string", default: "quals" }, speed: { type: "string", default: "20" } },
 });
+// The demo keeps everything in memory, so it can never touch real records.
+const db = new PitDb(args.demo ? ":memory:" : undefined);
 if (args.demo) {
-  // The demo never touches saved data.
   const from = DEMO_STARTS[args.from];
   const speed = Number(args.speed);
   if (from === undefined || !(speed > 0 && speed <= 600)) {
@@ -33,9 +35,12 @@ if (args.demo) {
   console.log(`Demo event at ${speed} times normal speed, from ${args.from}`);
 } else {
   // Until the Nexus and Blue Alliance connections are added, nothing writes new event data.
-  const saved = new PitDb().loadEvent();
+  const saved = db.loadEvent();
   if (saved) store.setEvent(saved);
 }
+
+const crew = new Crew(db.db, store);
+if (args.demo) addDemoCrew(db.db, crew);
 
 /** Runs `job` forever, waiting between runs. One failure is logged and never stops the next run. */
 async function every(ms: number, job: () => Promise<void>): Promise<never> {
@@ -45,7 +50,7 @@ async function every(ms: number, job: () => Promise<void>): Promise<never> {
   }
 }
 
-const server = serve({ fetch: createApp(store).fetch, hostname: "127.0.0.1", port: store.config.port }, (info) =>
+const server = serve({ fetch: createApp(store, crew).fetch, hostname: "127.0.0.1", port: store.config.port }, (info) =>
   console.log(`Windup Pit is at http://localhost:${info.port}`),
 );
 server.on("error", (e: NodeJS.ErrnoException) => {

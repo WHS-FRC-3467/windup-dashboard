@@ -1,10 +1,10 @@
 # Windup Pit
 
 The pit half of Windup Dashboard. It runs on the pit Mac mini, shows on the TV and reads the robot
-over Ethernet. Working now: the Setup screen (phase 0) and the Match screen (phase 1).
+over Ethernet. Working now: Setup (phase 0), Match (phase 1), and Crew and Gear (phase 2).
 
 **The Match screen has no live data yet.** It needs the Nexus and Blue Alliance connections, which need API
-keys. Until then, try it with the demo event below. Crew, Robot, Logs and Gear are placeholders.
+keys. Until then, try it with the demo event below. Robot and Logs are placeholders.
 
 It never controls the robot. It only reads, and it stops reading when the robot is on the field.
 
@@ -64,6 +64,8 @@ wasn't read, but the network test can still pass.
 | V | Video on or off. From another Match view, goes back to the video |
 | B, R, S, M | On the Match screen: bracket, rankings, schedule, pit map. The same key again goes back |
 
+| Up, Down, Space | On Crew and Gear: move through a list and press the button |
+
 On the pit map, type a team number to find its pit, then press Enter or Esc to use the keys again.
 
 ## Commands
@@ -77,10 +79,30 @@ On the pit map, type a team number to find its pit, then press Enter or Esc to u
 Settings and logs are in `~/Library/Application Support/Windup Pit`. To use another robot address or
 team, edit `config.json` there (`robotHost`, `team`) and run `npm run mac:install` again.
 
+## Crew screen
+
+**Checklist.** Every match starts with a blank list, and the old one stays in the records. With no match coming up it
+says "Practice"; use **Start over** for a new one. **Edit list** changes the items for every match.
+
+**Batteries.** When the robot reads a new battery's tag, that battery is marked in the robot and the old one is marked
+"Needs charging". The only thing to press is **On charger**. If the tag reader isn't working, use **In robot**.
+
+- **Use next** picks a charging battery: weak ones last, then the longest on the charger (up to 2 hours), then the one
+  that held its voltage best, then the least used.
+- A battery counts as weak if it started below 12.3 V last time, or its lowest voltage averaged under 7.5 V over its last
+  3 matches. These are our own starting limits, at the top of `shared/crew.ts`. Adjust them to your batteries.
+- A match counts when the robot is plugged in afterward without being turned off. If it was turned off first, that match's
+  numbers are only in the robot's own history file, which Windup Pit doesn't read yet.
+
+## Gear screen
+
+Type the team, what they borrowed and how many, then press Enter. **Need it back** moves an item to the top and shows a count
+at the bottom of every screen. **Returned** moves it to the returned list, where **Undo** brings it back. The latest 10 returns are shown.
+
 ## Demo event
 
 `npm run demo` runs a made-up event on the Match screen, 20 times faster than real life. A yellow DEMO label stays on
-the screen, and nothing is saved. Stop the installed copy first (`npm run mac:uninstall`), because both use the same port.
+the screen, and nothing is saved. Batteries and borrowed tools are made up too. Stop the installed copy first (`npm run mac:uninstall`), because both use the same port.
 
 ```bash
 npm ci && npm run build
@@ -94,7 +116,7 @@ npm run demo -- --from playoffs --speed 60     # or practice, quals, selection, 
 npm ci && npm run build
 python3 -m venv robot/.venv && robot/.venv/bin/pip install -r robot/requirements-dev.txt
 npm start                                                        # terminal 1
-(cd robot && .venv/bin/python tests/fake_robot.py)               # terminal 2 (--fms, --enabled, --no-code)
+(cd robot && .venv/bin/python tests/fake_robot.py)               # terminal 2 (--battery "Battery 8", --fms, --enabled, --no-code)
 (cd robot && .venv/bin/python -m windup_robot --robot 127.0.0.1) # terminal 3
 ```
 
@@ -109,6 +131,7 @@ in `robot/`, `.venv/bin/python -m pytest`.
 | `shared/` | Data formats and status rules used by the server, the TV and the tests |
 | `web/` | TV screens (React), using the dashboard's theme |
 | `shared/event.ts` | One event in our own shape, plus the match, countdown and bracket rules |
+| `server/crew.ts` | Checklist, batteries and borrowed tools. The rules are in `shared/crew.ts` |
 | `server/db.ts` | Local storage (SQLite, `pit.db` in the settings folder). Keeps the last event data for a day |
 | `robot/` | Robot link (Python). Reads NetworkTables ports 5810 (robot code) and 6810 (SystemCore) |
 | `scripts/` | Mac installer and network test |

@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createApp } from "../server/app.ts";
+import { Crew } from "../server/crew.ts";
 import { KEEP_EVENT_MS, PitDb } from "../server/db.ts";
 import { DEMO_LENGTH, DEMO_STARTS, demoEvent } from "../server/demo.ts";
 import { PitStore } from "../server/store.ts";
@@ -156,7 +157,7 @@ describe("storage", () => {
 it("sends the event once, then only state, until the event changes", async () => {
   const store = new PitStore({ team: 3467, port: 3467, streamUrl: "" });
   store.setEvent(event([match()]));
-  const res = await createApp(store, () => {}).request("http://localhost/api/events");
+  const res = await createApp(store, new Crew(new PitDb(":memory:").db, store), () => {}).request("http://localhost/api/events");
   const reader = res.body!.getReader();
   let text = "";
   const until = async (done: () => boolean) => {

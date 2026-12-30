@@ -2,6 +2,8 @@
  * A made-up event for trying the screens: `npm run demo`. Team numbers, scores and pits are invented.
  * `demoEvent(t)` is the whole event as it looks t milliseconds in, so any moment can be tested.
  */
+import type { DatabaseSync } from "node:sqlite";
+import type { Crew } from "./crew.ts";
 import { BRACKET_8, type EventData, type Match, type Side } from "../shared/event.ts";
 
 const MIN = 60_000;
@@ -220,4 +222,29 @@ export function demoEvent(t: number, startedAt: number, ourTeam: string): EventD
       ],
     },
   };
+}
+
+/** Made-up batteries and loans, so the Crew and Gear screens have something to show. */
+export function addDemoCrew(db: DatabaseSync, crew: Crew): void {
+  const now = Date.now();
+  const battery = db.prepare("INSERT INTO batteries (name, status, since) VALUES (?, ?, ?)");
+  const use = db.prepare(
+    "INSERT INTO battery_uses (battery, used_for, started_at, ended_at, resting_volts, min_volts, enabled_before) VALUES (?, ?, ?, ?, ?, ?, 160)",
+  );
+  const rows: [string, string, number, number, number][] = [
+    ["Battery 1", "charging", 130, 12.9, 9.1],
+    ["Battery 2", "charging", 95, 12.8, 8.8],
+    ["Battery 3", "charging", 40, 13, 9.4],
+    ["Battery 4", "empty", 12, 12.8, 8.9],
+    ["Battery 5", "charging", 150, 12.1, 7.2],
+    ["Battery 6", "charging", 5, 12.9, 9],
+  ];
+  for (const [name, status, minutes, resting, low] of rows) {
+    battery.run(name, status, now - minutes * MIN);
+    use.run(name, "Practice 1", now - (minutes + 30) * MIN, now - minutes * MIN, resting, low);
+  }
+  crew.moveBattery("Battery 6", "robot");
+  crew.addLoan({ team: "9907", item: "10-32 tap", qty: 1 });
+  crew.addLoan({ team: "9921", item: "Zip ties", qty: 20 });
+  crew.setLoan(1, "needed");
 }

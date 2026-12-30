@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { createApp } from "../server/app.ts";
 import { robotAddress } from "../server/config.ts";
+import { Crew } from "../server/crew.ts";
+import { PitDb } from "../server/db.ts";
 import { checkInternet } from "../server/internet.ts";
 import { findRobotSide, parseDefaultRoute } from "../server/network.ts";
 import { LINK_TIMEOUT_MS, PitStore } from "../server/store.ts";
@@ -24,7 +26,7 @@ function setup() {
   let now = 1_000_000;
   const store = new PitStore({ team: 3467, port: 3467, streamUrl: "" }, () => now);
   const saved: unknown[] = [];
-  const app = createApp(store, (c) => saved.push(c));
+  const app = createApp(store, new Crew(new PitDb(":memory:").db, store), (c) => saved.push(c));
   const check = (id: Check["id"]) => setupChecks(store.snapshot()).find((c) => c.id === id)!;
   return { store, app, saved, check, wait: (ms: number) => (now += ms) };
 }

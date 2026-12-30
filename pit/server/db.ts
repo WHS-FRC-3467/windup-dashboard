@@ -1,4 +1,4 @@
-/** Pit data kept on this computer, in one SQLite file. Phase 2 adds the checklist and batteries here. */
+/** Pit data kept on this computer, in one SQLite file. crew.ts reads and writes the checklist, battery and loan tables. */
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -6,13 +6,30 @@ import { eventSchema, type EventData } from "../shared/event.ts";
 import { pitHome } from "./config.ts";
 
 /** Each entry moves the file forward one version. Add to the end; never edit one that has shipped. */
-const MIGRATIONS = [`CREATE TABLE event_copy (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL, saved_at INTEGER NOT NULL)`];
+const MIGRATIONS = [
+  `CREATE TABLE event_copy (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL, saved_at INTEGER NOT NULL)`,
+  `CREATE TABLE settings (name TEXT PRIMARY KEY, value TEXT NOT NULL);
+   CREATE TABLE checklist_runs (id INTEGER PRIMARY KEY, match_key TEXT NOT NULL, label TEXT NOT NULL, started_at INTEGER NOT NULL);
+   CREATE INDEX checklist_runs_match ON checklist_runs (match_key);
+   CREATE TABLE checklist_ticks (
+     run_id INTEGER NOT NULL REFERENCES checklist_runs (id), item TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (run_id, item));
+   CREATE TABLE batteries (name TEXT PRIMARY KEY, status TEXT NOT NULL, since INTEGER NOT NULL);
+   CREATE TABLE battery_uses (
+     id INTEGER PRIMARY KEY, battery TEXT NOT NULL REFERENCES batteries (name), used_for TEXT,
+     started_at INTEGER NOT NULL, ended_at INTEGER, resting_volts REAL, min_volts REAL,
+     enabled_before REAL NOT NULL DEFAULT 0, enabled_boot REAL NOT NULL DEFAULT 0,
+     energy_before REAL NOT NULL DEFAULT 0, energy_boot REAL NOT NULL DEFAULT 0);
+   CREATE INDEX battery_uses_battery ON battery_uses (battery);
+   CREATE TABLE loans (
+     id INTEGER PRIMARY KEY, team TEXT NOT NULL, item TEXT NOT NULL, qty INTEGER NOT NULL,
+     status TEXT NOT NULL, borrowed_at INTEGER NOT NULL, returned_at INTEGER)`,
+];
 
 /** Yesterday's data helps on the second morning of an event. Last week's would be wrong. */
 export const KEEP_EVENT_MS = 24 * 3600_000;
 
 export class PitDb {
-  private db: DatabaseSync;
+  readonly db: DatabaseSync;
 
   constructor(path?: string) {
     if (!path) mkdirSync(pitHome(), { recursive: true });
