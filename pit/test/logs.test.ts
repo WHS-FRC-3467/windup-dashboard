@@ -9,72 +9,44 @@ import { PitTests } from "../server/pitTests.ts";
 import { createApp } from "../server/app.ts";
 import { PitStore } from "../server/store.ts";
 import { deviceName } from "../shared/names.ts";
-import { findings, groupDrops, logName, type LogReportData } from "../shared/logReport.ts";
+import { logName, logTone, problems, usualAmps, type LogFinding, type LogReportData } from "../shared/logReport.ts";
 import { firstLayout, layoutKey, replayName } from "../shared/replay.ts";
 import { testConfig, testFeed, testLink, testLogs, testNotes } from "./helpers.ts";
 
 const report = (over: Partial<LogReportData> = {}): LogReportData => ({
-  v: 1,
+  v: 2,
   match: { event: "njfla", level: "qual", number: 12, replay: 1 },
   startedAt: 1_804_000_000_000,
   logSeconds: 300,
-  bootSeconds: 90,
   enabledSeconds: 160,
-  endsEnabled: false,
   whole: true,
-  code: { project: null, branch: null, sha: null, built: null, dirty: null },
   battery: { name: "Battery 7", resting: 12.7, min: 8, minAt: 50, after: 12.1, avgAmps: 90, maxAmps: 150 },
   ampsMeasured: false,
   brownouts: [],
   enabled: [[0, 20], [23, 140]],
   voltsChart: [[0, 9], [0.5, 8]],
-  energy: [],
-  devices: [],
-  links: { radio: [], driverStation: [] },
   motors: [{ name: "Tower", startC: 25, maxC: 40, avgAmps: 8, maxAmps: 20 }],
-  buses: [],
-  loops: null,
-  alerts: [],
+  check: { findings: [], passed: ["Brownouts"], notChecked: [] },
   ...over,
 });
-const titles = (r: LogReportData, earlier: LogReportData[] = []) => findings(r, earlier).map((f) => `${f.tone}: ${f.title}`);
-const drop = (name: string, ...at: number[]) => ({ name, times: at.map((t): [number, number] => [t, 0.4]), count: at.length, seconds: at.length * 0.4 });
+const entry = (r: LogReportData | null) => ({ path: "a.wpilog", bytes: 1, at: 1, report: r, problem: null });
+const finding = (level: LogFinding["level"]): LogFinding => ({ level, title: level, detail: "", at: null, logAt: null, signals: [] });
 
-test("a clean match has nothing to look at", () => {
-  expect(findings(report())).toEqual([]);
+test("a match is as bad as the worst thing logcheck found, and unchecked is never a pass", () => {
+  const checked = (...levels: LogFinding["level"][]) => report({ check: { findings: levels.map(finding), passed: ["Brownouts"], notChecked: [] } });
+  expect(logTone(entry(checked()))).toBe("good");
+  expect(logTone(entry(checked("info")))).toBe("good");
+  expect(logTone(entry(checked("warn", "info")))).toBe("warn");
+  expect(logTone(entry(checked("bad", "warn")))).toBe("bad");
+  expect(problems(checked("bad", "warn", "info")).map((f) => f.level)).toEqual(["bad", "warn"]);
+  expect(logTone(entry(report({ check: { findings: [], passed: [], notChecked: [{ check: "Everything", why: "it stopped" }] } })))).toBe("off");
+  expect(logTone(entry(report({ enabledSeconds: 0 })))).toBe("off");
 });
 
-test("devices that drop at the same instant are one problem, and repeats are counted", () => {
-  const devices = [drop("Drive/Module0/Drive", 144.5, 148.4), drop("Drive/Module0/Turn", 144.55, 148.4), drop("Drive/Module2/Drive", 144.6, 148.45), drop("Drive/Gyro", 31)];
-  expect(groupDrops(devices).map((d) => [d.names.length, d.count])).toEqual([[3, 2], [1, 1]]);
-  expect(titles(report({ devices }))).toEqual(["bad: 3 devices dropped out together twice", "warn: Gyro dropped out once"]);
-});
-
-test("cameras that drop together point at the network", () => {
-  const [f] = findings(report({ devices: ["left", "right", "front_left"].map((c) => drop(c, 14)) }));
-  expect(f.title).toBe("All 3 cameras dropped out together once");
-  expect(f.detail).toContain("network switch");
-});
-
-test("brownouts are red unless the robot always has that many", () => {
-  const browned = (n: number) => report({ brownouts: Array.from({ length: n }, (_, i) => [i, 0.05]) });
-  expect(titles(browned(80))).toEqual(["bad: Browned out 80 times"]);
-  const usual = [browned(75), browned(80), browned(90)];
-  expect(titles(browned(80), usual)).toEqual(["warn: Browned out 80 times"]);
-  expect(titles(browned(160), usual)).toEqual(["bad: Browned out 160 times"]);
-});
-
-test("motors are compared with earlier matches, once there are enough", () => {
-  const tower = (avgAmps: number, maxC = 40) => report({ motors: [{ name: "Tower", startC: 25, maxC, avgAmps, maxAmps: null }] });
-  expect(titles(tower(20), [tower(8), tower(8)])).toEqual([]);
-  expect(titles(tower(20), [tower(8), tower(8), tower(9)])).toEqual(["warn: Tower worked harder than usual"]);
-  expect(titles(tower(1.8), [tower(8), tower(8), tower(9)])).toEqual(["warn: Tower hardly worked"]);
-  expect(titles(tower(8, 95))).toEqual(["bad: Tower reached 95 °C"]);
-});
-
-test("losing power during a match comes first", () => {
-  expect(titles(report({ endsEnabled: true, brownouts: [[1, 2]] }))[0]).toBe("bad: The log stops while the robot is enabled");
-  expect(titles(report({ bootSeconds: 1 }))[0]).toBe("bad: Robot code started during the match");
+test("what a motor usually draws needs a few earlier matches", () => {
+  const tower = (avgAmps: number) => report({ motors: [{ name: "Tower", startC: 25, maxC: 40, avgAmps, maxAmps: null }] });
+  expect(usualAmps([tower(8), tower(8)], "Tower")).toBeNull();
+  expect(usualAmps([tower(8), tower(8), tower(9)], "Tower")).toBe(8);
 });
 
 test("names", () => {

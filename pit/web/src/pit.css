@@ -1447,7 +1447,7 @@ body {
   overflow: auto;
 }
 .findings,
-.report-alerts {
+.report-notes {
   margin: 0 0 0.5rem;
   padding: 0;
   list-style: none;
@@ -1469,11 +1469,14 @@ body {
   color: var(--muted);
   font-weight: 400;
 }
-.report-alerts {
+.report-notes {
   font-size: 0.9rem;
 }
-.report-alerts small {
+.report-notes {
   color: var(--muted);
+}
+.report-notes b {
+  color: var(--text);
 }
 .motors {
   width: 100%;

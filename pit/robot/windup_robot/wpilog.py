@@ -145,15 +145,6 @@ def text(r: Record) -> str:
     return bytes(r.data).decode("utf-8", "replace")
 
 
-def texts(r: Record) -> list[str]:
-    data, out, at = bytes(r.data), [], 4
-    for _ in range(min(int.from_bytes(data[:4], "little"), 200)):
-        length = int.from_bytes(data[at : at + 4], "little")
-        out.append(data[at + 4 : at + 4 + length].decode("utf-8", "replace"))
-        at += 4 + length
-    return out
-
-
 def open_log(path: Path) -> Log:
     data, whole = load(path)
     return Log(data, whole)

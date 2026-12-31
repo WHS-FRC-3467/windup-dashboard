@@ -160,12 +160,15 @@ restart or battery swap.** If you changed SystemCore's password, set `robotPassw
 
 ## Logs screen
 
-A report is made for every log in `robot-logs`, newest first, a second or two each. **Worth a look** names what went wrong:
-brownouts, devices that dropped out, lost connections, CAN errors, hot motors, and motors working much harder or less than in
-earlier matches. Devices that drop at the same instant are shown as one problem, because they usually share a wire.
+A report is made for every log in `robot-logs`, newest first, a few seconds each. What went wrong comes from **logcheck**, the team's
+log checker (the same one Claude uses), in [robot/logcheck](robot/logcheck/README.md). It looks at power, wiring, communication, code,
+mechanisms, auto, odometry and cameras. Red is what to fix and yellow is what to look at. Each has its match time, and its log time to type into the viewer.
 
-Brownouts turn red when there were more than usual, so a robot that always browns out doesn't show every match in red. The
-limits are in `shared/logReport.ts`. They are our own starting points, set from the 58 logs of 2026.
+**Not checked** lists what the log had no data for, so it could still be wrong. logcheck's limits were set with roboRIO logs from 2025
+and 2026. It reads SystemCore's brownouts and CAN buses, but no 2027 match log exists yet to test it with, and its swerve and camera checks look for
+the 2026 robot's names.
+
+To look closer, in `robot/`: `.venv/bin/python logcheck/logcheck.py show LOG 150 155 BatteryVoltage` (on Windows, `.venv\Scripts\python`).
 
 **Replay** opens the log in the team's log viewer, from this computer, so it needs no internet. The viewer is AdvantageScope Lite.
 It shows a welcome message the first time; someone has to read and accept it once. Test versions of it also ask to be updated after a date
@@ -251,7 +254,8 @@ in `robot/`, `.venv/bin/python -m pytest`.
 | `shared/online.ts`, `server/dashboard.ts` | What this computer and Windup Dashboard send each other, and the link that does it |
 | `shared/ready.ts` | The readiness rules behind the Robot screen |
 | `shared/pitTest.ts`, `server/pitTests.ts` | Pit test grading, and following and saving runs |
-| `robot/windup_robot/report.py`, `shared/logReport.ts`, `server/logReports.ts` | Match reports: measuring a log, deciding what is worth a look, and making one per log |
+| `robot/logcheck/` | The team's log checker: decides what went wrong in a match |
+| `robot/windup_robot/report.py`, `shared/logReport.ts`, `server/logReports.ts` | Match reports: charts and motors, plus what logcheck found, one per log |
 | `server/replay.ts`, `scripts/viewer-setup.ts` | Serving the team's log viewer, and installing it |
 | `shared/model.ts`, `server/modelNotes.ts`, `web/src/robotView.ts`, `scripts/model.ts` | The 3D model: notes, drawing it, and making a light copy of the CAD |
 | `server/db.ts` | Local storage (SQLite, `pit.db` in the settings folder). Keeps the last event data for a day |

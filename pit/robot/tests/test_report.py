@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from tests.make_log import LogMaker, match_2027
-from windup_robot.report import make_report
+from windup_robot.report import make_report, went_wrong
 from windup_robot.wpilog import Log, NotALog, open_log
 
 
@@ -20,16 +20,12 @@ def test_measures_a_2027_match():
     r = report(match_2027())
     assert r["match"] == {"event": "njfla", "level": "qual", "number": 12, "replay": 1}
     assert r["startedAt"] == 1_804_000_040_000  # the clock was set at 60 s, and the match began at 100 s
-    assert (r["bootSeconds"], r["enabledSeconds"], r["endsEnabled"], r["whole"]) == (90.0, 160.0, False, True)
+    assert (r["enabledSeconds"], r["whole"]) == (160.0, True)
     assert r["battery"]["name"] == "Battery 7"
     assert (r["battery"]["resting"], r["battery"]["min"], r["battery"]["minAt"], r["battery"]["after"]) == (12.7, 6.4, 50.0, 12.1)
     assert (r["battery"]["avgAmps"], r["ampsMeasured"]) == (90.0, False)
     assert r["brownouts"] == [[50.0, 0.5]]
-    # Only what went missing during the match: not while starting up, and not after it.
-    assert r["devices"] == [{"name": "Intake", "times": [[60.0, 1.5]], "count": 1, "seconds": 1.5}]
     assert r["motors"] == [{"name": "Intake", "startC": 30.0, "maxC": 70.0, "avgAmps": 20.0, "maxAmps": 20.0}]
-    assert r["buses"] == [{"name": "can_s0", "avgLoad": 55.0, "maxLoad": 55.0, "newErrors": 23, "offs": 0}]
-    assert r["alerts"] == [{"level": "error", "text": "Intake is Disconnected!", "at": 60.0, "count": 1}]
 
 
 def test_a_log_that_was_never_enabled():
@@ -41,12 +37,38 @@ def test_a_log_that_was_never_enabled():
     assert (r["enabledSeconds"], r["match"], r["battery"]["min"], r["voltsChart"]) == (0, None, None, [])
 
 
-def test_power_lost_while_enabled():
+def from_file(tmp_path: Path, name: str, raw: bytes) -> dict:
+    """The whole report, as the pit server asks for it."""
+    f = tmp_path / name
+    f.write_bytes(raw)
+    done = subprocess.run([sys.executable, "-m", "windup_robot.report", str(f)], capture_output=True, encoding="utf-8")
+    assert done.returncode == 0, done.stderr
+    return json.loads(done.stdout)
+
+
+def test_logcheck_says_what_went_wrong_in_a_2027_log(tmp_path: Path):
+    check = from_file(tmp_path, "a.wpilogxz", lzma.compress(bytes(match_2027().data)))["check"]
+    found = {f["title"]: f for f in check["findings"] if f["level"] != "info"}
+    assert set(found) == {"1 brownout", "Intake disconnected once", "CAN bus s0 had 23 errors", "Intake motor got hot: 70 °C", "Alert: Intake is Disconnected!"}
+    # Counted from the start of the match, and in the log's own time.
+    assert (found["Intake disconnected once"]["at"], found["Intake disconnected once"]["logAt"]) == (60.0, 160.0)
+    assert (found["1 brownout"]["level"], found["1 brownout"]["at"]) == ("warn", 50.0)
+    assert "Emergency stop" in {n["check"] for n in check["notChecked"]}
+    assert not [n for n in check["notChecked"] if "bug" in n["why"]]
+
+
+def test_power_lost_while_enabled(tmp_path: Path):
     m = LogMaker()
     m.put("DriverStation/Enabled", 50.0, True)
     m.put("SystemStats/BatteryVoltage", 50.0, 12.0)
     m.put("Timestamp", 80.0, 80)
-    assert report(m)["endsEnabled"] is True
+    found = from_file(tmp_path, "a.wpilog", bytes(m.data))["check"]["findings"]
+    assert found[0]["title"] == "The log ends while the robot was enabled"
+
+
+def test_a_checker_that_fails_is_not_a_pass(tmp_path: Path):
+    check = went_wrong(tmp_path / "gone.wpilog", 0.0)
+    assert check["passed"] == [] and check["notChecked"][0]["check"] == "Everything"
 
 
 def test_not_a_number_is_left_out():

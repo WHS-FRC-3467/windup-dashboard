@@ -131,7 +131,7 @@ the pit screens when you change those. Setup and layout are in [pit/README.md](p
   checklist's items and who can be called; the pit computer owns ticks, batteries, loans, pit tests and robot data.
 - **Event data rules live in `pit/server/feeds/build.ts`.** Nexus doesn't behave as its schema suggests (played matches stay "On field"),
   so read the notes there before changing them, and keep `test/feeds.test.ts`, which rebuilds a whole event, passing.
-- **`report.py` only measures; `shared/logReport.ts` decides.** If the report gains a field, raise `VERSION` in `server/logReports.ts` so old logs get new reports.
+- **`robot/logcheck/` decides what went wrong in a log.** It is a copy of the team's logcheck skill for Claude: keep the Python files the same in both. `report.py` runs it and measures the charts. If either changes, raise `VERSION` in `server/logReports.ts` so old logs get new reports.
 - **Replays never need internet.** The viewer and the logs are served from the pit computer. Its files are installed by `npm run viewer`, not kept here.
 - **Keys never reach the TV page or the logs.**
 - **A call to pit is never retried.** A second try could ping someone twice.

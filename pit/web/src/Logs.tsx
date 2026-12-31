@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { deviceName } from "../../shared/names.ts";
-import { earlierReports, findings, logEvent, logName, logTone, matchClock, usualAmps, type LogEntry, type LogsState } from "../../shared/logReport.ts";
+import { earlierReports, logEvent, logName, logTone, matchClock, problems, usualAmps, type LogEntry, type LogFinding, type LogsState } from "../../shared/logReport.ts";
 import { firstLayout, layoutKey, replayName, type ViewerInfo } from "../../shared/replay.ts";
 import { VoltsChart } from "./VoltsChart.tsx";
 
@@ -51,14 +51,14 @@ export function LogsScreen({ logs, replaying, onReplay }: { logs: LogsState; rep
         </h2>
         <ul ref={list}>
           {logs.logs.map((l) => {
-            const found = l.report ? findings(l.report, earlierReports(logs.logs, l)) : [];
-            const tone = logTone(l, found);
+            const found = l.report ? problems(l.report) : [];
+            const tone = logTone(l);
             return (
               <li key={l.path} className={`tone-${tone}`}>
                 <button type="button" aria-current={l === log ? "true" : undefined} onClick={() => setPicked(l.path)}>
                   <i aria-hidden="true">{MARK[tone]}</i>
                   <b>{logName(l)}</b> <small>{logEvent(l) || when(l.at)}</small>
-                  <span>{found[0]?.title ?? (l.problem ? "Can't be read" : !l.report ? "Making the report" : l.report.enabledSeconds > 0 ? "No problems found" : "")}</span>
+                  <span>{found[0]?.title ?? (l.problem ? "Can't be read" : !l.report ? "Making the report" : l.report.enabledSeconds <= 0 ? "" : tone === "good" ? "No problems found" : "Couldn't be checked")}</span>
                 </button>
               </li>
             );
@@ -73,7 +73,8 @@ export function LogsScreen({ logs, replaying, onReplay }: { logs: LogsState; rep
 function Report({ log, logs, onReplay }: { log: LogEntry; logs: LogsState; onReplay: () => void }) {
   const r = log.report;
   const earlier = earlierReports(logs.logs, log);
-  const found = r ? findings(r, earlier) : [];
+  const found = r ? problems(r) : [];
+  const info = r ? r.check.findings.filter((f) => f.level === "info") : [];
   const volts = (v: number | null) => (v === null ? "–" : `${v.toFixed(1)} V`);
   const amps = (v: number | null) => (v === null ? "–" : `${v.toFixed(0)} A`);
   const motors = r ? [...r.motors].filter((m) => m.avgAmps !== null || m.maxC !== null).sort((a, b) => (b.avgAmps ?? 0) - (a.avgAmps ?? 0)) : [];
@@ -107,25 +108,31 @@ function Report({ log, logs, onReplay }: { log: LogEntry; logs: LogsState; onRep
           <VoltsChart report={r} />
           <div className="report-lists">
             <div>
-              <h3>{found.length ? "Worth a look" : "No problems found"}</h3>
+              <h3>{found.length ? "Worth a look" : r.check.passed.length ? "No problems found" : "Couldn't be checked"}</h3>
               <ul className="findings">
                 {found.map((f, i) => (
-                  <li key={i} className={`tone-${f.tone}`}>
-                    <b>
-                      {f.title}
-                      {f.at !== null && <small> {f.title.startsWith("Browned") ? "lowest" : "first"} at {matchClock(f.at)}</small>}
-                    </b>
-                    <span>{f.detail}</span>
-                  </li>
+                  <Finding key={i} f={f} />
                 ))}
               </ul>
-              {r.alerts.length > 0 && (
+              {info.length > 0 && (
                 <>
-                  <h3>Alerts from robot code</h3>
-                  <ul className="report-alerts">
-                    {r.alerts.slice(0, 12).map((a, i) => (
+                  <h3>Good to know</h3>
+                  <ul className="report-notes">
+                    {info.map((f, i) => (
                       <li key={i}>
-                        <small>{matchClock(a.at)}</small> {a.text.slice(0, 120)}
+                        <b>{f.title}</b> {f.detail}
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+              {r.check.notChecked.length > 0 && (
+                <>
+                  <h3>Not checked, so could still be wrong</h3>
+                  <ul className="report-notes">
+                    {r.check.notChecked.map((n) => (
+                      <li key={n.check}>
+                        <b>{n.check}</b> {n.why}
                       </li>
                     ))}
                   </ul>
@@ -160,6 +167,21 @@ function Report({ log, logs, onReplay }: { log: LogEntry; logs: LogsState; onRep
     </section>
   );
 }
+
+const Finding = ({ f }: { f: LogFinding }) => (
+  <li className={`tone-${f.level}`}>
+    <b>
+      {f.title}
+      {f.at !== null && (
+        <small>
+          {" "}
+          first {f.at < 0 ? "before the match" : `at ${matchClock(f.at)}`} (log {f.logAt!.toFixed(1)} s)
+        </small>
+      )}
+    </b>
+    <span>{f.detail}</span>
+  </li>
+);
 
 const Fact = ({ label, value }: { label: string; value: string }) => (
   <div>

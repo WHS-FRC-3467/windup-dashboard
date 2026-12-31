@@ -2,7 +2,7 @@
 
     python -m windup_robot.report <log>
 
-It only measures. What counts as a problem is decided in shared/logReport.ts, which also has the shape of the result.
+The charts and the motor table are measured here. What went wrong comes from logcheck, the team's log checker, in `robot/logcheck`.
 Logs from 2026 (roboRIO) and 2027 (SystemCore) name some values differently; both are read.
 """
 
@@ -10,13 +10,16 @@ from __future__ import annotations
 
 import json
 import statistics
+import subprocess
 import sys
 from collections import defaultdict
 from pathlib import Path
 
-from .wpilog import Entry, Log, number, open_log, text, texts
+from .wpilog import Entry, Log, number, open_log, text
 
-VERSION = 1
+VERSION = 2
+LOGCHECK = Path(__file__).parent.parent / "logcheck" / "logcheck.py"
+LOGCHECK_SECONDS = 90
 BUCKET = 0.5  # seconds in one point of the charts
 BEFORE, AFTER = 10.0, 15.0  # seconds charted around the match
 SHOWN = 60  # events kept of each kind
@@ -25,16 +28,11 @@ ENABLED = "DriverStation/Enabled"
 VOLTS = "SystemStats/BatteryVoltage"
 BROWNOUT = {"SystemStats/BrownedOut", "SystemStats/Faults/Brownout"}
 FMS = "DriverStation/FMSAttached"
-DS = "DriverStation/DSAttached"
-RADIO = "RadioStatus/Connected"
-LOOP = {"RealOutputs/LoggedRobot/FullCycleMS", "RealOutputs/LoggedRobot/UserCodeMS"}
 EPOCH = {"SystemStats/EpochTimeMicros", "SystemStats/EpochTime"}
 CLOCK_SET = {"SystemStats/SystemTimeValid", "SystemStats/EpochTimeValid"}
 # What the power distribution measured, or else robot code's own estimate, which read about twice as high in 2026.
 MEASURED_AMPS = "PowerDistribution/TotalCurrent"
 ESTIMATED_AMPS = "RealOutputs/PowerProfiler/CurrentAmps"
-ENERGY = "RealOutputs/PowerProfiler/EnergyWattHours/"
-METADATA = "RealMetadata/"
 SINGLE = {
     "DriverStation/EventName": "event",
     "DriverStation/MatchType": "matchType",
@@ -43,30 +41,9 @@ SINGLE = {
     "RealOutputs/Battery/BatteryName": "battery",
 }
 LEVELS = {1: "practice", 2: "qual", 3: "playoff"}
-NOT_DEVICES = ("SystemStats/", "RealOutputs/", "RealMetadata/", "DriverStation/", "NetworkInputs/", "RadioStatus/")
 # The last word of a motor's value, by what it measures. Drive motors in 2026 logs measured only stator current.
 TEMPERATURE = ("Temperature",)
 AMPS = ("SupplyCurrent", "CurrentAmps")
-CAN = {
-    "SystemStats/CANBus/Utilization": ("CAN", "load"),
-    "SystemStats/CANBus/ReceiveErrorCount": ("CAN", "rx"),
-    "SystemStats/CANBus/TransmitErrorCount": ("CAN", "tx"),
-    "SystemStats/CANBus/OffCount": ("CAN", "off"),
-}
-for _bus in range(5):
-    _name = f"SystemStats/Network/CAN{_bus}"
-    CAN[f"{_name}/Utilization"] = (f"can_s{_bus}", "load")
-    CAN[f"{_name}/RX/Errors"] = (f"can_s{_bus}", "rx")
-    CAN[f"{_name}/TX/Errors"] = (f"can_s{_bus}", "tx")
-
-
-def _is_device(name: str) -> bool:
-    return name.endswith("Connected") and not name.startswith(NOT_DEVICES)
-
-
-def device_of(name: str) -> str:
-    """"Flywheel/Connected" is Flywheel, and 2026's "Drive/Module2/TurnEncoderConnected" is Drive/Module2/TurnEncoder."""
-    return name.removesuffix("Connected").rstrip("/")
 
 
 def _motor(name: str) -> tuple[str, str] | None:
@@ -83,15 +60,12 @@ def _motor(name: str) -> tuple[str, str] | None:
 def _wanted(e: Entry) -> bool:
     n = e.name
     if e.type == "boolean":
-        return n in (ENABLED, FMS, DS, RADIO) or n in BROWNOUT or n in CLOCK_SET or _is_device(n)
+        return n in (ENABLED, FMS) or n in BROWNOUT or n in CLOCK_SET
     if e.type in ("double", "float", "int64"):
         return (
-            n in (VOLTS, "Timestamp") or n in LOOP or n in EPOCH or n in (MEASURED_AMPS, ESTIMATED_AMPS) or n in CAN or n in SINGLE
-            or n.startswith(ENERGY) or _motor(n) is not None
+            n in (VOLTS, "Timestamp", MEASURED_AMPS, ESTIMATED_AMPS) or n in EPOCH or n in SINGLE or _motor(n) is not None
         )  # fmt: skip
-    if e.type == "string":
-        return n in SINGLE or n.startswith(METADATA)
-    return e.type == "string[]" and n.startswith("RealOutputs/") and n.endswith(("Alerts/errors", "Alerts/warnings"))
+    return e.type == "string" and n in SINGLE
 
 
 class Held:
@@ -174,13 +148,32 @@ def _round(value: float | None, digits: int = 1) -> float | None:
     return None if value is None else round(value, digits)
 
 
-def make_report(log: Log) -> dict:
+def went_wrong(file: Path, start: float) -> dict:
+    """logcheck's findings, with times counted from `start`. If it can't run, that is said, so it never looks like a pass."""
+    try:
+        done = subprocess.run([sys.executable, str(LOGCHECK), "check", "--json", str(file)], capture_output=True, encoding="utf-8", timeout=LOGCHECK_SECONDS)
+        found = json.loads(done.stdout) if done.returncode == 0 else {"error": (done.stderr.strip().splitlines() or ["it stopped"])[-1]}
+    except (OSError, ValueError, subprocess.TimeoutExpired) as e:
+        found = {"error": f"logcheck didn't finish ({type(e).__name__})"}
+    if "error" in found:
+        return {"findings": [], "passed": [], "notChecked": [{"check": "Everything", "why": found["error"][:300]}]}
+    findings = []
+    for f in found["findings"]:
+        first = min((t["from"] for t in f["times"]), default=None)
+        findings.append({
+            "level": {"FAIL": "bad", "WARN": "warn"}.get(f["level"], "info"),
+            "title": f["title"][:300],
+            "detail": f["detail"][:1000],
+            "at": None if first is None else round(first - start, 1),
+            "logAt": None if first is None else round(first, 1),
+            "signals": f["signals"][:3],
+        })  # fmt: skip
+    return {"findings": findings, "passed": found["passed"], "notChecked": found["not_checked"]}
+
+
+def make_report(log: Log, file: Path | None = None) -> dict:
     held: dict[str, Held] = defaultdict(Held)
     single: dict[str, list[tuple[float, object]]] = defaultdict(list)
-    code: dict[str, str] = {}
-    energy: dict[str, float] = {}
-    alerts: dict[tuple[str, str], Held] = defaultdict(Held)
-    shown: dict[str, set[str]] = defaultdict(set)
     motors: dict[tuple[str, str], Held] = defaultdict(Held)
     units: dict[tuple[str, str], str | None] = {}
     clock_from, epoch = None, None  # when the robot's clock was set, and (log time, real time) after that
@@ -199,16 +192,8 @@ def make_report(log: Log) -> dict:
             else:
                 held[name].add(t, value)
         elif r.entry.type == "string":
-            if name.startswith(METADATA):
-                code[name.removeprefix(METADATA)] = text(r)[:200]
-            elif words := text(r).strip():
+            if words := text(r).strip():
                 single[SINGLE[name]].append((t, words[:100]))
-        elif r.entry.type == "string[]":
-            level = "error" if name.endswith("errors") else "warning"
-            now = {w[:300] for w in texts(r) if w.strip()}
-            for words in now ^ shown[name]:
-                alerts[level, words].add(t, words in now)
-            shown[name] = now
         else:
             value = number(r)
             if value is None:
@@ -218,8 +203,6 @@ def make_report(log: Log) -> dict:
                     epoch = (t, value / 1e6)
             elif name in SINGLE:
                 single[SINGLE[name]].append((t, int(value)))
-            elif name.startswith(ENERGY):
-                energy[name.removeprefix(ENERGY)] = value
             elif motor := _motor(name):
                 units[motor] = r.entry.unit
                 motors[motor].add(t, value)
@@ -256,14 +239,6 @@ def make_report(log: Log) -> dict:
         browned.points += held[name].points
     browned.points.sort()
 
-    def drops(names) -> list[dict]:
-        found = []
-        for name in names:
-            times = _off_times(held[name], start, end, bad=False)
-            if times:
-                found.append({"name": device_of(name), "times": times[:SHOWN], "count": len(times), "seconds": round(sum(s for _, s in times), 1)})  # fmt: skip
-        return sorted(found, key=lambda d: -d["seconds"])
-
     found_motors = []
     for name in sorted({m for m, _ in motors}):
         temp, amps = motors.get((name, "temp")), motors.get((name, "amps"))
@@ -276,28 +251,6 @@ def make_report(log: Log) -> dict:
             "maxAmps": _round(_busiest_second(amps, start, end) if amps and on else None),
         })  # fmt: skip
 
-    buses: dict[str, dict] = {}
-    for name, (bus, kind) in CAN.items():
-        if not held[name].points:
-            continue
-        b = buses.setdefault(bus, {"name": bus, "avgLoad": None, "maxLoad": None, "newErrors": 0, "offs": 0})
-        values = [v for _, _, v in held[name].spans(start, end)]
-        if kind == "load" and values:
-            # 2026 logged a share, 2027 a percentage.
-            scale = 100 if bus == "CAN" else 1
-            b["maxLoad"], b["avgLoad"] = _round(max(values) * scale), _round((_mean(held[name], start, end) or 0) * scale)
-        elif values:
-            b["offs" if kind == "off" else "newErrors"] += int(max(values) - values[0])
-    # Ports with nothing on them have no traffic.
-    used = [b for b in buses.values() if b["maxLoad"] or b["newErrors"] or b["offs"]]
-
-    loops = [v for n in LOOP for a, _, v in held[n].spans(start, end)] if on else []
-    cycle = [v for a, _, v in held["RealOutputs/LoggedRobot/FullCycleMS"].spans(start, end)] if on else []
-    raised = []
-    for (level, words), when in sorted(alerts.items()):
-        if times := _off_times(when, start, end, bad=True):
-            raised.append({"level": level, "text": words, "at": times[0][0], "count": len(times)})
-
     chart = (max(begin, start - BEFORE), min(stop, end + AFTER)) if on else (begin, begin)
     measured = bool(held[MEASURED_AMPS].points)
     amps_total = held[MEASURED_AMPS if measured else ESTIMATED_AMPS]
@@ -308,11 +261,8 @@ def make_report(log: Log) -> dict:
         # When the match began if the robot's clock was set, else null.
         "startedAt": round((epoch[1] + start - epoch[0]) * 1000) if epoch else None,
         "logSeconds": round(stop - begin, 1),
-        "bootSeconds": round(start - begin, 1) if on else None,
         "enabledSeconds": round(sum(b - a for a, b in on), 1),
-        "endsEnabled": bool(on) and stop - end < 0.5,
         "whole": log.whole,
-        "code": {k: code.get(n) for k, n in (("project", "ProjectName"), ("branch", "GitBranch"), ("sha", "GitSHA"), ("built", "BuildDate"), ("dirty", "GitDirty"))},  # fmt: skip
         "battery": {
             "name": known("battery"),
             "resting": _round(statistics.median(before) if before else None, 2),
@@ -326,26 +276,15 @@ def make_report(log: Log) -> dict:
         "brownouts": _off_times(browned, start, end, bad=True) if on else [],
         "enabled": [[zero(a), round(b - a, 1)] for a, b in on][:SHOWN],
         "voltsChart": _chart(volts, *chart, start, min),
-        "energy": [[k, round(v, 2)] for k, v in sorted(energy.items(), key=lambda e: -e[1]) if v > 0][:30],
-        "devices": drops([n for n in held if _is_device(n)]) if on else [],
-        "links": {
-            "radio": _off_times(held[RADIO], start, end, bad=False)[:SHOWN] if on else [],
-            "driverStation": _off_times(held[DS], start, end, bad=False)[:SHOWN] if on else [],
-        },
         "motors": found_motors[:SHOWN],
-        "buses": used,
-        "loops": {
-            "avgMs": _round(statistics.fmean(cycle) if cycle else None),
-            "maxMs": _round(max(cycle, default=None)),
-            "slow": sum(1 for v in cycle if v > 40),
-        } if loops else None,
-        "alerts": raised[:SHOWN],
+        "check": went_wrong(file, start) if file and on else {"findings": [], "passed": [], "notChecked": []},
     }  # fmt: skip
 
 
 def main() -> None:
     try:
-        print(json.dumps(make_report(open_log(Path(sys.argv[1]))), separators=(",", ":"), allow_nan=False))
+        file = Path(sys.argv[1])
+        print(json.dumps(make_report(open_log(file), file), separators=(",", ":"), allow_nan=False))
     except (IndexError, OSError, ValueError) as e:
         print(e or "Give the log's path", file=sys.stderr)
         sys.exit(1)

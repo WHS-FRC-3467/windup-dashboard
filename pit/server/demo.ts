@@ -344,31 +344,34 @@ export function addDemoLogs(logs: LogReports, now = Date.now()): void {
     const low = chart.reduce((a, b) => (b[1] < a[1] ? b : a));
     const motor = (name: string, avgAmps: number, maxC: number) => ({ name, startC: 26, maxC, avgAmps: avgAmps + rand(n + avgAmps), maxAmps: avgAmps * 3 });
     return {
-      v: 1,
+      v: 2,
       match: { event: "demo", level: "practice", number: n, replay: 1 },
       startedAt: null,
       logSeconds: 320,
-      bootSeconds: 110,
       enabledSeconds: 160,
-      endsEnabled: false,
       whole: false,
-      code: { project: "Demo", branch: "main", sha: null, built: null, dirty: null },
       battery: { name: `Battery ${n}`, resting: 12.8, min: low[1], minAt: low[0], after: 12.1, avgAmps: 96, maxAmps: 190 },
       ampsMeasured: false,
       brownouts: chart.filter(([, v]) => v < 6.75).map(([t]) => [t, 0.1]),
       enabled,
       voltsChart: chart,
-      energy: [],
-      devices: [],
-      links: { radio: [], driverStation: [] },
       motors: ["FrontLeft", "FrontRight", "BackLeft", "BackRight"].flatMap((m) => [motor(`Drive/Module${m}/Drive`, 34, 48), motor(`Drive/Module${m}/Steer`, 9, 39)]).concat(motor("Intake Roller", 11, 52), motor("Tower", 8, 41), motor("Flywheel", 4, 38)),
-      buses: [{ name: "can_s0", avgLoad: 58, maxLoad: 71, newErrors: 0, offs: 0 }],
-      loops: null,
-      alerts: [],
+      check: {
+        findings: [
+          { level: "warn", title: "Browned out", detail: "Motors are turned off while this lasts.", at: low[0], logAt: 110 + low[0], signals: ["/SystemStats/BatteryVoltage"] },
+          { level: "info", title: "Battery", detail: "12.80 V before the match.", at: null, logAt: null, signals: [] },
+        ],
+        passed: ["The log itself", "CAN bus", "Robot code speed"],
+        notChecked: [{ check: "Emergency stop", why: "not logged: /DriverStation/EmergencyStop" }],
+      },
       ...over,
     };
   };
-  const hot = report(4, { devices: [{ name: "Drive/ModuleBackLeft/Steer/Encoder", times: [[93.2, 0.6], [104.5, 0.7], [131, 1.1]], count: 3, seconds: 2.4 }] });
+  const hot = report(4, {});
+  hot.check.findings.unshift(
+    { level: "bad", title: "Back left steer encoder disconnected 3 times", detail: "2.4 s in all while enabled. It kept coming back, which is typical of a loose connector or a damaged wire.", at: 93.2, logAt: 203.2, signals: [] },
+    { level: "warn", title: "Intake Roller motor got hot: 81 °C", detail: "", at: 120, logAt: 230, signals: ["/Intake Roller/Temperature"] },
+  );
   hot.motors = hot.motors.map((m) => (m.name === "Intake Roller" ? { ...m, avgAmps: 24, maxC: 81 } : m));
   logs.show([hot, report(3, {}), report(2, {}), report(1, {})].map((r, i) => ({ path: `demo/practice-${4 - i}.wpilog`, bytes: 60_000_000, at: now - (30 + i * 25) * MIN, report: r, problem: null })));
 }

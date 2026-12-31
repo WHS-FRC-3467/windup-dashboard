@@ -8,8 +8,8 @@ import { fileURLToPath } from "node:url";
 import { logReportDataSchema, type LogEntry, type LogsState } from "../shared/logReport.ts";
 import type { PitStore } from "./store.ts";
 
-/** Raise this when report.py measures something new, and every report is made again. */
-const VERSION = 1;
+/** Raise this when report.py or logcheck changes, and every report is made again. */
+const VERSION = 2;
 const LOG = /^[^.].*\.(wpilogxz|wpilog(\.gz)?)$/;
 const SHOWN = 120;
 
