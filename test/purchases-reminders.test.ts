@@ -8,6 +8,7 @@ import { parseConfigYaml } from "../src/config/schema";
 import { peopleInYaml, withoutPeople } from "../src/config/people";
 import { createRequest, decideRequest, withdrawRequest } from "../src/apps/purchases/ops";
 import { purchasesApi } from "../src/apps/purchases/api";
+import { notifyRequesters } from "../src/apps/purchases/notify";
 import { announceNewRequests, NEW_REQUEST_WINDOW_MS, remindStale, sendReminderNow } from "../src/apps/purchases/reminders";
 
 const APPROVER = testConfig().access.admins[0];
@@ -15,7 +16,7 @@ const DAY = 86_400_000;
 const student = { kind: "slack" as const, id: "U01", name: "Sam <S>", role: "student" as const };
 const approver = { kind: "google" as const, id: APPROVER, name: "Ada", role: "admin" as const };
 
-const yaml = (reminders: string, on = true) => `${TEST_CONFIG_YAML}
+const yaml = (reminders: string, on = false) => `${TEST_CONFIG_YAML}
 hub:
   apps:
     purchases: { enabled: true }
@@ -24,7 +25,7 @@ purchases:
   reminders: ${reminders}
 `;
 
-async function world(reminders: string, on = true) {
+async function world(reminders: string, on = false) {
   const text = yaml(reminders, on);
   const parsed = parseConfigYaml(text);
   if (!parsed.ok) throw new Error(parsed.errors.join("\n"));
@@ -84,8 +85,8 @@ describe("new requests", () => {
     expect(await w.dms()).toEqual([]);
   });
 
-  it("does nothing, without a query, when messages, the option or the recipients are off", async () => {
-    for (const w of [await world(`{ ${PEOPLE} }`, false), await world(`{ ${PEOPLE}, new_requests: false }`), await world("{}")]) {
+  it("does nothing, without a query, when the option is off or nobody is listed", async () => {
+    for (const w of [await world(`{ ${PEOPLE}, new_requests: false }`), await world("{}")]) {
       await w.request(["Belt"]);
       const c = countCalls(w.env);
       expect(await announceNewRequests(w.env, w.cfg)).toBe(0);
@@ -118,12 +119,28 @@ describe("new requests", () => {
   });
 });
 
+describe("the requester-message switch", () => {
+  it("does not hold back approver reminders, and they never open DMs to requesters", async () => {
+    const off = await world(`{ ${PEOPLE} }`, false);
+    const id = await off.request(["Belt"]);
+    expect(await announceNewRequests(off.env, off.cfg)).toBe(1);
+    const items = await decideRequest(off.env, approver, id, "approve");
+    expect(await notifyRequesters(off.env, approver, items, "approved")).toBe(0);
+    expect((await off.dms()).map((d) => d.user_id)).toEqual(["UAPP"]);
+
+    const on = await world("{}", true);
+    const theirs = await decideRequest(on.env, approver, await on.request(["Belt"]), "approve");
+    expect(await notifyRequesters(on.env, approver, theirs, "approved")).toBe(1);
+    expect((await on.dms()).map((d) => d.user_id)).toEqual(["U01"]);
+  });
+});
+
 describe("stale items", () => {
   const STALE = `{ ${PEOPLE}, stale: true, stale_days: 3 }`;
   const at = (day: number, hour: number) => DateTime.fromObject({ year: 2027, month: 1, day, hour }, { zone: testConfig().timezone }).toMillis();
 
-  it("is off by default, and off while messages are off", async () => {
-    for (const w of [await world(`{ ${PEOPLE} }`), await world(STALE, false)]) {
+  it("is off by default, and sends to nobody while nobody is listed", async () => {
+    for (const w of [await world(`{ ${PEOPLE} }`), await world("{ stale: true }")]) {
       await w.age(await w.request(["Belt"]), at(1, 9));
       expect(await remindStale(w.env, w.cfg, at(20, 10))).toBe(0);
     }
@@ -171,8 +188,8 @@ describe("stale items", () => {
 });
 
 describe("manual reminder", () => {
-  it("lists everything waiting, however new, with messages and both automatic reminders off", async () => {
-    const w = await world(`{ ${PEOPLE}, new_requests: false }`, false);
+  it("lists everything waiting, however new, with both automatic reminders off", async () => {
+    const w = await world(`{ ${PEOPLE}, new_requests: false }`);
     await w.request(["Belt", "x".repeat(200)]);
     await decideRequest(w.env, approver, await w.request(["Bolts"]), "approve");
     expect(await sendReminderNow(w.env, w.cfg)).toEqual({ to: ["Ada"], notLinked: 0, toApprove: 2, carts: 1 });

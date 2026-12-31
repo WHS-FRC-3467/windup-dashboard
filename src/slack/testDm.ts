@@ -10,7 +10,7 @@
  *   2. samples of the DMs apps send, queued in the DM outbox and delivered by its every-minute run.
  * Every one starts with a "test message" line and is logged with the DM kind `test`.
  *
- * This is the only place that messages someone while an app's `send_messages` is off, and it only
+ * This is the only place that messages someone regardless of every app's switches, and it only
  * ever messages the saved test recipient. The samples carry no buttons.
  */
 import type { Env } from "../env";
