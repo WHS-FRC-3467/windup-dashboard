@@ -264,8 +264,8 @@ export const PurchasesConfig = z.object({
   /** Send Slack DMs/posts. Off by default; the Slack request modal works either way. */
   send_messages: z.boolean().default(false),
   /**
-   * Slack DMs to the people who approve and order parts (src/apps/purchases/reminders.ts). Sent only
-   * while send_messages is on. `people` are Google sign-in addresses and private (src/config/people.ts).
+   * Slack DMs to the people who approve and order parts (src/apps/purchases/reminders.ts). The automatic
+   * ones are sent only while send_messages is on; the "Send Slack reminder" button always works. `people` are Google sign-in addresses and private (src/config/people.ts).
    */
   reminders: z
     .object({

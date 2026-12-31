@@ -286,7 +286,8 @@ connector messages nobody. Marking a cart ordered sends nothing.
 - **Send Slack reminder** (admin button on Approvals and Carts, `POST /reminders/send`): everything waiting
   for approval and every unordered cart, now, whatever the two switches above say.
 
-All need `send_messages` on; the button says why when nothing can be sent. What was sent is recorded in `job_runs`.
+The automatic ones need `send_messages` on. The button works either way (decided 2026-12-31): it messages
+only the reminder recipients, never requesters. It says why when nothing can be sent. What was sent is recorded in `job_runs`.
 
 ## 8. Dashboard
 

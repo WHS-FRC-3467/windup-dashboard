@@ -171,13 +171,14 @@ describe("stale items", () => {
 });
 
 describe("manual reminder", () => {
-  it("lists everything waiting, however new, with both automatic reminders off", async () => {
-    const w = await world(`{ ${PEOPLE}, new_requests: false }`);
+  it("lists everything waiting, however new, with messages and both automatic reminders off", async () => {
+    const w = await world(`{ ${PEOPLE}, new_requests: false }`, false);
     await w.request(["Belt", "x".repeat(200)]);
     await decideRequest(w.env, approver, await w.request(["Bolts"]), "approve");
     expect(await sendReminderNow(w.env, w.cfg)).toEqual({ to: ["Ada"], notLinked: 0, toApprove: 2, carts: 1 });
+    // Only the recipient: not the student whose parts are listed.
+    expect((await w.dms()).map((d) => d.user_id)).toEqual(["UAPP"]);
     const [dm] = await w.dms();
-    expect(dm.user_id).toBe("UAPP");
     expect(dm.text).toContain("To approve (2)");
     expect(dm.text).toContain("2 × Belt for Sam &lt;S&gt;, less than a day");
     expect(dm.text).toContain("Lowes cart: 1 item");
@@ -193,7 +194,6 @@ describe("manual reminder", () => {
 
   it("says why nothing was sent", async () => {
     const code = async (w: Awaited<ReturnType<typeof world>>) => sendReminderNow(w.env, w.cfg).then(() => "sent", (e) => e.code);
-    expect(await code(await world(`{ ${PEOPLE} }`, false))).toBe("messages_off");
     expect(await code(await world("{}"))).toBe("no_recipients");
     const w = await world(`{ ${PEOPLE} }`);
     expect(await code(w)).toBe("nothing_waiting");

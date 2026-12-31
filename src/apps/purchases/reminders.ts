@@ -8,7 +8,8 @@
  * The first two run from the cron (./jobs.ts), not from the request that adds the parts. So every way of
  * making a request is covered (dashboard, Slack, Claude connector), several requests in a row make
  * one DM, and nobody's request pays for it. Like all of Purchases' DMs they go through `dmQueue`,
- * so nothing is sent or recorded while purchases.send_messages is off.
+ * so the automatic ones are neither sent nor recorded while purchases.send_messages is off. The button
+ * works either way: an admin pressed it, and it reaches nobody but these recipients.
  *
  * What was sent is kept in `job_runs`, recorded before the DM is queued: a failure can lose a
  * reminder but never repeats one every five minutes.
@@ -183,13 +184,12 @@ export async function remindStale(env: Env, cfg: AppConfig, now = Date.now()): P
 
 /**
  * "Send reminder" (admins): DM the reminder recipients everything waiting for approval and every
- * cart not ordered yet, however long it has waited. Works with both automatic reminders off, but
- * not while messages are off. Throws an ApiError that says what to fix when nothing can be sent.
+ * cart not ordered yet, however long it has waited. Only they are messaged, never requesters, so it
+ * works with purchases.send_messages and both automatic reminders off. Throws an ApiError that says what to fix when nothing can be sent.
  * It counts as a digest, so the automatic one doesn't repeat the same list the next morning.
  */
 export async function sendReminderNow(env: Env, cfg: AppConfig, now = Date.now()): Promise<ReminderSent> {
   const p = cfg.purchases;
-  if (!p.send_messages) throw new ApiError(409, "messages_off", "Nothing was sent: Slack messages from Purchases are off. Turn them on in Settings → Windup Purchases → Slack messages.");
   const { people } = p.reminders;
   if (!people.length) throw new ApiError(409, "no_recipients", "Nothing was sent: nobody is set to get reminders. Add them in Settings → Windup Purchases → Approval reminders.");
   const accounts = await staffSlackAccounts(env, people);
@@ -200,6 +200,7 @@ export async function sendReminderNow(env: Env, cfg: AppConfig, now = Date.now()
   const queued = await dmQueue(
     env,
     [...accounts.values()].map((a) => ({ userId: a.userId, text })),
+    { adminReminder: true },
   );
   if (!queued) throw new ApiError(503, "queue_failed", "The reminder could not be sent. Please try again.");
   await recordJob(env, STALE_SENT_JOB, DateTime.fromMillis(now, { zone: cfg.timezone }).toISODate()!, now);
