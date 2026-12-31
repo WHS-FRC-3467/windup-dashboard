@@ -228,7 +228,7 @@ hub:
       enabled: true
     # Windup Pit: pit shifts, the match checklist, call to pit and pit status (docs/PIT_PLAN.md).
     pit:
-      enabled: false
+      enabled: true
 
 # Claude connector (MCP server at /mcp; see docs/MCP_PLAN.md). Mentors on the access list connect
 # Claude to Windup Dashboard with their Google sign-in and use each app's tools with their own role.
