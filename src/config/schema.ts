@@ -261,11 +261,12 @@ export const DEFAULT_BUDGET_CATEGORIES = [
 
 /** Windup Purchases (docs/PURCHASES_PLAN.md). Everything has a default so existing YAML stays valid. */
 export const PurchasesConfig = z.object({
-  /** Send Slack DMs/posts. Off by default; the Slack request modal works either way. */
+  /** DM requesters when their parts are approved, denied, shipped or arrive. The Slack request modal works either way. */
   send_messages: z.boolean().default(false),
   /**
-   * Slack DMs to the people who approve and order parts (src/apps/purchases/reminders.ts). The automatic
-   * ones are sent only while send_messages is on; the "Send Slack reminder" button always works. `people` are Google sign-in addresses and private (src/config/people.ts).
+   * Slack DMs to the people who approve and order parts (src/apps/purchases/reminders.ts). Separate
+   * from send_messages. `people` are Google sign-in addresses and private (src/config/people.ts);
+   * nobody is messaged while it is empty.
    */
   reminders: z
     .object({

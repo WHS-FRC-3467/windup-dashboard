@@ -3,7 +3,7 @@
  * shipped or received (#42).
  *
  * `dmQueue` is the app's only send path, and it does nothing while purchases.send_messages is off
- * (the default), except for the admin's "Send Slack reminder" button. DMs go through the DM outbox (src/slack/outbox.ts), so a request that decides a
+ * (the default), except for DMs to the approvers (./reminders.ts). DMs go through the DM outbox (src/slack/outbox.ts), so a request that decides a
  * whole cart costs one D1 batch here, not Slack calls. Everything is best-effort: a failure is
  * logged and never reaches the admin's request.
  *
@@ -19,7 +19,7 @@ import { queueDms } from "../../slack/outbox";
 import { ownsRow, type Actor } from "./db";
 import { staffSlackIds } from "../../auth/staffSlack";
 
-/** Whether Purchases may message people (purchases.send_messages). */
+/** Whether Purchases may message the people who asked for parts (purchases.send_messages). */
 export async function messagingOn(env: Env): Promise<boolean> {
   return (await getConfig(env)).purchases.send_messages;
 }
@@ -30,13 +30,13 @@ export interface PurchaseDm {
 }
 
 /**
- * Queue DMs in the DM outbox. Does nothing while purchases.send_messages is off. Returns how many were queued.
- * `adminReminder` is only for the "Send Slack reminder" button (sendReminderNow): an admin pressed it, and it
- * reaches only purchases.reminders.people, so it works while the switch is off. Nothing else may pass it.
+ * Queue DMs in the DM outbox. Returns how many were queued. Does nothing while purchases.send_messages is
+ * off, except `toApprovers`: DMs to purchases.reminders.people (./reminders.ts), which have their own
+ * switches there. Nothing that can reach a requester may pass it.
  */
-export async function dmQueue(env: Env, dms: PurchaseDm[], opts: { adminReminder?: boolean } = {}): Promise<number> {
+export async function dmQueue(env: Env, dms: PurchaseDm[], opts: { toApprovers?: boolean } = {}): Promise<number> {
   if (!dms.length) return 0;
-  if (!opts.adminReminder && !(await messagingOn(env))) {
+  if (!opts.toApprovers && !(await messagingOn(env))) {
     console.log(`purchases: send_messages is off; not DMing ${dms.length} people`);
     return 0;
   }

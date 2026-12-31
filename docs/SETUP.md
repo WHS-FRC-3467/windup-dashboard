@@ -257,7 +257,7 @@ Once the dashboard is running you can change almost everything on its Settings p
 | `hub.apps.*.enabled` | **Set `transport`, `purchases` and `cam` to `false`** to start. Switch them on later, one at a time. |
 | `mcp.enabled` | `false` until you set up the Claude connector |
 | `transport.pickup_locations`, `bus_templates` | Placeholders for 3467. Edit them when you switch Transport on. |
-| `purchases.*` | Budget, tags and spending accounts. These are 3467's; edit them when you switch Purchases on. `purchases.send_messages` controls its Slack DMs. |
+| `purchases.*` | Budget, tags and spending accounts. These are 3467's; edit them when you switch Purchases on. `purchases.send_messages` controls DMs to requesters; `purchases.reminders` controls DMs to the people who approve parts. |
 
 Leave `access.admins` and the other people lists empty for now. Step 8 explains why.
 

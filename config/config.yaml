@@ -298,11 +298,10 @@ transport:
 # Windup Purchases: part requests, approvals, per-vendor carts, order tracking, spending.
 # See docs/PURCHASES_PLAN.md.
 purchases:
-  # Slack DMs from Purchases: the requester hears when their parts are approved, denied, shipped
-  # or arrive. The Slack request form works either way.
+  # Slack DMs to requesters: they hear when their parts are approved, denied, shipped or
+  # arrive. The Slack request form works either way.
   send_messages: false
-  # DMs to the people who approve and order parts. The automatic ones need send_messages
-  # on; the "Send Slack reminder" button on Approvals and Carts works either way.
+  # DMs to the people who approve and order parts. These don't depend on send_messages above.
   reminders:
     # Google emails of who gets them. Like the access lists, these are kept in the dashboard's
     # private database: edit them in Settings. Empty = nobody.

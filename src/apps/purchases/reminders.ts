@@ -7,9 +7,10 @@
  *
  * The first two run from the cron (./jobs.ts), not from the request that adds the parts. So every way of
  * making a request is covered (dashboard, Slack, Claude connector), several requests in a row make
- * one DM, and nobody's request pays for it. Like all of Purchases' DMs they go through `dmQueue`,
- * so the automatic ones are neither sent nor recorded while purchases.send_messages is off. The button
- * works either way: an admin pressed it, and it reaches nobody but these recipients.
+ * one DM, and nobody's request pays for it. Like all of Purchases' DMs they go through `dmQueue`.
+ *
+ * These reach nobody but the recipients, so they don't depend on purchases.send_messages, which covers
+ * requesters. The recipient list and the two switches beside it are what turn them on.
  *
  * What was sent is kept in `job_runs`, recorded before the DM is queued: a failure can lose a
  * reminder but never repeats one every five minutes.
@@ -84,7 +85,7 @@ function newRequestsText(env: Env, rows: NewRequestRow[]): string {
  */
 export async function announceNewRequests(env: Env, cfg: AppConfig, now = Date.now()): Promise<number> {
   const p = cfg.purchases;
-  if (!p.send_messages || !p.reminders.new_requests || !p.reminders.people.length) return 0;
+  if (!p.reminders.new_requests || !p.reminders.people.length) return 0;
   const { results } = await env.DB.prepare(
     `SELECT r.id, r.requester_kind, r.requester_id, r.requester_name, r.title, r.priority, r.needed_by,
             COUNT(*) AS items, (SELECT name FROM purchase_items WHERE request_id = r.id AND status = 'pending' ORDER BY rowid LIMIT 1) AS first_item
@@ -109,7 +110,7 @@ export async function announceNewRequests(env: Env, cfg: AppConfig, now = Date.n
     const rows = results.filter((r) => !ownsRow({ kind: "google", id: email, name: null, role: "mentor", slackId }, r.requester_kind, r.requester_id));
     if (rows.length) dms.push({ userId: slackId, text: newRequestsText(env, rows) });
   }
-  return dmQueue(env, dms);
+  return dmQueue(env, dms, { toApprovers: true });
 }
 
 interface WaitingRow {
@@ -154,7 +155,7 @@ function waitingText(env: Env, rows: WaitingRow[], head: string, now: number): s
  */
 export async function remindStale(env: Env, cfg: AppConfig, now = Date.now()): Promise<number> {
   const p = cfg.purchases;
-  if (!p.send_messages || !p.reminders.stale || !p.reminders.people.length) return 0;
+  if (!p.reminders.stale || !p.reminders.people.length) return 0;
   const local = DateTime.fromMillis(now, { zone: cfg.timezone });
   if (local.hour < STALE_HOUR) return 0;
   const today = local.toISODate()!;
@@ -179,13 +180,14 @@ export async function remindStale(env: Env, cfg: AppConfig, now = Date.now()): P
   return dmQueue(
     env,
     to.map(([, userId]) => ({ userId, text })),
+    { toApprovers: true },
   );
 }
 
 /**
  * "Send reminder" (admins): DM the reminder recipients everything waiting for approval and every
- * cart not ordered yet, however long it has waited. Only they are messaged, never requesters, so it
- * works with purchases.send_messages and both automatic reminders off. Throws an ApiError that says what to fix when nothing can be sent.
+ * cart not ordered yet, however long it has waited. Works with both automatic reminders off. Throws an
+ * ApiError that says what to fix when nothing can be sent.
  * It counts as a digest, so the automatic one doesn't repeat the same list the next morning.
  */
 export async function sendReminderNow(env: Env, cfg: AppConfig, now = Date.now()): Promise<ReminderSent> {
@@ -200,7 +202,7 @@ export async function sendReminderNow(env: Env, cfg: AppConfig, now = Date.now()
   const queued = await dmQueue(
     env,
     [...accounts.values()].map((a) => ({ userId: a.userId, text })),
-    { adminReminder: true },
+    { toApprovers: true },
   );
   if (!queued) throw new ApiError(503, "queue_failed", "The reminder could not be sent. Please try again.");
   await recordJob(env, STALE_SENT_JOB, DateTime.fromMillis(now, { zone: cfg.timezone }).toISODate()!, now);

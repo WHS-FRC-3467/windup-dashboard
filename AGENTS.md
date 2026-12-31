@@ -30,9 +30,10 @@ updates the Slack post and may DM a slip prompt.
 circuit breaker on 429/403/5xx/bot pages, 1 h cache). Never add another path to a vendor, never
 crawl a catalog (Shopify `/products.json` answers 429), and never fetch VendorDiff (we only link to it).
 Purchases is off by default (`APPS_OFF_BY_DEFAULT`); students never see spending.
-**Purchases never sends a Slack message while `purchases.send_messages` is false** (the default): `dmQueue()` in
-`src/apps/purchases/notify.ts` is its only send path. One exception: the admin's "Send Slack reminder" button, which
-messages only `purchases.reminders.people` (`adminReminder` in `dmQueue`; nothing else may use it). Requester DMs (approved, denied, shipped, arrived) go
+**Purchases never messages a requester while `purchases.send_messages` is false** (the default): `dmQueue()` in
+`src/apps/purchases/notify.ts` is the app's only send path and checks it. DMs to the approvers in
+`purchases.reminders.people` have their own switches and skip that check (`toApprovers`; only `reminders.ts` may pass it).
+Requester DMs (approved, denied, shipped, arrived) go
 through `notifyRequesters()` there, called from the dashboard API only, never from a connector tool.
 DMs to the people who approve and order (`purchases.reminders`, private list `people`) come from `reminders.ts`,
 never from a connector tool. The cron sends new requests however they were made (connector included), batched per
@@ -266,7 +267,7 @@ and `npm run build`; these are exactly what the deploy workflow runs.
   new kind of DM. Don't DM with `chat.postMessage` directly, or it won't show in the Activity feed.
 - **Slack test messages** (Settings → General): an admin saves one Slack member id as the test recipient and
   sends it sample DMs (`src/slack/testDm.ts`, `/api/config/test-dm`, DM kind `test`). It is the one place that
-  messages someone while an app's `send_messages` is off, and it only ever messages that saved account. The id
+  messages someone regardless of every app's switches, and it only ever messages that saved account. The id
   lives in the D1 table `private_settings` (migration 0026), never in the config YAML, the audit detail or the repo.
 - **A DM to more than a few people is queued, not sent**: build `QueuedDm[]` and call `queueDms()`
   (`src/slack/outbox.ts`, table `dm_outbox`); the outbox run sends and logs them within a minute or

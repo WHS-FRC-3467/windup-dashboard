@@ -256,8 +256,9 @@ The item list is kept in the view's `private_metadata` (Slack allows 3,000 chara
 **Approvals happen on the dashboard only** in v1. Slack Approve/Deny buttons are a later
 option (§9).
 
-**Message switch**: like Transport, `purchases.send_messages` (default **false**) gates every
-Slack DM, through the single send path `dmQueue()` in `notify.ts`. The modal itself works either way.
+**Message switch**: `purchases.send_messages` (default **false**) gates every DM to requesters. Approver
+reminders (below) have their own switches. All go through the single send path `dmQueue()` in
+`notify.ts`. The modal itself works either way.
 
 **Requester DMs** (`notifyRequesters()` in `notify.ts`, DM kind `purchases`): the person who asked
 for a part gets one DM when it is
@@ -286,8 +287,8 @@ connector messages nobody. Marking a cart ordered sends nothing.
 - **Send Slack reminder** (admin button on Approvals and Carts, `POST /reminders/send`): everything waiting
   for approval and every unordered cart, now, whatever the two switches above say.
 
-The automatic ones need `send_messages` on. The button works either way (decided 2026-12-31): it messages
-only the reminder recipients, never requesters. It says why when nothing can be sent. What was sent is recorded in `job_runs`.
+None of these depend on `send_messages` (decided 2026-12-31): they message only the reminder recipients,
+never requesters, and nobody while the list is empty. The button says why when nothing can be sent. What was sent is recorded in `job_runs`.
 
 ## 8. Dashboard
 
@@ -368,7 +369,7 @@ user and nothing more.
 
 ```yaml
 purchases:
-  send_messages: false          # gates every Slack post/DM from this app
+  send_messages: false          # DMs to requesters
   reminders: { people: [], new_requests: true, stale: false, stale_days: 3 }   # DMs to approvers
   budget: { season_total: 5000, season_start: "06-01" }   # dollars
   tags: [Drivetrain, Mechanisms, Electrical, Pneumatics, Tools, Raw stock, Outreach, Competition, Shop supplies, Other]  # starters; people add more
