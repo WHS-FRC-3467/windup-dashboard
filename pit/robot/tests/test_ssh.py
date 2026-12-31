@@ -15,7 +15,7 @@ def test_copies_over_real_ssh(tmp_path):
     logs = robot / "U/logs"
     logs.mkdir(parents=True)
     (robot / "home/systemcore").mkdir(parents=True)
-    (robot / "home/systemcore/battery-history.csv").write_text("Time,Event\n")
+    (robot / "home/systemcore/battery-history.csv").write_bytes(b"Time,Event\n")
     data = os.urandom(3_000_000)
     (logs / LOG).write_bytes(data)
     os.utime(logs / LOG, (time.time() - 600,) * 2)

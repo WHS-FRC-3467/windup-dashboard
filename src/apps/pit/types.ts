@@ -26,7 +26,7 @@ export interface PitCall {
   id: number;
   name: string;
   at: number;
-  /** null while it is being sent. */
+  /** null while it is being sent, and for good if Slack never answered. */
   ok: boolean | null;
 }
 

@@ -4,7 +4,7 @@
  *   npm run viewer -- --from <folder> a copy of the log-viewer repo already here
  * Needs internet once. It also brings the robot's 3D model, which lives in that repo.
  */
-import { execFileSync } from "node:child_process";
+import { execFileSync, execSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -47,13 +47,14 @@ export async function installViewer(from?: string): Promise<void> {
     else {
       const res = await fetch(REPO);
       if (!res.ok) throw new Error(`GitHub answered ${res.status}`);
-      const archive = join(work, "log-viewer.tar.gz");
-      writeFileSync(archive, Buffer.from(await res.arrayBuffer()));
-      execFileSync("tar", ["-xzf", archive, "-C", source, "--strip-components=1"]);
+      writeFileSync(join(work, "log-viewer.tar.gz"), Buffer.from(await res.arrayBuffer()));
+      // No full path: some versions of tar on Windows read "C:" as the name of another computer.
+      execFileSync("tar", ["-xzf", "../log-viewer.tar.gz", "--strip-components=1"], { cwd: source });
     }
-    const npm = (...args: string[]) => execFileSync("npm", args, { cwd: source, stdio: "inherit" });
-    npm("ci", "--no-audit", "--no-fund");
-    npm("run", "build");
+    // Through a shell, because npm is a script on Windows and can't be run directly.
+    const run = (command: string) => execSync(command, { cwd: source, stdio: "inherit" });
+    run("npm ci --no-audit --no-fund");
+    run("npm run build");
     const lite = JSON.parse(readFileSync(join(source, "lite.config.json"), "utf8")).version as string;
     const info = describe(lite, join(source, "dist/viewer/assets"), join(source, "assets"));
     writeFileSync(join(source, "dist/version.json"), JSON.stringify(info));

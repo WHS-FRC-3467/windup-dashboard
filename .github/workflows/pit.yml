@@ -39,3 +39,24 @@ jobs:
       - run: python3 -m venv robot/.venv && robot/.venv/bin/pip install -q -r robot/requirements-dev.txt
       - run: .venv/bin/python -m pytest -q
         working-directory: pit/robot
+
+  # The pit runs on a Mac, but people test on Windows, and paths and Python differ there.
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: pit
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: pit/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - run: python -m venv robot/.venv
+      - run: robot/.venv/Scripts/python -m pip install -q -r robot/requirements-dev.txt
+      - run: .venv/Scripts/python -m pytest -q
+        working-directory: pit/robot

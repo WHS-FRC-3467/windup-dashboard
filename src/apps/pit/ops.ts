@@ -5,7 +5,7 @@ import { ApiError, notFound } from "../../api/http";
 import { audit } from "../../auth/session";
 import { shortNames } from "../../checkin/board";
 import { randomId, sha256Hex } from "../../lib/crypto";
-import { SlackClient } from "../../slack/api";
+import { SlackApiError, SlackClient } from "../../slack/api";
 import { pitStatusSchema, type PitStatus, type SyncResponse } from "../../../pit/shared/online";
 import type { MyShift, NewDevice, PitCall, PitDevice, PitOverview, PitPerson, PitSetup, PitShift, ShiftInput } from "./types";
 
@@ -19,6 +19,8 @@ const MAX_SHIFT = 24 * HOUR;
 export const CALL_AGAIN_MS = 2 * 60_000;
 /** More than this in 10 minutes is a stuck key, not a pit. */
 const MAX_CALLS = 20;
+/** Slack's own errors that can come after the message was posted. Any other error from Slack means it wasn't. */
+const MAYBE_POSTED = new Set(["internal_error", "fatal_error", "service_unavailable", "request_timeout"]);
 
 interface NameRow {
   user_id: string;
@@ -255,14 +257,17 @@ export async function callToPit(env: Env, cfg: AppConfig, userId: string, now = 
     .bind(userId, now, now - CALL_AGAIN_MS, now - 10 * 60_000, MAX_CALLS)
     .first<{ id: number }>();
   if (!row) throw new ApiError(429, "just_called", `${who.name} was just called. Wait a couple of minutes to call again.`);
-  let ok = false;
+  const finish = (ok: 0 | 1) => env.DB.prepare("UPDATE pit_calls SET ok = ?2 WHERE id = ?1").bind(row.id, ok).run();
   try {
     await SlackClient.fromEnv(env).postMessage(cfg.pit.channel!, `<@${userId}> you're needed in the pit.`);
-    ok = true;
   } catch (e) {
     console.error("pit call failed", e);
+    // Without a clear no from Slack, they may have been pinged. `ok` stays NULL, so the wait before another call still holds.
+    if (!(e instanceof SlackApiError) || MAYBE_POSTED.has(e.code))
+      throw new ApiError(502, "slack_unsure", `Slack didn't answer, so ${who.name} may not have been called. Check Slack.`);
+    await finish(0);
+    throw new ApiError(502, "slack_failed", "Slack didn't accept the message. Check that the bot is in the pit channel.");
   }
-  await env.DB.prepare("UPDATE pit_calls SET ok = ?2 WHERE id = ?1").bind(row.id, ok ? 1 : 0).run();
-  if (!ok) throw new ApiError(502, "slack_failed", "Slack didn't accept the message. Check that the bot is in the pit channel.");
+  await finish(1);
   return { name: who.name };
 }

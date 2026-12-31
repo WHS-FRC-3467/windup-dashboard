@@ -14,9 +14,12 @@ const LOG = /^[^.].*\.(wpilogxz|wpilog(\.gz)?)$/;
 const SHOWN = 120;
 
 const robotFolder = fileURLToPath(new URL("../robot", import.meta.url));
+/** Where Python keeps its program in a virtual environment, and what it is called without one. */
+export const pythonNames = (windows: boolean) => (windows ? { venv: ".venv/Scripts/python.exe", plain: "python" } : { venv: ".venv/bin/python", plain: "python3" });
 const python = () => {
-  const venv = join(robotFolder, ".venv/bin/python");
-  return process.env.WINDUP_PIT_PYTHON ?? (existsSync(venv) ? venv : "python3");
+  const names = pythonNames(process.platform === "win32");
+  const venv = join(robotFolder, names.venv);
+  return process.env.WINDUP_PIT_PYTHON ?? (existsSync(venv) ? venv : names.plain);
 };
 
 /** Runs report.py on a log. A separate program, so a damaged log can't stop the TV or the robot link. */

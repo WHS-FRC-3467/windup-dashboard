@@ -197,6 +197,23 @@ describe("Windup Pit", () => {
       expect((await ring("U1")).status).toBe(200);
     });
 
+    it("doesn't ping again when Slack's answer is lost, because the message may be there", async () => {
+      const lost: (() => Response)[] = [
+        () => { throw new TypeError("connection lost"); },
+        () => new Response("<html>Bad gateway</html>", { status: 502 }),
+        () => Response.json({ ok: false, error: "internal_error" }),
+      ];
+      for (const [i, answer] of lost.entries()) {
+        let posts = 0;
+        vi.stubGlobal("fetch", async () => (posts++, answer()));
+        const who = `U${i + 1}`;
+        expect(await ring(who)).toMatchObject({ status: 502, body: { error: "slack_unsure" } });
+        expect((await ring(who)).status).toBe(429);
+        expect(posts).toBe(1);
+      }
+      expect((await call("mentor", "GET", "/overview")).body.calls.map((c: any) => c.ok)).toEqual([null, null, null]);
+    });
+
     it("stops a stuck key", async () => {
       await env.DB.prepare(`INSERT INTO pit_calls (user_id, at, ok) WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 20) SELECT 'X' || i, ?1, 1 FROM n`).bind(Date.now()).run();
       expect((await ring("U1")).status).toBe(429);

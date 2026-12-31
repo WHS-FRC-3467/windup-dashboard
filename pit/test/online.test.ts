@@ -147,7 +147,8 @@ describe("call to pit", () => {
     expect(await says(() => new Response("oops", { status: 502 }))).toContain("may not have been called");
     expect(await says(() => Response.json({ error: "slack_failed", message: "Slack didn't accept the message." }, { status: 502 }))).toBe("Not sent. Slack didn't accept the message.");
     expect(await says(() => Response.json({ error: "just_called", message: "Avery was just called." }, { status: 429 }))).toBe("Not sent. Avery was just called.");
-    expect(s.sent).toHaveLength(6);
+    expect(await says(() => Response.json({ error: "slack_unsure", message: "Slack didn't answer." }, { status: 502 }))).toContain("may not have been called");
+    expect(s.sent).toHaveLength(7);
   });
 
   it("isn't tried when an admin has calls off", async () => {

@@ -82,7 +82,7 @@ async function main() {
   };
   const first = await read();
   if (!first) {
-    console.error("Windup Pit isn't running. Start it first (npm run mac:status shows how).");
+    console.error("Windup Pit isn't running. Start it first (the README shows how).");
     process.exit(2);
   }
   console.log(`Testing for ${minutes} min. Keep the stream playing on the TV.\n`);

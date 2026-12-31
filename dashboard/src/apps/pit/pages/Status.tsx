@@ -107,6 +107,7 @@ export function PitStatusPage() {
             {data.calls.map((c) => (
               <li key={c.id}>
                 {c.name} <span className="muted">· {fmtTime(c.at)}</span> {c.ok === false && <Badge tone="bad">Not sent</Badge>}
+                {c.ok === null && <Badge tone="warn">Not confirmed</Badge>}
               </li>
             ))}
           </ul>

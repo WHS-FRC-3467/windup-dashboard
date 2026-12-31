@@ -1,9 +1,10 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { afterEach, expect, test } from "vitest";
 import { Crew } from "../server/crew.ts";
 import { PitDb } from "../server/db.ts";
+import { pythonNames } from "../server/logReports.ts";
 import { PitTests } from "../server/pitTests.ts";
 import { createApp } from "../server/app.ts";
 import { PitStore } from "../server/store.ts";
@@ -114,7 +115,7 @@ function setup(make: (file: string) => Promise<string>) {
 test("each log gets one report, kept through a restart, and damaged ones say why", async () => {
   const made: string[] = [];
   const s = setup(async (f) => {
-    made.push(f.split("/").at(-1)!);
+    made.push(basename(f));
     if (f.includes("bad")) throw new Error("This isn't a robot log");
     if (f.includes("odd")) return "{}";
     return JSON.stringify(report());
@@ -143,6 +144,11 @@ test("each log gets one report, kept through a restart, and damaged ones say why
   s.add("good.wpilogxz", "a longer log");
   await again.work();
   expect(again.snapshot().logs.find((l) => l.path === "njfla/good.wpilogxz")!.problem).toBe("made twice");
+});
+
+test("finds Python where each system keeps it", () => {
+  expect(pythonNames(true)).toEqual({ venv: ".venv/Scripts/python.exe", plain: "python" });
+  expect(pythonNames(false)).toEqual({ venv: ".venv/bin/python", plain: "python3" });
 });
 
 test("replays only open logs that were found", async () => {

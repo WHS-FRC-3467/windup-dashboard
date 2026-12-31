@@ -217,6 +217,29 @@ npm start                                                        # terminal 1
 Open <http://localhost:3467>. Before a pull request, run `npm run typecheck`, `npm test`, `npm run build` and,
 in `robot/`, `.venv/bin/python -m pytest`.
 
+## On Windows
+
+Everything works on Windows for testing or as a spare, except that it doesn't start by itself at login: the installer is only
+for the Mac. Install Node.js 24 and Python 3.10 or newer, then run these in PowerShell from the `pit` folder:
+
+```powershell
+npm ci
+npm run build
+python -m venv robot\.venv
+robot\.venv\Scripts\python -m pip install -r robot\requirements-dev.txt
+npm run viewer      # optional: replays and the 3D model
+```
+
+`npm run demo` needs nothing else. For a real robot, set the PC's Ethernet to the same address as in step 2 above, and use two windows:
+
+```powershell
+npm start                                                   # window 1, in pit
+cd robot; .venv\Scripts\python -m windup_robot              # window 2, in pit
+```
+
+Without a robot, run `cd robot; .venv\Scripts\python tests\fake_robot.py` in a third window, and add `--robot 127.0.0.1 --no-logs`
+to the command in window 2. Then open <http://localhost:3467>. Settings and logs are in `.windup-pit` in your user folder.
+
 ## Layout
 
 | Path | What it is |

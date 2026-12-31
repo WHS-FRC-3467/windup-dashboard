@@ -18,7 +18,7 @@ CREATE TABLE pit_shift_people (
 );
 CREATE INDEX idx_pit_shift_people_user ON pit_shift_people (user_id);
 
--- One row per call. ok: NULL while sending, then 1 or 0.
+-- One row per call. ok: NULL while sending, then 1 or 0. It stays NULL if Slack never answered.
 CREATE TABLE pit_calls (
   id      INTEGER PRIMARY KEY,
   user_id TEXT NOT NULL,

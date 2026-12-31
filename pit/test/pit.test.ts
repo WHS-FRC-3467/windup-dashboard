@@ -4,7 +4,7 @@ import { robotAddress } from "../server/config.ts";
 import { Crew } from "../server/crew.ts";
 import { PitDb } from "../server/db.ts";
 import { checkInternet } from "../server/internet.ts";
-import { findRobotSide, parseDefaultRoute } from "../server/network.ts";
+import { findRobotSide, parseDefaultRoute, parseWindowsRoute } from "../server/network.ts";
 import { PitTests } from "../server/pitTests.ts";
 import { testConfig, testFeed, testLink, testLogs, testNotes } from "./helpers.ts";
 import { LINK_TIMEOUT_MS, PitStore } from "../server/store.ts";
@@ -121,6 +121,17 @@ describe("networks", () => {
     expect(parseDefaultRoute("   route to: default\n  gateway: 172.20.10.1\n  interface: en7\n")).toBe("en7");
     expect(parseDefaultRoute("default via 10.0.0.1 dev eth0 proto static")).toBe("eth0");
     expect(parseDefaultRoute("")).toBeNull();
+  });
+
+  it("reads the way to the internet on Windows", () => {
+    const ip = (address: string) => [{ address, family: "IPv4", internal: false }] as never;
+    const all = { Ethernet: ip("10.34.67.15"), "Wi-Fi": ip("192.168.1.77") };
+    const table = (...routes: string[]) => `Network Destination        Netmask          Gateway       Interface  Metric\r\n${routes.join("\r\n")}\r\nPersistent Routes:\r\n          0.0.0.0          0.0.0.0      10.34.67.1       1\r\n`;
+    const wifi = "          0.0.0.0          0.0.0.0      192.168.1.1     192.168.1.77     35";
+    expect(parseWindowsRoute(table(wifi), all)).toBe("Wi-Fi");
+    // Windows uses the lowest metric, wherever it is in the list.
+    expect(parseWindowsRoute(table(wifi, "          0.0.0.0          0.0.0.0         On-link       10.34.67.15      5"), all)).toBe("Ethernet");
+    expect(parseWindowsRoute(table(), all)).toBeNull();
   });
 
   it("warns when internet traffic would go to the robot", () => {

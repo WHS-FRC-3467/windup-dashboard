@@ -6,7 +6,8 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { accessSync, constants, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, platform, userInfo } from "node:os";
-import { delimiter, join } from "node:path";
+// Mac paths, even when a dry run or a test is on Windows.
+import { delimiter, join } from "node:path/posix";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { loadConfig, pitHome, saveConfig } from "../server/config.ts";
 import { viewerInstalled } from "../server/replay.ts";
