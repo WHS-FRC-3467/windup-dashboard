@@ -175,7 +175,7 @@ const Finding = ({ f }: { f: LogFinding }) => (
       {f.at !== null && (
         <small>
           {" "}
-          first {f.at < 0 ? "before the match" : `at ${matchClock(f.at)}`} (log {f.logAt!.toFixed(1)} s)
+          {f.at < 0 ? "before the match" : `look at ${matchClock(f.at)}`} (log {f.logAt!.toFixed(1)} s)
         </small>
       )}
     </b>

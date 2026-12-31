@@ -162,7 +162,7 @@ restart or battery swap.** If you changed SystemCore's password, set `robotPassw
 
 A report is made for every log in `robot-logs`, newest first, a few seconds each. What went wrong comes from **logcheck**, the team's
 log checker (the same one Claude uses), in [robot/logcheck](robot/logcheck/README.md). It looks at power, wiring, communication, code,
-mechanisms, auto, odometry and cameras. Red is what to fix and yellow is what to look at. Each has its match time, and its log time to type into the viewer.
+mechanisms, auto, odometry and cameras. Red is what to fix and yellow is what to look at. Most name the moment to look at, in match time and in the log time to type into the viewer.
 
 **Not checked** lists what the log had no data for, so it could still be wrong. logcheck's limits were set with roboRIO logs from 2025
 and 2026. It reads SystemCore's brownouts and CAN buses, but no 2027 match log exists yet to test it with, and its swerve and camera checks look for

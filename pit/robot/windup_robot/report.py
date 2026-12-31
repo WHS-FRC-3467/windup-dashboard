@@ -159,13 +159,14 @@ def went_wrong(file: Path, start: float) -> dict:
         return {"findings": [], "passed": [], "notChecked": [{"check": "Everything", "why": found["error"][:300]}]}
     findings = []
     for f in found["findings"]:
-        first = min((t["from"] for t in f["times"]), default=None)
+        # logcheck lists the worst times first, and not all of them.
+        look = f["times"][0]["from"] if f["times"] else None
         findings.append({
             "level": {"FAIL": "bad", "WARN": "warn"}.get(f["level"], "info"),
             "title": f["title"][:300],
             "detail": f["detail"][:1000],
-            "at": None if first is None else round(first - start, 1),
-            "logAt": None if first is None else round(first, 1),
+            "at": None if look is None else round(look - start, 1),
+            "logAt": None if look is None else round(look, 1),
             "signals": f["signals"][:3],
         })  # fmt: skip
     return {"findings": findings, "passed": found["passed"], "notChecked": found["not_checked"]}
@@ -266,7 +267,7 @@ def make_report(log: Log, file: Path | None = None) -> dict:
         "battery": {
             "name": known("battery"),
             "resting": _round(statistics.median(before) if before else None, 2),
-            "min": _round(low[0] if low else None, 2),
+            "min": _round(low[0] if low else None, 3),
             "minAt": zero(low[1]) if low else None,
             "after": _round(statistics.median(after) if after else None, 2),
             "avgAmps": _round(_mean(amps_total, start, end) if on else None),

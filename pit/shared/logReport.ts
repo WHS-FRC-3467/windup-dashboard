@@ -35,7 +35,7 @@ export const logReportDataSchema = z.object({
         level: z.enum(["bad", "warn", "info"]),
         title: z.string(),
         detail: z.string(),
-        /** When it first happened, from the start of the match. null if it isn't about one moment. */
+        /** The moment to look at, from the start of the match. null if it isn't about one moment. */
         at: num,
         /** The same moment in the log's own time, as the log viewer shows it. */
         logAt: num,
