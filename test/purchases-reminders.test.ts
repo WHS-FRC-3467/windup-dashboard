@@ -7,7 +7,8 @@ import { seedConfig, TEST_CONFIG_YAML, testConfig } from "./helpers/config";
 import { parseConfigYaml } from "../src/config/schema";
 import { peopleInYaml, withoutPeople } from "../src/config/people";
 import { createRequest, decideRequest, withdrawRequest } from "../src/apps/purchases/ops";
-import { announceNewRequests, NEW_REQUEST_WINDOW_MS, remindStale } from "../src/apps/purchases/reminders";
+import { purchasesApi } from "../src/apps/purchases/api";
+import { announceNewRequests, NEW_REQUEST_WINDOW_MS, remindStale, sendReminderNow } from "../src/apps/purchases/reminders";
 
 const APPROVER = testConfig().access.admins[0];
 const DAY = 86_400_000;
@@ -166,5 +167,51 @@ describe("stale items", () => {
     await decideRequest(w2.env, approver, id, "approve"); // the clock restarts now
     const row = (await w2.env.DB.prepare("SELECT updated_at FROM purchase_items").first()) as { updated_at: number };
     expect(await remindStale(w2.env, w2.cfg, row.updated_at + 2 * DAY)).toBe(0);
+  });
+});
+
+describe("manual reminder", () => {
+  it("lists everything waiting, however new, with both automatic reminders off", async () => {
+    const w = await world(`{ ${PEOPLE}, new_requests: false }`);
+    await w.request(["Belt", "x".repeat(200)]);
+    await decideRequest(w.env, approver, await w.request(["Bolts"]), "approve");
+    expect(await sendReminderNow(w.env, w.cfg)).toEqual({ to: ["Ada"], notLinked: 0, toApprove: 2, carts: 1 });
+    const [dm] = await w.dms();
+    expect(dm.user_id).toBe("UAPP");
+    expect(dm.text).toContain("To approve (2)");
+    expect(dm.text).toContain("2 × Belt for Sam &lt;S&gt;, less than a day");
+    expect(dm.text).toContain("Lowes cart: 1 item");
+    expect(dm.text).not.toContain("x".repeat(61));
+  });
+
+  it("stays under Slack's 3,000 characters per block with many long names", async () => {
+    const w = await world(`{ ${PEOPLE} }`);
+    await w.request(Array.from({ length: 30 }, (_, k) => `${k} ${"&".repeat(20)}${"n".repeat(100)}`), { ...student, name: "N".repeat(80) });
+    expect((await sendReminderNow(w.env, w.cfg)).toApprove).toBe(30);
+    expect((await w.dms())[0].text.length).toBeLessThan(3000);
+  });
+
+  it("says why nothing was sent", async () => {
+    const code = async (w: Awaited<ReturnType<typeof world>>) => sendReminderNow(w.env, w.cfg).then(() => "sent", (e) => e.code);
+    expect(await code(await world(`{ ${PEOPLE} }`, false))).toBe("messages_off");
+    expect(await code(await world("{}"))).toBe("no_recipients");
+    const w = await world(`{ ${PEOPLE} }`);
+    expect(await code(w)).toBe("nothing_waiting");
+    await w.env.DB.prepare("UPDATE slack_users SET deleted = 1").run();
+    expect(await code(w)).toBe("no_slack_account");
+    expect(await w.dms()).toEqual([]);
+  });
+
+  it("is for admins only", async () => {
+    const w = await world(`{ ${PEOPLE} }`);
+    await w.request(["Belt"]);
+    const post = async (email: string) => {
+      await w.env.DB.prepare("INSERT INTO sessions (id, kind, subject, name, created_at, expires_at) VALUES (?1, 'google', ?1, 'X', ?2, ?3)").bind(email, Date.now(), Date.now() + DAY).run();
+      return (await purchasesApi.request("/reminders/send", { method: "POST", headers: { cookie: `att_dash=${email}` } }, w.env)).status;
+    };
+    expect(await post(testConfig().access.viewers[0])).toBe(403);
+    expect(await w.dms()).toEqual([]);
+    expect(await post(APPROVER)).toBe(200);
+    expect(await w.dms()).toHaveLength(1);
   });
 });

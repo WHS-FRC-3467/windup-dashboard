@@ -2,9 +2,10 @@
  * DMs to the people who approve and order parts (purchases.reminders.people):
  *   - new requests: one DM listing the requests that came in since the last 5-minute run;
  *   - stale items (off by default): a digest of items that have waited in Approvals or in a cart
- *     for more than `stale_days` days without a change.
+ *     for more than `stale_days` days without a change;
+ *   - "Send reminder" on the Approvals and Carts pages: everything waiting, sent when an admin asks.
  *
- * Both run from the cron (./jobs.ts), not from the request that adds the parts. So every way of
+ * The first two run from the cron (./jobs.ts), not from the request that adds the parts. So every way of
  * making a request is covered (dashboard, Slack, Claude connector), several requests in a row make
  * one DM, and nobody's request pays for it. Like all of Purchases' DMs they go through `dmQueue`,
  * so nothing is sent or recorded while purchases.send_messages is off.
@@ -15,11 +16,13 @@
 import { DateTime } from "luxon";
 import type { Env } from "../../env";
 import type { AppConfig } from "../../config/schema";
-import { staffSlackIds } from "../../auth/staffSlack";
+import { staffSlackAccounts, staffSlackIds } from "../../auth/staffSlack";
 import { jobRan, recordJob, recordJobs } from "../../jobs/jobRuns";
 import { esc } from "../../slack/blocks";
+import { ApiError } from "../../api/http";
 import { ownsRow } from "./db";
 import { dmQueue, type PurchaseDm } from "./notify";
+import type { ReminderSent } from "./types";
 
 const DAY_MS = 86_400_000;
 /** job_runs jobs: requests already announced (key: request id); days the stale check ran, and days it sent. */
@@ -38,6 +41,8 @@ const MAX_REQUESTS = 50;
 const MAX_ITEMS = 200;
 
 const days = (ms: number) => Math.floor(ms / DAY_MS);
+/** A name short enough that a full DM stays under Slack's 3,000 characters per block. */
+const short = (s: string) => esc(s.length > 60 ? `${s.slice(0, 59)}…` : s);
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 const listed = (lines: string[]) => (lines.length > MAX_LINES ? [...lines.slice(0, MAX_LINES), `…and ${lines.length - MAX_LINES} more`] : lines);
 const pageLink = (env: Env, page: string, label: string) => `<${env.PUBLIC_BASE_URL.replace(/\/+$/, "")}/purchases/${page}|${label}>`;
@@ -64,8 +69,8 @@ interface NewRequestRow {
 
 function newRequestsText(env: Env, rows: NewRequestRow[]): string {
   const lines = rows.map((r) => {
-    const what = r.title ? `${esc(r.title)} (${plural(r.items, "item")})` : r.items === 1 ? esc(r.first_item) : `${esc(r.first_item)} and ${r.items - 1} more`;
-    const from = r.requester_name ? ` from ${esc(r.requester_name)}` : "";
+    const what = r.title ? `${short(r.title)} (${plural(r.items, "item")})` : r.items === 1 ? short(r.first_item) : `${short(r.first_item)} and ${r.items - 1} more`;
+    const from = r.requester_name ? ` from ${short(r.requester_name)}` : "";
     return `• ${what}${from}${r.needed_by ? `, needed by ${r.needed_by}` : ""}${r.priority === "urgent" ? " *(urgent)*" : ""}`;
   });
   const head = rows.length === 1 ? "🛒 *New part request* waiting for approval:" : `🛒 *${rows.length} new part requests* waiting for approval:`;
@@ -106,7 +111,7 @@ export async function announceNewRequests(env: Env, cfg: AppConfig, now = Date.n
   return dmQueue(env, dms);
 }
 
-interface StaleRow {
+interface WaitingRow {
   name: string;
   qty: number;
   status: "pending" | "in_cart";
@@ -115,19 +120,25 @@ interface StaleRow {
   requester_name: string | null;
 }
 
-function staleText(env: Env, rows: StaleRow[], staleDays: number, now: number): string {
+const WAITING_SQL = `SELECT i.name, i.qty, i.status, i.vendor_name, i.updated_at, r.requester_name
+       FROM purchase_items i JOIN purchase_requests r ON r.id = i.request_id
+       WHERE i.status IN ('pending', 'in_cart') AND i.updated_at < ?1 ORDER BY i.updated_at LIMIT ?2`;
+
+/** A digest of waiting items (oldest first) under `head`: what to approve, then which carts to order. */
+function waitingText(env: Env, rows: WaitingRow[], head: string, now: number): string {
+  const age = (r: WaitingRow) => (now - r.updated_at < DAY_MS ? "less than a day" : plural(days(now - r.updated_at), "day"));
   const pending = rows.filter((r) => r.status === "pending");
-  const carts = new Map<string, StaleRow[]>();
+  const carts = new Map<string, WaitingRow[]>();
   for (const r of rows) if (r.status === "in_cart") carts.set(r.vendor_name, [...(carts.get(r.vendor_name) ?? []), r]);
-  const parts = [`⏰ *Purchases waiting more than ${plural(staleDays, "day")} without an update*`];
+  const parts = [head];
   if (pending.length) {
-    const lines = pending.map((r) => `• ${r.qty} × ${esc(r.name)}${r.requester_name ? ` for ${esc(r.requester_name)}` : ""}, ${plural(days(now - r.updated_at), "day")}`);
-    parts.push(`*To approve*\n${listed(lines).join("\n")}\n${pageLink(env, "approvals", "Open Approvals")}`);
+    const lines = pending.map((r) => `• ${r.qty} × ${short(r.name)}${r.requester_name ? ` for ${short(r.requester_name)}` : ""}, ${age(r)}`);
+    parts.push(`*To approve (${pending.length})*\n${listed(lines).join("\n")}\n${pageLink(env, "approvals", "Open Approvals")}`);
   }
   if (carts.size) {
     // Rows come oldest first, so each cart's first row is its oldest.
     const lines = [...carts].map(
-      ([vendor, its]) => `• ${esc(vendor)} cart: ${plural(its.length, "item")}, ${its.length === 1 ? "" : "oldest "}${plural(days(now - its[0].updated_at), "day")}`,
+      ([vendor, its]) => `• ${short(vendor)} cart: ${plural(its.length, "item")}, ${its.length === 1 ? "" : "oldest "}${age(its[0])}`,
     );
     parts.push(`*To order*\n${listed(lines).join("\n")}\n${pageLink(env, "carts", "Open Carts")}`);
   }
@@ -151,14 +162,10 @@ export async function remindStale(env: Env, cfg: AppConfig, now = Date.now()): P
 
   const waitMs = p.reminders.stale_days * DAY_MS;
   const [itemsRes, lastRes] = await env.DB.batch<any>([
-    env.DB.prepare(
-      `SELECT i.name, i.qty, i.status, i.vendor_name, i.updated_at, r.requester_name
-       FROM purchase_items i JOIN purchase_requests r ON r.id = i.request_id
-       WHERE i.status IN ('pending', 'in_cart') AND i.updated_at < ?1 ORDER BY i.updated_at LIMIT ?2`,
-    ).bind(now - waitMs, MAX_ITEMS),
+    env.DB.prepare(WAITING_SQL).bind(now - waitMs, MAX_ITEMS),
     env.DB.prepare("SELECT MAX(ran_at) AS at FROM job_runs WHERE job = ?1").bind(STALE_SENT_JOB),
   ]);
-  const rows = itemsRes.results as StaleRow[];
+  const rows = itemsRes.results as WaitingRow[];
   if (!rows.length) return 0;
   const last = (lastRes.results[0]?.at as number | null) ?? null;
   // Half a day of slack: the daily run is not at exactly the same minute every day.
@@ -167,9 +174,39 @@ export async function remindStale(env: Env, cfg: AppConfig, now = Date.now()): P
   const to = await recipients(env, cfg);
   if (!to.length) return 0;
   await recordJob(env, STALE_SENT_JOB, today, now);
-  const text = staleText(env, rows, p.reminders.stale_days, now);
+  const text = waitingText(env, rows, `⏰ *Purchases waiting more than ${plural(p.reminders.stale_days, "day")} without an update*`, now);
   return dmQueue(
     env,
     to.map(([, userId]) => ({ userId, text })),
   );
+}
+
+/**
+ * "Send reminder" (admins): DM the reminder recipients everything waiting for approval and every
+ * cart not ordered yet, however long it has waited. Works with both automatic reminders off, but
+ * not while messages are off. Throws an ApiError that says what to fix when nothing can be sent.
+ * It counts as a digest, so the automatic one doesn't repeat the same list the next morning.
+ */
+export async function sendReminderNow(env: Env, cfg: AppConfig, now = Date.now()): Promise<ReminderSent> {
+  const p = cfg.purchases;
+  if (!p.send_messages) throw new ApiError(409, "messages_off", "Nothing was sent: Slack messages from Purchases are off. Turn them on in Settings → Windup Purchases → Slack messages.");
+  const { people } = p.reminders;
+  if (!people.length) throw new ApiError(409, "no_recipients", "Nothing was sent: nobody is set to get reminders. Add them in Settings → Windup Purchases → Approval reminders.");
+  const accounts = await staffSlackAccounts(env, people);
+  if (!accounts.size) throw new ApiError(409, "no_slack_account", "Nothing was sent: the people set to get reminders have no Slack account linked. Link one in Settings → Dashboard access → Staff Slack accounts.");
+  const { results: rows } = await env.DB.prepare(WAITING_SQL).bind(now + 1, MAX_ITEMS).all<WaitingRow>();
+  if (!rows.length) throw new ApiError(409, "nothing_waiting", "Nothing was sent: nothing is waiting for approval or in a cart.");
+  const text = waitingText(env, rows, "🔔 *Purchases reminder:* these are waiting for you", now);
+  const queued = await dmQueue(
+    env,
+    [...accounts.values()].map((a) => ({ userId: a.userId, text })),
+  );
+  if (!queued) throw new ApiError(503, "queue_failed", "The reminder could not be sent. Please try again.");
+  await recordJob(env, STALE_SENT_JOB, DateTime.fromMillis(now, { zone: cfg.timezone }).toISODate()!, now);
+  return {
+    to: [...accounts.values()].map((a) => a.name ?? a.userId),
+    notLinked: new Set(people.map((e) => e.trim().toLowerCase())).size - accounts.size,
+    toApprove: rows.filter((r) => r.status === "pending").length,
+    carts: new Set(rows.filter((r) => r.status === "in_cart").map((r) => r.vendor_name)).size,
+  };
 }

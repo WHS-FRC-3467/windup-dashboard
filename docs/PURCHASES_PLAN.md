@@ -283,7 +283,10 @@ connector messages nobody. Marking a cart ordered sends nothing.
   without a change, in one digest after 9 AM. At most one a day, sent when an item newly passes the
   limit or when `stale_days` days have passed since the last digest.
 
-Both need `send_messages` on. What was sent is recorded in `job_runs`.
+- **Send Slack reminder** (admin button on Approvals and Carts, `POST /reminders/send`): everything waiting
+  for approval and every unordered cart, now, whatever the two switches above say.
+
+All need `send_messages` on; the button says why when nothing can be sent. What was sent is recorded in `job_runs`.
 
 ## 8. Dashboard
 

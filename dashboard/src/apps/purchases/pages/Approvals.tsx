@@ -5,6 +5,7 @@ import { Badge, ErrorBox, Loading, PageHeader, useApi, useFlash } from "../../..
 import { relative } from "../../../format";
 import { money, parseQty, pendingQtyEdits, plural } from "../logic";
 import { API, FlagBadges, ItemName, ItemStatusBadge, RequestHead, StockBadge, WithMeta } from "../shared";
+import { ReminderButton } from "../ReminderButton";
 
 /** Admins approve or deny pending items; mentors see the queue. */
 export function PurchaseApprovalsPage() {
@@ -41,6 +42,7 @@ export function PurchaseApprovalsPage() {
               {plural(pendingCount, "item")} waiting.{" "}
               {meta.canApprove ? "Approved items go into their store's cart (Carts tab)." : "Only admins can approve or deny; you can see the queue."}
             </p>
+            <ReminderButton meta={meta} flash={flash.show} />
             {flash.node}
             <div className="toolbar">
               <label className="inline-field">

@@ -5,6 +5,7 @@ import { ErrorBox, Loading, PageHeader, useApi, useFlash } from "../../../compon
 import { dayStart, relative } from "../../../format";
 import { centsToInput, money, parseDollars, plural, todayIso } from "../logic";
 import { AccountSelect, API, AskedFor, FlagBadges, ItemName, MoneyField, StockBadge, TagList, WithMeta, Modal } from "../shared";
+import { ReminderButton } from "../ReminderButton";
 import { QtyInputs, qtyChanges } from "../QtyInputs";
 
 type Flash = (tone: "good" | "bad" | "warn", text: string) => void;
@@ -40,6 +41,7 @@ export function PurchaseCartsPage() {
                 .
               </p>
             )}
+            <ReminderButton meta={meta} flash={flash.show} />
             {flash.node}
             {error && <ErrorBox message={error} onRetry={reload} />}
             {loading && !data ? (

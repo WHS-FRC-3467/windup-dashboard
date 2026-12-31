@@ -675,3 +675,13 @@ export interface SchoolPoDto {
   createdBy: string | null;
   updatedAt: number;
 }
+
+/** POST /reminders/send: who the manual reminder went to, and what it listed. */
+export interface ReminderSent {
+  /** Names of the people messaged. */
+  to: string[];
+  /** Recipients left out because they have no Slack account linked. */
+  notLinked: number;
+  toApprove: number;
+  carts: number;
+}

@@ -53,7 +53,7 @@ export function PurchasesSettingsEditor({ p, appOff, set }: PurchasesSettingsPro
 
       <section className="card" id="s-pu-reminders">
         <h3>Approval reminders</h3>
-        <p className="muted small">DMs from the Slack bot to the people who approve and order parts.</p>
+        <p className="muted small">DMs from the Slack bot to the people who approve and order parts. An admin can also send one any time with “Send Slack reminder” on the Approvals and Carts pages.</p>
         {!p?.send_messages && <p className="alert alert-warn">None of these are sent until “Send Slack messages from Purchases” above is on.</p>}
         <ListInput
           label="Who gets them (Google email)"

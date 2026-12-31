@@ -33,9 +33,10 @@ Purchases is off by default (`APPS_OFF_BY_DEFAULT`); students never see spending
 **Purchases never sends a Slack message while `purchases.send_messages` is false** (the default): `dmQueue()` in
 `src/apps/purchases/notify.ts` is its only send path. Requester DMs (approved, denied, shipped, arrived) go
 through `notifyRequesters()` there, called from the dashboard API only, never from a connector tool.
-DMs to the people who approve and order (`purchases.reminders`, private list `people`) come from the cron only
-(`reminders.ts`): new requests however they were made (connector included), batched per run, and an off-by-default
-daily digest of items waiting too long.
+DMs to the people who approve and order (`purchases.reminders`, private list `people`) come from `reminders.ts`,
+never from a connector tool. The cron sends new requests however they were made (connector included), batched per
+run, and an off-by-default daily digest of items waiting too long; an admin's "Send Slack reminder" button
+(`POST /reminders/send`) sends everything waiting now.
 **Windup CAM makes G-code that runs a machine.** The generator is PenguinCAM
 (`WHS-FRC-3467/PenguinCAM`). It runs in one of two places, chosen by `camMode()` in
 `src/apps/cam/service.ts`: with only the KV namespace `CAM_FILES` bound, in the signed-in person's
