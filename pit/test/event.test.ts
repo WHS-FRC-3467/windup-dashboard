@@ -7,6 +7,7 @@ import { Crew } from "../server/crew.ts";
 import { KEEP_EVENT_MS, PitDb } from "../server/db.ts";
 import { DEMO_LENGTH, DEMO_STARTS, demoEvent } from "../server/demo.ts";
 import { PitTests } from "../server/pitTests.ts";
+import { testConfig, testLink } from "./helpers.ts";
 import { PitStore } from "../server/store.ts";
 import {
   BRACKET_4,
@@ -156,10 +157,11 @@ describe("storage", () => {
 });
 
 it("sends the event once, then only state, until the event changes", async () => {
-  const store = new PitStore({ team: 3467, port: 3467, streamUrl: "", robotUser: "u", robotPassword: "p" });
+  const store = new PitStore(testConfig());
   store.setEvent(event([match()]));
   const { db } = new PitDb(":memory:");
-  const res = await createApp(store, new Crew(db, store), new PitTests(db, store), () => {}).request("http://localhost/api/events");
+  const crew = new Crew(db, store);
+  const res = await createApp(store, crew, new PitTests(db, store), testLink(db, store, crew), () => {}).request("http://localhost/api/events");
   const reader = res.body!.getReader();
   let text = "";
   const until = async (done: () => boolean) => {

@@ -5,6 +5,7 @@ import { Crew } from "../server/crew.ts";
 import { PitDb } from "../server/db.ts";
 import { demoRobot } from "../server/demo.ts";
 import { PitTests, deviceProblems } from "../server/pitTests.ts";
+import { testConfig, testLink } from "./helpers.ts";
 import { PitStore } from "../server/store.ts";
 import { gradeRun, pitReportSchema, shownRun, type PitReport } from "../shared/pitTest.ts";
 import { readyTiles, verdict } from "../shared/ready.ts";
@@ -31,7 +32,7 @@ const report = (run: number, channels: Record<string, Over> = {}, over: Partial<
 function setup() {
   const clock = { now: 1_000_000 };
   const { db } = new PitDb(":memory:");
-  const store = new PitStore({ team: 3467, port: 3467, streamUrl: "", robotUser: "u", robotPassword: "p" }, () => clock.now);
+  const store = new PitStore(testConfig(), () => clock.now);
   const crew = new Crew(db, store, () => clock.now);
   const tests = new PitTests(db, store, () => clock.now);
   const good: RobotReport = { ...demoRobot(), devices: [{ name: "Roller", connected: true }], alerts: [] };
@@ -48,7 +49,7 @@ function setup() {
     const s = see(report(2, channels));
     return gradeRun(s.last!, s.normals);
   };
-  return { clock, db, store, crew, tests, good, see, compared, app: createApp(store, crew, tests, () => {}) };
+  return { clock, db, store, crew, tests, good, see, compared, app: createApp(store, crew, tests, testLink(db, store, crew), () => {}) };
 }
 
 describe("what the robot sends", () => {

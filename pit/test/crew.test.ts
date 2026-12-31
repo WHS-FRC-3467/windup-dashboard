@@ -6,6 +6,7 @@ import { createApp } from "../server/app.ts";
 import { Crew } from "../server/crew.ts";
 import { PitDb } from "../server/db.ts";
 import { PitTests } from "../server/pitTests.ts";
+import { testConfig, testLink } from "./helpers.ts";
 import { PitStore } from "../server/store.ts";
 import { FULL_CHARGE_MS, durationText, parseChecklist, progress, suggestBattery, weakReason, type Battery } from "../shared/crew.ts";
 import type { EventData, Match } from "../shared/event.ts";
@@ -15,9 +16,9 @@ const MIN = 60_000;
 function setup(path = ":memory:") {
   const clock = { now: 1_000_000 };
   const db = new PitDb(path);
-  const store = new PitStore({ team: 3467, port: 3467, streamUrl: "", robotUser: "u", robotPassword: "p" }, () => clock.now);
+  const store = new PitStore(testConfig(), () => clock.now);
   const crew = new Crew(db.db, store, () => clock.now);
-  const app = createApp(store, crew, new PitTests(db.db, store), () => {});
+  const app = createApp(store, crew, new PitTests(db.db, store), testLink(db.db, store, crew), () => {});
   const call = async (method: string, path: string, body: unknown) => {
     const res = await app.request(`http://localhost/api/crew${path}`, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     return { status: res.status, ...((await res.json()) as { error?: string }) };

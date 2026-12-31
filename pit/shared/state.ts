@@ -3,6 +3,7 @@
  * Both halves of the pit program check against these definitions.
  */
 import { z } from "zod";
+import type { OnlinePerson, OnlineShift } from "./online.ts";
 import { pitReportSchema } from "./pitTest.ts";
 
 const num = z.number().nullable();
@@ -191,4 +192,19 @@ export function setupChecks(s: PitState): Check[] {
     internetCheck(s),
     networkCheck(s),
   ];
+}
+
+/** What came from Windup Dashboard, for the TV. The last copy is kept, so it still shows without internet. */
+export interface OnlineState {
+  /** A key has been saved on the Setup screen. */
+  connected: boolean;
+  /** When the dashboard last answered. */
+  syncedAt: number | null;
+  /** What went wrong the last time, in words, or null. */
+  problem: string | null;
+  shifts: OnlineShift[];
+  people: OnlinePerson[];
+  callsOn: boolean;
+  /** Admins change the checklist's items online, so the TV can't. */
+  checklistOnline: boolean;
 }

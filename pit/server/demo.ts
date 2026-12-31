@@ -3,6 +3,7 @@
  * `demoEvent(t)` is the whole event as it looks t milliseconds in, so any moment can be tested.
  */
 import type { DatabaseSync } from "node:sqlite";
+import type { SyncResponse } from "../shared/online.ts";
 import type { PitReport } from "../shared/pitTest.ts";
 import type { Crew } from "./crew.ts";
 import type { PitTests } from "./pitTests.ts";
@@ -286,6 +287,19 @@ export function addDemoPitTests(tests: PitTests): void {
   Object.assign(now.steps[1].channels[0], { connected: false, value: 0, amps: 0 });
   Object.assign(now.steps[4].channels[0], { value: 9.4, amps: 13 });
   tests.onReport({ ...robot, pitTest: now });
+}
+
+/** Made-up people and shifts. A call from the demo is never sent. */
+export function demoOnline(now: number): SyncResponse {
+  const people = ["Avery C.", "Casey N.", "Drew M.", "Jordan P.", "Morgan L.", "Riley B.", "Sam R.", "Taylor K."].map((name, i) => ({ id: `DEMO${i}`, name }));
+  const start = now - 70 * MIN;
+  const shift = (i: number, label: string, who: number[]) => ({ id: `s${i}${label}`, label, startAt: start + i * 120 * MIN, endAt: start + (i + 1) * 120 * MIN, people: who.map((w) => people[w]) });
+  return {
+    checklist: null,
+    people,
+    callsOn: true,
+    shifts: [shift(0, "Mechanical", [0, 3]), shift(0, "Electrical", [5]), shift(1, "Mechanical", [1, 6]), shift(1, "Electrical", [7])],
+  };
 }
 
 /** Made-up batteries and loans, so the Crew and Gear screens have something to show. */

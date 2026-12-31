@@ -9,19 +9,22 @@ import {
   type BatteryStatus,
   type CrewState,
 } from "../../shared/crew.ts";
-import type { PitState } from "../../shared/state.ts";
+import type { OnlineState, PitState } from "../../shared/state.ts";
+import { PitCrew } from "./PitCrew.tsx";
 import { moveRow, useSend } from "./send.ts";
 
-export function CrewScreen({ state, crew }: { state: PitState; crew: CrewState }) {
+export function CrewScreen({ state, crew, online }: { state: PitState; crew: CrewState; online: OnlineState | null }) {
   return (
-    <div className="crew">
-      <Checklist crew={crew} />
+    <div className={online?.connected ? "crew crew-3" : "crew"}>
+      <Checklist crew={crew} fixed={!!online?.checklistOnline} />
       <Batteries state={state} batteries={crew.batteries} />
+      {online?.connected && <PitCrew online={online} now={state.now} />}
     </div>
   );
 }
 
-function Checklist({ crew }: { crew: CrewState }) {
+/** `fixed`: admins change the items in Windup Dashboard. */
+function Checklist({ crew, fixed }: { crew: CrewState; fixed: boolean }) {
   const { error, run: request } = useSend();
   const [editing, setEditing] = useState(false);
   const list = useRef<HTMLUListElement>(null);
@@ -33,7 +36,7 @@ function Checklist({ crew }: { crew: CrewState }) {
     if (!editing) (list.current?.querySelector<HTMLElement>('[aria-checked="false"]') ?? list.current?.querySelector<HTMLElement>("[data-row]"))?.focus();
   }, [crew.run.id, editing]);
 
-  if (editing) return <EditChecklist source={crew.checklist} close={() => setEditing(false)} />;
+  if (editing && !fixed) return <EditChecklist source={crew.checklist} close={() => setEditing(false)} />;
   return (
     <section className="panel" aria-label="Checklist">
       <header className="panel-head">
@@ -66,9 +69,11 @@ function Checklist({ crew }: { crew: CrewState }) {
         <button type="button" className="btn" onClick={() => request("POST", "/start-over", {})} disabled={done === 0}>
           Start over
         </button>
-        <button type="button" className="btn" onClick={() => setEditing(true)}>
-          Edit list
-        </button>
+        {!fixed && (
+          <button type="button" className="btn" onClick={() => setEditing(true)}>
+            Edit list
+          </button>
+        )}
         <span role="alert" className="panel-error">
           {error}
         </span>

@@ -10,7 +10,8 @@ Shared Drive, and serves an admin/viewer dashboard. Product decisions and their 
 It is now **Windup Dashboard**, a hub of apps: **Windup Attendance** (the original product, pages
 under `/attendance/*`), **Windup Transport** (`/transport/*`, parent pages at `/p/<token>`).
 and **Windup Purchases** (`/purchases/*`: part requests, approvals, per-vendor carts, tracking,
-spending, reimbursements) and **Windup CAM** (`/cam/*`: G-code for the CNC router from DXF parts, staff only).
+spending, reimbursements) **Windup CAM** (`/cam/*`: G-code for the CNC router from DXF parts, staff only) and **Windup Pit** (`/pit/*`: pit
+shifts, checklist, call to pit, pit status; its other half is the pit TV in `pit/`).
 See [docs/HUB_PLAN.md](docs/HUB_PLAN.md), [docs/TRANSPORT_PLAN.md](docs/TRANSPORT_PLAN.md),
 [docs/PURCHASES_PLAN.md](docs/PURCHASES_PLAN.md) and [docs/CAM_PLAN.md](docs/CAM_PLAN.md). Every app is also usable from Claude through
 the **Claude connector**, an MCP server at `/mcp` with OAuth sign-in through the dashboard's Google login
@@ -45,6 +46,11 @@ browser is accepted only in browser mode and only through `storeBrowserJob`/`che
 never loosen those checks or accept one while `CAM` is bound. Never weaken a generator check here, never
 return a program to anyone but staff, and keep new CAM writes going through `src/apps/cam/ops.ts`.
 CAM is off by default, sends no Slack messages, and its connector tools are off by default.
+**Windup Pit sends one kind of Slack message**, "you're needed in the pit", only from `callToPit()` in `src/apps/pit/ops.ts`
+and only while `pit.send_messages` is on and `pit.channel` is set (both off by default). It mentions one person from the
+pit roster in a new message, on purpose, and refuses the same person twice within 2 minutes. No connector tool may reach it.
+The Mac mini signs in with its own key (`pit_devices`, hash only), which opens `/api/pit/device/*` and nothing else.
+Pit is off by default.
 The Slack app's display name is still "Windham Watcher" until it's renamed in Slack.
 
 **Production:** https://windham-watcher.team3467.workers.dev (Cloudflare Worker + D1), repo
@@ -103,6 +109,7 @@ and `npm run build`; these are exactly what the deploy workflow runs.
 | `src/mcp/` | Claude connector: `server.ts` (JSON-RPC at `/mcp`, which tools a person sees), `oauth.ts` (`@cloudflare/workers-oauth-provider`, `/authorize` consent page, grants in KV `OAUTH_KV`), `api.ts` (`/api/mcp/connections` for Settings), `types.ts` (the tool contract), `jsonSchema.ts` (zod → JSON Schema) |
 | `src/apps/purchases/` | Windup Purchases: `api.ts` (`/api/purchases`, contract in `types.ts`), `db.ts` (rows → DTOs), `ops.ts` (mutations), `spending.ts`, `treasurer.ts` (Treasurer tab: budget categories, month-end report, Booster approvals, WHS purchase orders), `files.ts` (Drive receipts), `tracking.ts` (17TRACK), `jobs.ts`, `slack.ts`, `vendors/` (Shopify stores, REV feed, other stores, polite fetcher) |
 | `src/apps/cam/` | Windup CAM: `api.ts` (`/api/cam`, contract in `types.ts`), `pages.ts` (the wizard and its calls at `/cam/x`), `ops.ts` (parts, jobs, KV bodies, size-based cleanup, Drive, the team CAM config), `service.ts` (client for the windup-cam Worker; `camMode`), `browser.ts` (browser mode: engine bundle from KV, boot page, checks on browser-computed results), `onshape.ts` (per-person Onshape OAuth, tokens encrypted in D1, import through windup-cam or, in browser mode, straight from Onshape; the panel shown inside Onshape, where a face is picked), `render.ts` (review pictures and checks, cached with the job), `zip.ts`, `mcp.ts` (11 `cam_*` tools; lengths in must carry a unit) |
+| `src/apps/pit/` | Windup Pit, online half: `api.ts` (`/api/pit`; `/device/*` is for the Mac mini's key, `/my` for students), `ops.ts` (shifts, checklist, sync, call to pit), `mcp.ts`. What the two halves send each other is in **`pit/shared/online.ts`**, the one file under `pit/` that the Worker uses, so a change to it deploys |
 | `dashboard/` | React + Vite SPA (dark/gold team theme in `dashboard/src/styles.css`). `App.tsx` is the shell; each app's pages, nav and routes are in `dashboard/src/apps/<id>/` (registry `dashboard/src/apps/index.ts`); hub-wide pages (Home, Settings, Help) stay in `dashboard/src/pages/`. Every app's pages live under its `base` path (e.g. `/attendance/...`); `legacyPrefixes` redirect old URLs |
 | `migrations/` | D1 schema, applied in order by the deploy workflow |
 | `config/config.yaml` | Bot settings (event types, channels, schedules, access lists) |
@@ -111,7 +118,7 @@ and `npm run build`; these are exactly what the deploy workflow runs.
 ## Windup Pit (`pit/`)
 
 `pit/` is the half of Windup Pit that runs on the Mac mini in the pit and shows on the TV. It is **not** part of
-the Worker: it has its own `package.json`, tests and workflow (`.github/workflows/pit.yml`), and a push that only
+the Worker (except `pit/shared/online.ts`, the format both halves check against): it has its own `package.json`, tests and workflow (`.github/workflows/pit.yml`), and a push that only
 changes `pit/` doesn't deploy. It uses `dashboard/src/styles.css` and `dashboard/public/logo.png`, so check
 the pit screens when you change those. Setup and layout are in [pit/README.md](pit/README.md). Rules that must hold:
 
@@ -120,6 +127,9 @@ the pit screens when you change those. Setup and layout are in [pit/README.md](p
   changes, change `PitTest.java` there and `pitReportSchema` here together, and regenerate `pit/test/fixtures/`.
 - **It never changes anything on the robot.** Logs are copied, never moved or deleted, and only while the robot is disabled.
 - **It stops reading on the field.** With the FMS attached, only the topics that report that stay subscribed.
+- **Each kind of data is changed on one side only**, so an outage can't cause a conflict: the dashboard owns shifts, the
+  checklist's items and who can be called; the Mac mini owns ticks, batteries, loans, pit tests and robot data.
+- **A call to pit is never retried.** A second try could ping someone twice.
 - **Old robot data is never shown as current.** The server drops it after 3 seconds without a report.
 - **The server listens on 127.0.0.1 only.**
 

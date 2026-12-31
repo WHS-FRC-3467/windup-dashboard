@@ -23,6 +23,7 @@ The dashboard is made of four apps. Each one can be switched on or off.
 | **Windup Transport** | Mentors, parents | Buses, carpools and student drivers for each event, with waitlists, roll call and a no-login page for parents. |
 | **Windup Purchases** | Students, mentors | Part requests from Slack (`/purchase`) or the dashboard, approvals, per-vendor carts, order tracking, budgets and reimbursements. |
 | **Windup CAM** | Mentors | Turns DXF parts into G-code for a CNC router, using [PenguinCAM](https://github.com/WHS-FRC-3467/PenguinCAM). |
+| **Windup Pit** | Mentors and students | Pit shifts, the match checklist, call to pit and pit status, plus the [pit TV](pit/README.md) on a Mac mini. |
 
 Who sees what:
 
@@ -77,7 +78,7 @@ Everything runs in one **Cloudflare Worker** with a **D1** (SQLite) database:
 
 ```
 src/                Worker (TypeScript, Hono)
-  apps/             the hub's apps: attendance, transport, purchases, cam
+  apps/             the hub's apps: attendance, transport, purchases, cam, pit
   slack/ google/    Slack and Google API clients
   jobs/             the 5-minute scheduler
   checkin/ slips/   QR check-in, permission slips
@@ -98,6 +99,7 @@ docs/               setup guide and design notes
 | [docs/TRANSPORT_PLAN.md](docs/TRANSPORT_PLAN.md) | Windup Transport |
 | [docs/PURCHASES_PLAN.md](docs/PURCHASES_PLAN.md) | Windup Purchases |
 | [docs/CAM_PLAN.md](docs/CAM_PLAN.md) | Windup CAM |
+| [docs/PIT_PLAN.md](docs/PIT_PLAN.md) | Windup Pit |
 | [docs/MCP_PLAN.md](docs/MCP_PLAN.md) | The Claude connector |
 | [AGENTS.md](AGENTS.md) | Architecture, conventions and gotchas, for anyone changing the code (people or AI coding agents) |
 

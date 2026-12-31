@@ -81,11 +81,11 @@ export function App() {
             <p>This screen comes back on its own. If it doesn't, restart the Mac mini.</p>
           </div>
         ) : screen === "0" ? (
-          <Setup state={state} streamOn={streamOn} />
+          <Setup state={state} online={live.online} streamOn={streamOn} />
         ) : screen === "1" ? (
           <MatchScreen state={state} event={live.event} view={view} streamOn={streamOn} />
         ) : screen === "2" && live.crew ? (
-          <CrewScreen state={state} crew={live.crew} />
+          <CrewScreen state={state} crew={live.crew} online={live.online} />
         ) : screen === "3" ? (
           <RobotScreen state={state} crew={live.crew} pitTest={live.pitTest} showTest={showTest} />
         ) : screen === "5" && live.crew ? (

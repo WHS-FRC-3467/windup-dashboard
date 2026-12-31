@@ -25,6 +25,12 @@ const schema = z.object({
   /** SystemCore's login for copying logs. These are its factory settings. */
   robotUser: z.string().default("systemcore"),
   robotPassword: z.string().default("systemcore"),
+  /** Windup Dashboard, and the key it gave this computer. Set the key on the Setup screen. */
+  dashboardUrl: z
+    .string()
+    .regex(/^(https:\/\/|http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/?$)/, "must start with https://")
+    .default("https://windham-watcher.team3467.workers.dev"),
+  dashboardKey: z.string().default(""),
 });
 export type Config = z.infer<typeof schema>;
 
@@ -49,6 +55,7 @@ export function loadConfig(): Config {
 export function saveConfig(config: Config): void {
   mkdirSync(pitHome(), { recursive: true });
   const tmp = `${file()}.tmp`;
-  writeFileSync(tmp, `${JSON.stringify(config, null, 2)}\n`);
+  // It holds the dashboard key, so only this account may read it.
+  writeFileSync(tmp, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
   renameSync(tmp, file());
 }

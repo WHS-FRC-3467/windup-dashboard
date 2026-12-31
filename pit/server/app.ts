@@ -8,14 +8,15 @@ import { logReportSchema, robotReportSchema } from "../shared/state.ts";
 import { embedUrl } from "../shared/stream.ts";
 import { pitHome, saveConfig, type Config } from "./config.ts";
 import type { Crew } from "./crew.ts";
-import { crewApi } from "./crewApi.ts";
+import { change, crewApi } from "./crewApi.ts";
+import type { DashboardLink } from "./dashboard.ts";
 import type { PitTests } from "./pitTests.ts";
 import type { PitStore } from "./store.ts";
 
 const dist = relative(process.cwd(), fileURLToPath(new URL("../web/dist", import.meta.url))) || ".";
 const LOCAL = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
-export function createApp(store: PitStore, crew: Crew, pitTests: PitTests, save: (c: Config) => void = saveConfig) {
+export function createApp(store: PitStore, crew: Crew, pitTests: PitTests, link: DashboardLink, save: (c: Config) => void = saveConfig) {
   const app = new Hono();
 
   // The server only listens on this computer. Checking the host as well stops a web page open in
@@ -36,6 +37,7 @@ export function createApp(store: PitStore, crew: Crew, pitTests: PitTests, save:
       let sentVersion = -1;
       let sentCrew = -1;
       let sentTest = -1;
+      let sentOnline = -1;
       let wake = () => {};
       const off = store.onChange(() => wake());
       stream.onAbort(() => {
@@ -62,6 +64,10 @@ export function createApp(store: PitStore, crew: Crew, pitTests: PitTests, save:
         if (sentTest !== pitTests.version) {
           sentTest = pitTests.version;
           await stream.writeSSE({ event: "pitTest", data: JSON.stringify(pitTests.snapshot()) });
+        }
+        if (sentOnline !== link.version) {
+          sentOnline = link.version;
+          await stream.writeSSE({ event: "online", data: JSON.stringify(link.snapshot()) });
         }
         await stream.writeSSE({ event: "state", data: JSON.stringify(store.snapshot()) });
         await next;
@@ -131,7 +137,11 @@ export function createApp(store: PitStore, crew: Crew, pitTests: PitTests, save:
     return c.json({ ok: true });
   });
 
-  app.route("/api/crew", crewApi(crew));
+  app.get("/api/online", (c) => c.json(link.snapshot()));
+  app.put("/api/online/key", (c) => change(c, z.object({ key: z.string().max(200) }), (b) => link.setKey(b.key)));
+  app.post("/api/online/call", (c) => change(c, z.object({ userId: z.string().min(1).max(30) }), (b) => link.call(b.userId)));
+
+  app.route("/api/crew", crewApi(crew, () => link.snapshot().checklistOnline));
 
   app.all("/api/*", (c) => c.json({ error: "Not found" }, 404));
   app.use("*", serveStatic({ root: dist }));

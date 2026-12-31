@@ -226,6 +226,9 @@ hub:
     # machine check in the plan has passed.
     cam:
       enabled: true
+    # Windup Pit: pit shifts, the match checklist, call to pit and pit status (docs/PIT_PLAN.md).
+    pit:
+      enabled: false
 
 # Claude connector (MCP server at /mcp; see docs/MCP_PLAN.md). Mentors on the access list connect
 # Claude to Windup Dashboard with their Google sign-in and use each app's tools with their own role.
@@ -246,6 +249,10 @@ mcp:
     # Load DXF parts, generate G-code, read job history and renders. Off until switched on;
     # `write` lets admins generate and change the CAM config through Claude.
     cam:
+      enabled: false
+      write: false
+    # Pit status and shifts: student names. `write` lets admins add shifts through Claude.
+    pit:
       enabled: false
       write: false
 
@@ -396,3 +403,12 @@ cam:
   drive_folder_id: "1KsYnj61exZN7B4dWOlKPHeQsOWwl9QyQ"
   # G-code longer than this is not sent to Claude in full.
   claude_gcode_max_chars: 60000
+
+# Windup Pit (docs/PIT_PLAN.md). Shifts, the checklist and the Mac mini's key are kept in the app.
+pit:
+  # Call to pit: someone at the pit TV picks a name, and the bot posts in `channel` and mentions them.
+  # Off: Pit never sends a Slack message.
+  send_messages: false
+  # channel: C0123ABCD
+  # Slack user groups whose members can be on shifts and be called. Empty = roster.default_usergroups.
+  usergroups: []

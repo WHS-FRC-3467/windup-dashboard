@@ -3,12 +3,14 @@ import { parseArgs } from "node:util";
 import { createApp } from "./app.ts";
 import { loadConfig } from "./config.ts";
 import { Crew } from "./crew.ts";
+import { DashboardLink, SYNC_EVERY_MS } from "./dashboard.ts";
 import { PitDb } from "./db.ts";
-import { DEMO_LENGTH, DEMO_STARTS, addDemoCrew, addDemoPitTests, demoEvent, demoRobot } from "./demo.ts";
+import { DEMO_LENGTH, DEMO_STARTS, addDemoCrew, addDemoPitTests, demoEvent, demoOnline, demoRobot } from "./demo.ts";
 import { checkInternet } from "./internet.ts";
 import { readNetwork } from "./network.ts";
 import { PitTests } from "./pitTests.ts";
 import { PitStore } from "./store.ts";
+import { pitStatus } from "../shared/status.ts";
 
 const store = new PitStore(loadConfig());
 
@@ -50,6 +52,8 @@ if (args.demo) {
   addDemoCrew(db.db, crew);
   addDemoPitTests(pitTests);
 }
+const link = new DashboardLink(db.db, store, crew, () => pitStatus(store.snapshot(), crew.snapshot(), pitTests.snapshot(), store.event));
+if (args.demo) link.show(demoOnline(Date.now()));
 
 /** Runs `job` forever, waiting between runs. One failure is logged and never stops the next run. */
 async function every(ms: number, job: () => Promise<void>): Promise<never> {
@@ -59,7 +63,7 @@ async function every(ms: number, job: () => Promise<void>): Promise<never> {
   }
 }
 
-const server = serve({ fetch: createApp(store, crew, pitTests).fetch, hostname: "127.0.0.1", port: store.config.port }, (info) =>
+const server = serve({ fetch: createApp(store, crew, pitTests, link).fetch, hostname: "127.0.0.1", port: store.config.port }, (info) =>
   console.log(`Windup Pit is at http://localhost:${info.port}`),
 );
 server.on("error", (e: NodeJS.ErrnoException) => {
@@ -75,5 +79,6 @@ void every(10_000, async () => {
   store.network = await readNetwork(store.snapshot().robotHost);
   store.changed();
 });
+if (!args.demo) void every(SYNC_EVERY_MS, () => link.sync());
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => process.exit(0));

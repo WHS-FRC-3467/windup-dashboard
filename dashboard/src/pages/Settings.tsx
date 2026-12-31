@@ -17,6 +17,7 @@ import { SettingsNav, type NavNode } from "../settings/SettingsNav";
 import { TransportSettingsEditor, transportNavNodes } from "../settings/TransportSettingsEditor";
 import { PurchasesSettingsEditor, purchasesNavNodes } from "../settings/PurchasesSettingsEditor";
 import { CamSettingsEditor, camNavNodes } from "../settings/CamSettingsEditor";
+import { PitSettingsEditor, pitNavNodes } from "../settings/PitSettingsEditor";
 import { rawAppEnabled } from "../settings/transportDefaults";
 import { APPS } from "../apps/index";
 
@@ -92,6 +93,7 @@ export function SettingsPage() {
   const transportOff = !rawAppEnabled(r, "transport", APPS_OFF_BY_DEFAULT);
   const purchasesOff = !rawAppEnabled(r, "purchases", APPS_OFF_BY_DEFAULT);
   const camOff = !rawAppEnabled(r, "cam", APPS_OFF_BY_DEFAULT);
+  const pitOff = !rawAppEnabled(r, "pit", APPS_OFF_BY_DEFAULT);
   const navTree: NavNode[] = [
     {
       id: "s-general",
@@ -121,6 +123,7 @@ export function SettingsPage() {
     { id: "s-transport", label: "Windup Transport", note: transportOff ? "off" : undefined, children: transportNavNodes(r.transport) },
     { id: "s-purchases", label: "Windup Purchases", note: purchasesOff ? "off" : undefined, children: purchasesNavNodes() },
     { id: "s-cam", label: "Windup CAM", note: camOff ? "off" : undefined, children: camNavNodes() },
+    { id: "s-pit", label: "Windup Pit", note: pitOff ? "off" : undefined, children: pitNavNodes() },
     { id: "s-save", label: "Save" },
     { id: "s-history", label: "History" },
   ];
@@ -382,6 +385,8 @@ export function SettingsPage() {
           <PurchasesSettingsEditor p={r.purchases} appOff={purchasesOff} set={set} />
 
           <CamSettingsEditor cam={r.cam} appOff={camOff} set={set} />
+
+          <PitSettingsEditor p={r.pit} appOff={pitOff} set={set} channels={channels} usergroups={usergroups} />
           </div>
         </div>
       )}

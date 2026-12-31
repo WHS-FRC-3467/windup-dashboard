@@ -1,8 +1,8 @@
 # Windup Pit
 
 The pit half of Windup Dashboard. It runs on the pit Mac mini, shows on the TV and reads the robot
-over Ethernet. Working now: Setup (phase 0), Match (phase 1), Crew and Gear (phase 2), Robot (phase 3) and the
-pit test (phase 4).
+over Ethernet. Working now: Setup (phase 0), Match (phase 1), Crew and Gear (phase 2), Robot (phase 3), the
+pit test (phase 4), and shifts and call to pit through Windup Dashboard.
 
 **The Match screen has no live data yet.** It needs the Nexus and Blue Alliance connections, which need API
 keys. Until then, try it with the demo event below. Logs is a placeholder.
@@ -41,7 +41,10 @@ npm run mac:install
 
 The TV page opens in Chrome, full screen. Press Cmd+Q to leave it.
 
-**5. Restart the Mac and check that everything comes back.** Turn on automatic login first (System Settings →
+**5. Connect it to Windup Dashboard** for shifts and call to pit. An admin opens Windup Pit → Checklist and Mac mini there and makes
+a key. Press 0 on the TV and paste it into **Dashboard key**. Everything else works without this step.
+
+**6. Restart the Mac and check that everything comes back.** Turn on automatic login first (System Settings →
 Users & Groups). If macOS asks to let a program find devices on your local network, allow it. If the
 robot works from Terminal but not after a restart, check System Settings → Privacy & Security → Local Network.
 
@@ -65,8 +68,8 @@ wasn't read, but the network test can still pass.
 | 0 | Setup |
 | V | Video on or off. From another Match view, goes back to the video |
 | B, R, S, M | On the Match screen: bracket, rankings, schedule, pit map. The same key again goes back |
-
 | T | On the Robot screen: pit test steps or the device list |
+| C | On the Crew screen: find someone to call |
 | Up, Down, Space | On Crew and Gear: move through a list and press the button |
 
 On the pit map, type a team number to find its pit, then press Enter or Esc to use the keys again.
@@ -85,7 +88,12 @@ team, edit `config.json` there (`robotHost`, `team`) and run `npm run mac:instal
 ## Crew screen
 
 **Checklist.** Every match starts with a blank list, and the old one stays in the records. With no match coming up it
-says "Practice"; use **Start over** for a new one. **Edit list** changes the items for every match.
+says "Practice"; use **Start over** for a new one. **Edit list** changes the items for every match. Once an admin saves a list in
+Windup Dashboard, it is changed there instead.
+
+**Pit crew** shows once the Mac mini is connected to Windup Dashboard: who is on shift now and next, and **Call to pit**, which posts in
+Slack and mentions one person. Shifts still show without internet, from the last copy. Calls need internet, and the screen
+says if one wasn't sent. More in [docs/PIT_PLAN.md](../docs/PIT_PLAN.md).
 
 **Batteries.** When the robot reads a new battery's tag, that battery is marked in the robot and the old one is marked
 "Needs charging". The only thing to press is **On charger**. If the tag reader isn't working, use **In robot**.
@@ -181,6 +189,7 @@ in `robot/`, `.venv/bin/python -m pytest`.
 | `web/` | TV screens (React), using the dashboard's theme |
 | `shared/event.ts` | One event in our own shape, plus the match, countdown and bracket rules |
 | `server/crew.ts` | Checklist, batteries and borrowed tools. The rules are in `shared/crew.ts` |
+| `shared/online.ts`, `server/dashboard.ts` | What this computer and Windup Dashboard send each other, and the link that does it |
 | `shared/ready.ts` | The readiness rules behind the Robot screen |
 | `shared/pitTest.ts`, `server/pitTests.ts` | Pit test grading, and following and saving runs |
 | `server/db.ts` | Local storage (SQLite, `pit.db` in the settings folder). Keeps the last event data for a day |
