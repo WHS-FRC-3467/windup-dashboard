@@ -2,9 +2,9 @@
 
 The pit half of Windup Dashboard. It runs on the pit Mac mini, shows on the TV and reads the robot
 over Ethernet. Working now: Setup (phase 0), Match (phase 1), Crew and Gear (phase 2), Robot (phase 3), the
-pit test (phase 4), and shifts and call to pit through Windup Dashboard.
+pit test (phase 4), match reports and replay (phase 5), and shifts and call to pit through Windup Dashboard.
 
-Logs is a placeholder. **The live match data has only been tested against a stand-in** written from Nexus's and The Blue
+**The live match data has only been tested against a stand-in** written from Nexus's and The Blue
 Alliance's documentation, not the real services.
 
 It never controls the robot. It only reads, and it stops reading when the robot is on the field. The pit test is run by robot
@@ -73,6 +73,7 @@ wasn't read, but the network test can still pass.
 | V | Video on or off. From another Match view, goes back to the video |
 | B, R, S, M | On the Match screen: bracket, rankings, schedule, pit map. The same key again goes back |
 | T | On the Robot screen: pit test steps or the device list |
+| R, Up, Down | On the Logs screen: replay the match, or choose another |
 | C | On the Crew screen: find someone to call |
 | Up, Down, Space | On Crew and Gear: move through a list and press the button |
 
@@ -84,6 +85,7 @@ On the pit map, type a team number to find its pit, then press Enter or Esc to u
 |---|---|
 | `npm run mac:status` | Shows what is running and where the logs are |
 | `npm run mac:install` | Installs, or updates after a `git pull` (run `npm ci` first) |
+| `npm run viewer` | Gets the latest log viewer from the team's log-viewer repo. Needs internet |
 | `npm run mac:uninstall` | Stops everything and removes it from login |
 
 Settings and logs are in `~/Library/Application Support/Windup Pit`. To use another robot address or
@@ -132,6 +134,22 @@ already publish. CANivore buses, like `Drivetrain`, have no load or error figure
 Each copy is compared with the original. Nothing on the robot is changed or deleted, so clear old logs yourself when storage
 runs low. AdvantageKit keeps writing one log until robot code restarts, so **a match's log is copied after the next
 restart or battery swap.** If you changed SystemCore's password, set `robotPassword` in `config.json`.
+
+## Logs screen
+
+A report is made for every log in `robot-logs`, newest first, a second or two each. **Worth a look** names what went wrong:
+brownouts, devices that dropped out, lost connections, CAN errors, hot motors, and motors working much harder or less than in
+earlier matches. Devices that drop at the same instant are shown as one problem, because they usually share a wire.
+
+Brownouts turn red when there were more than usual, so a robot that always browns out doesn't show every match in red. The
+limits are in `shared/logReport.ts`. They are our own starting points, set from the 58 logs of 2026.
+
+**Replay** opens the log in the team's log viewer, from this computer, so it needs no internet. The viewer is AdvantageScope Lite.
+It shows a welcome message the first time; someone has to read and accept it once. Test versions of it also ask to be updated after a date
+(January 9, 2027 for `v27.0.0-alpha-6`); Cancel carries on. To update, change `lite.config.json` in log-viewer, then run
+`npm run viewer`.
+
+To look at old logs, copy them into any folder inside `robot-logs`. `.wpilog`, `.wpilogxz` and `.wpilog.gz` all work.
 
 ## Pit test
 
@@ -197,6 +215,8 @@ in `robot/`, `.venv/bin/python -m pytest`.
 | `shared/online.ts`, `server/dashboard.ts` | What this computer and Windup Dashboard send each other, and the link that does it |
 | `shared/ready.ts` | The readiness rules behind the Robot screen |
 | `shared/pitTest.ts`, `server/pitTests.ts` | Pit test grading, and following and saving runs |
+| `robot/windup_robot/report.py`, `shared/logReport.ts`, `server/logReports.ts` | Match reports: measuring a log, deciding what is worth a look, and making one per log |
+| `server/replay.ts`, `scripts/viewer-setup.ts` | Serving the team's log viewer, and installing it |
 | `server/db.ts` | Local storage (SQLite, `pit.db` in the settings folder). Keeps the last event data for a day |
 | `robot/` | Robot link (Python). Reads NetworkTables ports 5810 (robot code) and 6810 (SystemCore), and copies logs over SSH |
 | `scripts/` | Mac installer and network test |

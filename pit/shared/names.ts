@@ -6,11 +6,14 @@ export function deviceName(path: string): string {
   return path
     .replace(/^Drive\/Module/, "")
     .replace(/^Drive\/(?=Gyro)/, "")
+    // 2026 logs number the modules and join some words.
+    .replace(/^(\d)\//, (_, n: string) => `${["Front Left", "Front Right", "Back Left", "Back Right"][Number(n)] ?? `Module ${n}`} `)
+    .replaceAll("_", " ")
     .replaceAll("/", " ")
     .replace(/([a-z])([A-Z])/g, "$1 $2")
     .replace(/^./, (c) => c.toUpperCase())
     // W8-Library names its cameras only by side.
-    .replace(/^(Left|Right)$/, "$1 Camera");
+    .replace(/^((front|back) )?(left|right)$/i, (c) => `${c.replace(/\b[a-z]/g, (x) => x.toUpperCase())} Camera`);
 }
 
 /** "A, B and 2 more" */

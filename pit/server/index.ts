@@ -1,11 +1,14 @@
 import { serve } from "@hono/node-server";
+import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { createApp } from "./app.ts";
-import { loadConfig } from "./config.ts";
+import { loadConfig, pitHome } from "./config.ts";
 import { Crew } from "./crew.ts";
 import { DashboardLink, SYNC_EVERY_MS } from "./dashboard.ts";
 import { PitDb } from "./db.ts";
-import { DEMO_LENGTH, DEMO_STARTS, addDemoCrew, addDemoPitTests, demoEvent, demoOnline, demoRobot } from "./demo.ts";
+import { LogReports } from "./logReports.ts";
+import { viewerInstalled } from "./replay.ts";
+import { DEMO_LENGTH, DEMO_STARTS, addDemoCrew, addDemoLogs, addDemoPitTests, demoEvent, demoOnline, demoRobot } from "./demo.ts";
 import { EventFeed, FEED_URLS } from "./feeds/feed.ts";
 import { checkInternet } from "./internet.ts";
 import { readNetwork } from "./network.ts";
@@ -56,6 +59,9 @@ if (args.demo) {
 const link = new DashboardLink(db.db, store, crew, () => pitStatus(store.snapshot(), crew.snapshot(), pitTests.snapshot(), store.event));
 if (args.demo) link.show(demoOnline(Date.now()));
 
+const logs = new LogReports(db.db, store, join(pitHome(), "robot-logs"), viewerInstalled);
+if (args.demo) addDemoLogs(logs);
+
 /** scripts/fake-feeds.ts stands in for both services, so this can be tried without keys. */
 const fake = process.env.WINDUP_FAKE_FEEDS;
 const feed = new EventFeed(store, db, { urls: fake ? { nexus: `${fake}/nexus`, tba: `${fake}/tba` } : FEED_URLS });
@@ -68,7 +74,7 @@ async function every(ms: number, job: () => Promise<void>): Promise<never> {
   }
 }
 
-const server = serve({ fetch: createApp(store, crew, pitTests, link, feed).fetch, hostname: "127.0.0.1", port: store.config.port }, (info) =>
+const server = serve({ fetch: createApp(store, crew, pitTests, link, feed, logs).fetch, hostname: "127.0.0.1", port: store.config.port }, (info) =>
   console.log(`Windup Pit is at http://localhost:${info.port}`),
 );
 server.on("error", (e: NodeJS.ErrnoException) => {
@@ -84,6 +90,10 @@ void every(10_000, async () => {
   store.network = await readNetwork(store.snapshot().robotHost);
   store.changed();
 });
+if (!args.demo)
+  void every(5000, async () => {
+    while (await logs.work());
+  });
 if (!args.demo) void every(1000, () => feed.poll());
 if (!args.demo) void every(SYNC_EVERY_MS, () => link.sync());
 

@@ -11,13 +11,15 @@ import type { Crew } from "./crew.ts";
 import { change, crewApi } from "./crewApi.ts";
 import type { DashboardLink } from "./dashboard.ts";
 import type { EventFeed } from "./feeds/feed.ts";
+import type { LogReports } from "./logReports.ts";
 import type { PitTests } from "./pitTests.ts";
+import { replayRoutes } from "./replay.ts";
 import type { PitStore } from "./store.ts";
 
 const dist = relative(process.cwd(), fileURLToPath(new URL("../web/dist", import.meta.url))) || ".";
 const LOCAL = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
-export function createApp(store: PitStore, crew: Crew, pitTests: PitTests, link: DashboardLink, feed: EventFeed, save: (c: Config) => void = saveConfig) {
+export function createApp(store: PitStore, crew: Crew, pitTests: PitTests, link: DashboardLink, feed: EventFeed, logs: LogReports, save: (c: Config) => void = saveConfig) {
   const app = new Hono();
 
   // The server only listens on this computer. Checking the host as well stops a web page open in
@@ -39,6 +41,7 @@ export function createApp(store: PitStore, crew: Crew, pitTests: PitTests, link:
       let sentCrew = -1;
       let sentTest = -1;
       let sentOnline = -1;
+      let sentLogs = -1;
       let wake = () => {};
       const off = store.onChange(() => wake());
       stream.onAbort(() => {
@@ -69,6 +72,10 @@ export function createApp(store: PitStore, crew: Crew, pitTests: PitTests, link:
         if (sentOnline !== link.version) {
           sentOnline = link.version;
           await stream.writeSSE({ event: "online", data: JSON.stringify(link.snapshot()) });
+        }
+        if (sentLogs !== logs.version) {
+          sentLogs = logs.version;
+          await stream.writeSSE({ event: "logs", data: JSON.stringify(logs.snapshot()) });
         }
         await stream.writeSSE({ event: "state", data: JSON.stringify(store.snapshot()) });
         await next;
@@ -150,6 +157,9 @@ export function createApp(store: PitStore, crew: Crew, pitTests: PitTests, link:
   app.get("/api/online", (c) => c.json(link.snapshot()));
   app.put("/api/online/key", (c) => change(c, z.object({ key: z.string().max(200) }), (b) => link.setKey(b.key)));
   app.post("/api/online/call", (c) => change(c, z.object({ userId: z.string().min(1).max(30) }), (b) => link.call(b.userId)));
+
+  app.get("/api/logs", (c) => c.json(logs.snapshot()));
+  app.route("/replay", replayRoutes(logs, () => store.config.team));
 
   app.route("/api/crew", crewApi(crew, () => link.snapshot().checklistOnline));
 

@@ -6,6 +6,8 @@ import type { DatabaseSync } from "node:sqlite";
 import type { SyncResponse } from "../shared/online.ts";
 import type { PitReport } from "../shared/pitTest.ts";
 import type { Crew } from "./crew.ts";
+import type { LogReportData } from "../shared/logReport.ts";
+import type { LogReports } from "./logReports.ts";
 import type { PitTests } from "./pitTests.ts";
 import type { RobotReport } from "../shared/state.ts";
 import { BRACKET_8, type EventData, type Match, type Side } from "../shared/event.ts";
@@ -330,4 +332,43 @@ export function addDemoCrew(db: DatabaseSync, crew: Crew): void {
   crew.addLoan({ team: "9921", item: "Zip ties", qty: 20 });
   crew.addLoan({ team: "9914", item: "1/8 in polycarb sheet", qty: 1, given: true });
   crew.setLoan(1, "needed");
+}
+
+/** Reports of the demo's practice matches. There are no logs behind them, so they can't be replayed. */
+export function addDemoLogs(logs: LogReports, now = Date.now()): void {
+  const report = (n: number, over: Partial<LogReportData>): LogReportData => {
+    const wave = (t: number) => 9.2 - t / 120 + 1.6 * rand(n * 1000 + t * 2) - 1.8 * rand(n * 7 + t);
+    const enabled: [number, number][] = [[0, 20], [23, 140]];
+    const chart: [number, number][] = [];
+    for (let t = -10; t <= 178; t += 0.5) chart.push([t, enabled.some(([a, s]) => t >= a && t < a + s) ? Number(wave(t).toFixed(2)) : t < 0 ? 12.8 : 12.1]);
+    const low = chart.reduce((a, b) => (b[1] < a[1] ? b : a));
+    const motor = (name: string, avgAmps: number, maxC: number) => ({ name, startC: 26, maxC, avgAmps: avgAmps + rand(n + avgAmps), maxAmps: avgAmps * 3 });
+    return {
+      v: 1,
+      match: { event: "demo", level: "practice", number: n, replay: 1 },
+      startedAt: null,
+      logSeconds: 320,
+      bootSeconds: 110,
+      enabledSeconds: 160,
+      endsEnabled: false,
+      whole: false,
+      code: { project: "Demo", branch: "main", sha: null, built: null, dirty: null },
+      battery: { name: `Battery ${n}`, resting: 12.8, min: low[1], minAt: low[0], after: 12.1, avgAmps: 96, maxAmps: 190 },
+      ampsMeasured: false,
+      brownouts: chart.filter(([, v]) => v < 6.75).map(([t]) => [t, 0.1]),
+      enabled,
+      voltsChart: chart,
+      energy: [],
+      devices: [],
+      links: { radio: [], driverStation: [] },
+      motors: ["FrontLeft", "FrontRight", "BackLeft", "BackRight"].flatMap((m) => [motor(`Drive/Module${m}/Drive`, 34, 48), motor(`Drive/Module${m}/Steer`, 9, 39)]).concat(motor("Intake Roller", 11, 52), motor("Tower", 8, 41), motor("Flywheel", 4, 38)),
+      buses: [{ name: "can_s0", avgLoad: 58, maxLoad: 71, newErrors: 0, offs: 0 }],
+      loops: null,
+      alerts: [],
+      ...over,
+    };
+  };
+  const hot = report(4, { devices: [{ name: "Drive/ModuleBackLeft/Steer/Encoder", times: [[93.2, 0.6], [104.5, 0.7], [131, 1.1]], count: 3, seconds: 2.4 }] });
+  hot.motors = hot.motors.map((m) => (m.name === "Intake Roller" ? { ...m, avgAmps: 24, maxC: 81 } : m));
+  logs.show([hot, report(3, {}), report(2, {}), report(1, {})].map((r, i) => ({ path: `demo/practice-${4 - i}.wpilog`, bytes: 60_000_000, at: now - (30 + i * 25) * MIN, report: r, problem: null })));
 }

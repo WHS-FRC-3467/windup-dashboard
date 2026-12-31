@@ -1,6 +1,6 @@
 {
   "name": "windup-pit",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "private": true,
   "license": "MIT",
   "description": "Windup Pit: the pit half of Windup Dashboard. Runs on the pit Mac mini and shows on the TV.",
@@ -16,6 +16,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "fake-feeds": "node --disable-warning=ExperimentalWarning scripts/fake-feeds.ts",
+    "viewer": "node --disable-warning=ExperimentalWarning scripts/viewer-setup.ts",
     "network-test": "node scripts/network-test.ts",
     "mac:install": "node scripts/mac-setup.ts install",
     "mac:uninstall": "node scripts/mac-setup.ts uninstall",

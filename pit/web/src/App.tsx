@@ -5,18 +5,19 @@ import { setupChecks, type Check, type PitState } from "../../shared/state.ts";
 import { progress } from "../../shared/crew.ts";
 import { CrewScreen } from "./CrewScreen.tsx";
 import { GearScreen } from "./Gear.tsx";
+import { LogsScreen } from "./Logs.tsx";
 import { MATCH_VIEWS, MatchScreen, type MatchView } from "./Match.tsx";
 import { Setup } from "./Setup.tsx";
 import { RobotScreen } from "./RobotScreen.tsx";
 import { usePitState, type Live } from "./usePitState.ts";
 
 const SCREENS = [
-  { key: "1", name: "Match", coming: "", phase: 1 },
-  { key: "2", name: "Crew", coming: "", phase: 2 },
-  { key: "3", name: "Robot", coming: "", phase: 3 },
-  { key: "4", name: "Logs", coming: "Match reports, field replay and the 3D model", phase: 5 },
-  { key: "5", name: "Gear", coming: "", phase: 2 },
-  { key: "0", name: "Setup", coming: "", phase: 0 },
+  { key: "1", name: "Match" },
+  { key: "2", name: "Crew" },
+  { key: "3", name: "Robot" },
+  { key: "4", name: "Logs" },
+  { key: "5", name: "Gear" },
+  { key: "0", name: "Setup" },
 ] as const;
 type Key = (typeof SCREENS)[number]["key"];
 
@@ -27,6 +28,7 @@ export function App() {
   const [view, setView] = useState<MatchView>("video");
   const [streamOn, setStreamOn] = useState(true);
   const [showTest, setShowTest] = useState(false);
+  const [replaying, setReplaying] = useState<string | null>(null);
 
   // A pit test that starts brings itself up, unless someone is in the middle of typing.
   const testing = state?.robot?.fmsAttached === false && live.pitTest?.current ? live.pitTest.current.report.run : null;
@@ -64,7 +66,6 @@ export function App() {
   }, [screen, view]);
 
   const needed = live.crew?.loans.filter((l) => l.status === "needed").length ?? 0;
-  const current = SCREENS.find((s) => s.key === screen)!;
   return (
     <div className="pit">
       <header className="pit-bar">
@@ -90,13 +91,9 @@ export function App() {
           <RobotScreen state={state} crew={live.crew} pitTest={live.pitTest} showTest={showTest} />
         ) : screen === "5" && live.crew ? (
           <GearScreen state={state} crew={live.crew} event={live.event} />
-        ) : (
-          <div className="pit-message">
-            <h2>{current.name}</h2>
-            <p>{current.coming}</p>
-            <p className="muted">Not built yet: phase {current.phase}</p>
-          </div>
-        )}
+        ) : screen === "4" && live.logs ? (
+          <LogsScreen logs={live.logs} replaying={replaying} onReplay={setReplaying} />
+        ) : null}
       </main>
       <nav className="pit-keys" aria-label="Screens">
         {SCREENS.map((s) => (

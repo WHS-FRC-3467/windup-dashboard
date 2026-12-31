@@ -9,6 +9,8 @@ import { homedir, platform, userInfo } from "node:os";
 import { delimiter, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { loadConfig, pitHome, saveConfig } from "../server/config.ts";
+import { viewerInstalled } from "../server/replay.ts";
+import { installViewer } from "./viewer-setup.ts";
 
 export const PIT = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");
 
@@ -110,7 +112,7 @@ function stop(label: string): void {
     spawnSync("sleep", ["0.2"]);
 }
 
-function install(dryRun: string | undefined): void {
+async function install(dryRun: string | undefined): Promise<void> {
   const config = loadConfig();
   const home = pitHome();
   const items = loginItems({ pit: PIT, home, node: onPath("node") ?? process.execPath, port: config.port });
@@ -129,6 +131,8 @@ function install(dryRun: string | undefined): void {
   say("npm", ["run", "build"]);
   say(python, ["-m", "venv", "robot/.venv"]);
   say(join(PIT, "robot/.venv/bin/python"), ["-m", "pip", "install", "--quiet", "-r", "robot/requirements.txt"]);
+  // Replays and the 3D model need it, but nothing else does.
+  if (!viewerInstalled()) await installViewer().catch((e) => console.error(`The log viewer isn't installed: ${(e as Error).message}\nRun npm run viewer to try again.`));
   saveConfig(config);
   mkdirSync(join(home, "logs"), { recursive: true });
   mkdirSync(agents, { recursive: true });
@@ -141,12 +145,12 @@ function install(dryRun: string | undefined): void {
   console.log(`\nInstalled. Windup Pit starts at login. Settings and logs are in ${home}`);
 }
 
-function main(): void {
+async function main(): Promise<void> {
   const [command, flag, folder] = process.argv.slice(2);
   const dryRun = flag === "--dry-run" ? folder : undefined;
   if (platform() !== "darwin" && !dryRun) throw new Error("This only runs on a Mac.");
   const labels = loginItems({ pit: PIT, home: pitHome(), node: "node", port: 3467 }).map((i) => i.label);
-  if (command === "install") install(dryRun);
+  if (command === "install") await install(dryRun);
   else if (command === "uninstall") {
     for (const label of labels) {
       stop(label);
@@ -165,10 +169,8 @@ function main(): void {
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
-  try {
-    main();
-  } catch (e) {
+  main().catch((e) => {
     console.error((e as Error).message);
     process.exit(1);
-  }
+  });
 }

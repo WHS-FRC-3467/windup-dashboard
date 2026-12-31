@@ -4,6 +4,7 @@ import type { Crew } from "../server/crew.ts";
 import { DashboardLink } from "../server/dashboard.ts";
 import type { PitDb } from "../server/db.ts";
 import { EventFeed } from "../server/feeds/feed.ts";
+import { LogReports } from "../server/logReports.ts";
 import { PitTests } from "../server/pitTests.ts";
 import type { PitStore } from "../server/store.ts";
 import { pitStatus } from "../shared/status.ts";
@@ -20,3 +21,7 @@ export function testLink(db: DatabaseSync, store: PitStore, crew: Crew, now?: ()
 
 /** No keys, so nothing can reach the real services. */
 export const testFeed = (store: PitStore): EventFeed => new EventFeed(store, { saveEvent: () => {} } as unknown as PitDb, { save: () => {} });
+
+/** Looks in a folder that isn't there, unless given one. */
+export const testLogs = (db: DatabaseSync, store: PitStore, folder = "/nowhere", make?: (file: string) => Promise<string>): LogReports =>
+  new LogReports(db, store, folder, () => false, make);
