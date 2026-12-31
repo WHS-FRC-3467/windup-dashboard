@@ -10,7 +10,7 @@ const times = z.array(z.tuple([z.number(), z.number()]));
 
 /** What report.py prints. Times are in seconds from when the robot was first enabled. */
 export const logReportDataSchema = z.object({
-  v: z.literal(2),
+  v: z.literal(3),
   /** null if it wasn't enabled on a field. */
   match: z.object({ event: z.string(), level: z.enum(["practice", "qual", "playoff"]), number: z.number().int(), replay: z.number().int() }).nullable(),
   /** null if the robot's clock wasn't set. */
@@ -27,7 +27,19 @@ export const logReportDataSchema = z.object({
   enabled: times,
   /** [seconds, lowest volts] every half second. */
   voltsChart: z.array(z.tuple([z.number(), z.number()])),
-  motors: z.array(z.object({ name: z.string(), startC: num, maxC: num, avgAmps: num, maxAmps: num })),
+  motors: z.array(
+    z.object({
+      name: z.string(),
+      startC: num,
+      maxC: num,
+      avgAmps: num,
+      maxAmps: num,
+      /** "hub": measured by the power hub. "battery": what the motor said it took. "motor": the current inside it, which is higher than what it took. */
+      source: z.enum(["hub", "battery", "motor"]),
+      /** Motors in this mechanism, when the hub measured it. */
+      count: z.number().int().positive(),
+    }),
+  ),
   check: z.object({
     /** Worst first. "info" is good to know, not a problem. */
     findings: z.array(
@@ -100,9 +112,9 @@ const USUAL_FROM = 10;
 
 const pastMatches = (earlier: LogReportData[]) => earlier.filter((e) => e.match && e.enabledSeconds > 60).slice(0, USUAL_FROM);
 
-/** What a motor averaged in the matches before, or null if there are too few to say. */
-export function usualAmps(earlier: LogReportData[], motor: string): number | null {
-  const before = pastMatches(earlier).flatMap((e) => e.motors.find((m) => m.name === motor)?.avgAmps ?? []);
+/** What a motor averaged in the matches before, or null if there are too few to say. Only compares the same kind of current. */
+export function usualAmps(earlier: LogReportData[], motor: LogReportData["motors"][number]): number | null {
+  const before = pastMatches(earlier).flatMap((e) => e.motors.find((m) => m.name === motor.name && m.source === motor.source)?.avgAmps ?? []);
   return before.length < USUAL_NEEDS ? null : median(before);
 }
 

@@ -9,7 +9,7 @@ import { logReportDataSchema, type LogEntry, type LogsState } from "../shared/lo
 import type { PitStore } from "./store.ts";
 
 /** Raise this when report.py or logcheck changes, and every report is made again. */
-const VERSION = 2;
+const VERSION = 3;
 const LOG = /^[^.].*\.(wpilogxz|wpilog(\.gz)?)$/;
 const SHOWN = 120;
 

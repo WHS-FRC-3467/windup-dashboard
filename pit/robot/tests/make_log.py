@@ -23,6 +23,7 @@ class LogMaker:
             "boolean": lambda: bytes([value]),
             "int64": lambda: struct.pack("<q", value),
             "double": lambda: struct.pack("<d", value),
+            "double[]": lambda: struct.pack(f"<{len(value)}d", *value),
             "string": lambda: value.encode(),
             "string[]": lambda: struct.pack("<I", len(value))
             + b"".join(struct.pack("<I", len(s.encode())) + s.encode() for s in value),

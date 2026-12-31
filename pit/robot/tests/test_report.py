@@ -25,7 +25,26 @@ def test_measures_a_2027_match():
     assert (r["battery"]["resting"], r["battery"]["min"], r["battery"]["minAt"], r["battery"]["after"]) == (12.7, 6.4, 50.0, 12.1)
     assert (r["battery"]["avgAmps"], r["ampsMeasured"]) == (90.0, False)
     assert r["brownouts"] == [[50.0, 0.5]]
-    assert r["motors"] == [{"name": "Intake", "startC": 30.0, "maxC": 70.0, "avgAmps": 20.0, "maxAmps": 20.0}]
+    assert r["motors"] == [{"name": "Intake", "startC": 30.0, "maxC": 70.0, "avgAmps": 20.0, "maxAmps": 20.0, "source": "battery", "count": 1}]
+
+
+def test_motor_amps_come_from_the_power_hub_when_its_channels_are_known():
+    def motors(project: str) -> dict:
+        m = LogMaker()
+        m.put("RealMetadata/ProjectName", 1.0, project)
+        m.put("PowerDistribution/ChannelCurrent", 1.0, [0.0] * 24, "double[]")
+        m.put("Drive/Module0/DriveCurrentAmps", 1.0, 80.0)
+        m.put("Flywheel/SupplyCurrent", 1.0, 3.0)
+        m.put("DriverStation/Enabled", 10.0, True)
+        m.put("PowerDistribution/ChannelCurrent", 10.0, [float(i) for i in range(24)], "double[]")
+        m.put("DriverStation/Enabled", 20.0, False)
+        m.put("Timestamp", 30.0, 30)
+        return {x["name"]: (x["avgAmps"], x["source"], x["count"]) for x in report(m)["motors"]}
+
+    # The four flywheel motors are on channels 0, 1, 6 and 7.
+    assert motors("Skip-5.16-Perry") == {"Drive/Module0/Drive": (18.0, "hub", 1), "Flywheel": (14.0, "hub", 4)}
+    # On another robot the channels aren't known, so it says which current it is.
+    assert motors("Other") == {"Drive/Module0/Drive": (80.0, "motor", 1), "Flywheel": (3.0, "battery", 1)}
 
 
 def test_a_log_that_was_never_enabled():

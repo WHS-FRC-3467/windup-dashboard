@@ -144,7 +144,7 @@ function Report({ log, logs, onReplay }: { log: LogEntry; logs: LogsState; onRep
                 <thead>
                   <tr>
                     <th scope="col">Motor</th>
-                    <th scope="col">Average</th>
+                    <th scope="col">{motors.some((m) => m.source === "motor") ? "Average" : "Average from battery"}</th>
                     <th scope="col">Usual</th>
                     <th scope="col">Hottest</th>
                   </tr>
@@ -152,14 +152,17 @@ function Report({ log, logs, onReplay }: { log: LogEntry; logs: LogsState; onRep
                 <tbody>
                   {motors.map((m) => (
                     <tr key={m.name}>
-                      <th scope="row">{deviceName(m.name)}</th>
-                      <td>{amps(m.avgAmps)}</td>
-                      <td className="muted">{amps(usualAmps(earlier, m.name))}</td>
+                      <th scope="row">{deviceName(m.name)}{m.count > 1 && <small className="muted"> {m.count} motors</small>}</th>
+                      <td>{amps(m.avgAmps)}{m.source === "motor" && "*"}</td>
+                      <td className="muted">{amps(usualAmps(earlier, m))}</td>
                       <td>{m.maxC === null ? "–" : `${Math.round(m.maxC)} °C`}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
+              {motors.some((m) => m.source === "motor") && (
+                <p className="report-notes">* Current inside the motor. It took less than this from the battery.</p>
+              )}
             </div>
           </div>
         </>

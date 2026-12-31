@@ -14,7 +14,7 @@ import { firstLayout, layoutKey, replayName } from "../shared/replay.ts";
 import { testConfig, testFeed, testLink, testLogs, testNotes } from "./helpers.ts";
 
 const report = (over: Partial<LogReportData> = {}): LogReportData => ({
-  v: 2,
+  v: 3,
   match: { event: "njfla", level: "qual", number: 12, replay: 1 },
   startedAt: 1_804_000_000_000,
   logSeconds: 300,
@@ -25,7 +25,7 @@ const report = (over: Partial<LogReportData> = {}): LogReportData => ({
   brownouts: [],
   enabled: [[0, 20], [23, 140]],
   voltsChart: [[0, 9], [0.5, 8]],
-  motors: [{ name: "Tower", startC: 25, maxC: 40, avgAmps: 8, maxAmps: 20 }],
+  motors: [{ name: "Tower", startC: 25, maxC: 40, avgAmps: 8, maxAmps: 20, source: "hub", count: 1 }],
   check: { findings: [], passed: ["Brownouts"], notChecked: [] },
   ...over,
 });
@@ -43,10 +43,12 @@ test("a match is as bad as the worst thing logcheck found, and unchecked is neve
   expect(logTone(entry(report({ enabledSeconds: 0 })))).toBe("off");
 });
 
-test("what a motor usually draws needs a few earlier matches", () => {
-  const tower = (avgAmps: number) => report({ motors: [{ name: "Tower", startC: 25, maxC: 40, avgAmps, maxAmps: null }] });
-  expect(usualAmps([tower(8), tower(8)], "Tower")).toBeNull();
-  expect(usualAmps([tower(8), tower(8), tower(9)], "Tower")).toBe(8);
+test("what a motor usually draws needs a few earlier matches, measured the same way", () => {
+  const motor = (avgAmps: number, source: "hub" | "motor" = "hub") => ({ name: "Tower", startC: 25, maxC: 40, avgAmps, maxAmps: null, source, count: 1 });
+  const before = [8, 8, 9].map((a) => report({ motors: [motor(a)] }));
+  expect(usualAmps(before.slice(1), motor(8))).toBeNull();
+  expect(usualAmps(before, motor(8))).toBe(8);
+  expect(usualAmps(before, motor(8, "motor"))).toBeNull();
 });
 
 test("names", () => {

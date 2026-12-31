@@ -342,9 +342,9 @@ export function addDemoLogs(logs: LogReports, now = Date.now()): void {
     const chart: [number, number][] = [];
     for (let t = -10; t <= 178; t += 0.5) chart.push([t, enabled.some(([a, s]) => t >= a && t < a + s) ? Number(wave(t).toFixed(2)) : t < 0 ? 12.8 : 12.1]);
     const low = chart.reduce((a, b) => (b[1] < a[1] ? b : a));
-    const motor = (name: string, avgAmps: number, maxC: number) => ({ name, startC: 26, maxC, avgAmps: avgAmps + rand(n + avgAmps), maxAmps: avgAmps * 3 });
+    const motor = (name: string, avgAmps: number, maxC: number) => ({ name, startC: 26, maxC, avgAmps: avgAmps + rand(n + avgAmps), maxAmps: avgAmps * 3, source: "hub" as const, count: 1 });
     return {
-      v: 2,
+      v: 3,
       match: { event: "demo", level: "practice", number: n, replay: 1 },
       startedAt: null,
       logSeconds: 320,

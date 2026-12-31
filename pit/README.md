@@ -164,6 +164,11 @@ A report is made for every log in `robot-logs`, newest first, a few seconds each
 log checker (the same one Claude uses), in [robot/logcheck](robot/logcheck/README.md). It looks at power, wiring, communication, code,
 mechanisms, auto, odometry and cameras. Red is what to fix and yellow is what to look at. Most name the moment to look at, in match time and in the log time to type into the viewer.
 
+**Motor amps** are what the power hub measured on each motor's channels, listed in `robot/windup_robot/power_channels.json` by the robot
+code's project name. The 2026 robot's list was worked out by matching three match logs, not read off the wiring, so check it if you can. Add the
+2027 robot's when it is wired, and raise `VERSION` in `server/logReports.ts`. Without a list, the table shows what the motors logged, and a * marks the current inside a motor, which is higher
+than what it took from the battery.
+
 **Not checked** lists what the log had no data for, so it could still be wrong. logcheck's limits were set with roboRIO logs from 2025
 and 2026. It reads SystemCore's brownouts and CAN buses, but no 2027 match log exists yet to test it with, and its swerve and camera checks look for
 the 2026 robot's names.

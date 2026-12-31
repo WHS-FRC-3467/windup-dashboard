@@ -1,0 +1,18 @@
+{
+  "Skip-5.16-Perry": {
+    "Drive/Module0/Drive": [18],
+    "Drive/Module0/Turn": [19],
+    "Drive/Module1/Drive": [9],
+    "Drive/Module1/Turn": [8],
+    "Drive/Module2/Drive": [17],
+    "Drive/Module2/Turn": [16],
+    "Drive/Module3/Drive": [10],
+    "Drive/Module3/Turn": [11],
+    "Flywheel": [0, 1, 6, 7],
+    "Hood": [2],
+    "Indexer": [4, 5],
+    "Intake Linear": [13],
+    "Intake Roller": [12],
+    "Tower": [3]
+  }
+}

@@ -9,7 +9,9 @@ Logs from 2026 (roboRIO) and 2027 (SystemCore) name some values differently; bot
 from __future__ import annotations
 
 import json
+import math
 import statistics
+import struct
 import subprocess
 import sys
 from collections import defaultdict
@@ -17,7 +19,7 @@ from pathlib import Path
 
 from .wpilog import Entry, Log, number, open_log, text
 
-VERSION = 2
+VERSION = 3
 LOGCHECK = Path(__file__).parent.parent / "logcheck" / "logcheck.py"
 LOGCHECK_SECONDS = 90
 BUCKET = 0.5  # seconds in one point of the charts
@@ -33,12 +35,16 @@ CLOCK_SET = {"SystemStats/SystemTimeValid", "SystemStats/EpochTimeValid"}
 # What the power distribution measured, or else robot code's own estimate, which read about twice as high in 2026.
 MEASURED_AMPS = "PowerDistribution/TotalCurrent"
 ESTIMATED_AMPS = "RealOutputs/PowerProfiler/CurrentAmps"
+CHANNEL_AMPS = "PowerDistribution/ChannelCurrent"
+# Which power hub channels feed each motor, by the robot code's project name. A mechanism with several motors has several.
+CHANNELS: dict[str, dict[str, list[int]]] = json.loads((Path(__file__).parent / "power_channels.json").read_text("utf-8"))
 SINGLE = {
     "DriverStation/EventName": "event",
     "DriverStation/MatchType": "matchType",
     "DriverStation/MatchNumber": "matchNumber",
     "DriverStation/ReplayNumber": "replay",
     "RealOutputs/Battery/BatteryName": "battery",
+    "RealMetadata/ProjectName": "project",
 }
 LEVELS = {1: "practice", 2: "qual", 3: "playoff"}
 # The last word of a motor's value, by what it measures. Drive motors in 2026 logs measured only stator current.
@@ -65,6 +71,8 @@ def _wanted(e: Entry) -> bool:
         return (
             n in (VOLTS, "Timestamp", MEASURED_AMPS, ESTIMATED_AMPS) or n in EPOCH or n in SINGLE or _motor(n) is not None
         )  # fmt: skip
+    if e.type == "double[]":
+        return n == CHANNEL_AMPS
     return e.type == "string" and n in SINGLE
 
 
@@ -177,6 +185,8 @@ def make_report(log: Log, file: Path | None = None) -> dict:
     single: dict[str, list[tuple[float, object]]] = defaultdict(list)
     motors: dict[tuple[str, str], Held] = defaultdict(Held)
     units: dict[tuple[str, str], str | None] = {}
+    inside: set[str] = set()  # motors that logged the current inside them, not what they took from the battery
+    channels: list[tuple[float, tuple[float, ...]]] = []
     clock_from, epoch = None, None  # when the robot's clock was set, and (log time, real time) after that
     first = last = None
 
@@ -195,6 +205,8 @@ def make_report(log: Log, file: Path | None = None) -> dict:
         elif r.entry.type == "string":
             if words := text(r).strip():
                 single[SINGLE[name]].append((t, words[:100]))
+        elif r.entry.type == "double[]":
+            channels.append((t, struct.unpack(f"<{len(r.data) // 8}d", r.data[: len(r.data) // 8 * 8])))
         else:
             value = number(r)
             if value is None:
@@ -207,6 +219,8 @@ def make_report(log: Log, file: Path | None = None) -> dict:
             elif motor := _motor(name):
                 units[motor] = r.entry.unit
                 motors[motor].add(t, value)
+                if name.endswith("CurrentAmps"):
+                    inside.add(motor[0])
             else:
                 held[name].add(t, value)
 
@@ -240,9 +254,17 @@ def make_report(log: Log, file: Path | None = None) -> dict:
         browned.points += held[name].points
     browned.points.sort()
 
+    fed_by = CHANNELS.get(str(known("project", "")), {}) if channels else {}
     found_motors = []
     for name in sorted({m for m, _ in motors}):
         temp, amps = motors.get((name, "temp")), motors.get((name, "amps"))
+        fed = fed_by.get(name, [])
+        if fed:
+            amps = Held()
+            for t, all_amps in channels:
+                total = sum(all_amps[i] for i in fed if i < len(all_amps))
+                if math.isfinite(total):
+                    amps.add(t, total)
         c = [x for _, v in temp.points if (x := _celsius(v, units[name, "temp"])) is not None] if temp else []
         found_motors.append({
             "name": name,
@@ -250,6 +272,8 @@ def make_report(log: Log, file: Path | None = None) -> dict:
             "maxC": _round(max(c, default=None)),
             "avgAmps": _round(_mean(amps, start, end) if amps and on else None),
             "maxAmps": _round(_busiest_second(amps, start, end) if amps and on else None),
+            "source": "hub" if fed else "motor" if name in inside else "battery",
+            "count": len(fed) or 1,
         })  # fmt: skip
 
     chart = (max(begin, start - BEFORE), min(stop, end + AFTER)) if on else (begin, begin)
