@@ -4,5 +4,6 @@ import { attendanceApp } from "./attendance/index";
 import { transportApp } from "./transport/index";
 import { purchasesApp } from "./purchases/index";
 import { camApp } from "./cam/index";
+import { pitApp } from "./pit/index";
 
-export const APPS: readonly DashboardApp[] = [attendanceApp, transportApp, purchasesApp, camApp];
+export const APPS: readonly DashboardApp[] = [attendanceApp, transportApp, purchasesApp, camApp, pitApp];

@@ -1,0 +1,48 @@
+{
+  "name": "windup-pit",
+  "version": "0.9.0",
+  "private": true,
+  "license": "MIT",
+  "description": "Windup Pit: the pit half of Windup Dashboard. Runs on the pit computer (Windows or Mac) and shows on the TV.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server/index.ts",
+    "pit": "node --disable-warning=ExperimentalWarning scripts/pit.ts",
+    "demo": "node --disable-warning=ExperimentalWarning server/index.ts --demo",
+    "build": "vite build --config web/vite.config.ts",
+    "dev:web": "vite --config web/vite.config.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "fake-feeds": "node --disable-warning=ExperimentalWarning scripts/fake-feeds.ts",
+    "viewer": "node --disable-warning=ExperimentalWarning scripts/viewer-setup.ts",
+    "network-test": "node scripts/network-test.ts",
+    "mac:install": "node scripts/mac-setup.ts install",
+    "mac:uninstall": "node scripts/mac-setup.ts uninstall",
+    "mac:status": "node scripts/mac-setup.ts status"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.2.0",
+    "hono": "^4.13.28",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "three": "^0.188.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@gltf-transform/core": "^4.5.1",
+    "@gltf-transform/extensions": "^4.5.1",
+    "@gltf-transform/functions": "^4.5.1",
+    "@types/node": "^22.20.8",
+    "@types/react": "^18.3.33",
+    "@types/react-dom": "^18.3.7",
+    "@types/three": "^0.188.0",
+    "@vitejs/plugin-react": "^4.7.0",
+    "meshoptimizer": "^1.3.0",
+    "typescript": "^5.9.3",
+    "vite": "^6.4.6",
+    "vitest": "^5.1.2"
+  }
+}

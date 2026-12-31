@@ -10,8 +10,9 @@ import { attendanceApp } from "./attendance/index";
 import { transportApp } from "./transport/index";
 import { purchasesApp } from "./purchases/index";
 import { camApp } from "./cam/index";
+import { pitApp } from "./pit/index";
 
-export const APPS: readonly HubApp[] = [attendanceApp, transportApp, purchasesApp, camApp];
+export const APPS: readonly HubApp[] = [attendanceApp, transportApp, purchasesApp, camApp, pitApp];
 
 /** Step names used by the shared cron steps in src/jobs/index.ts; apps can't reuse them. */
 export const CORE_JOB_NAMES = ["config", "sync", "roster-bootstrap", "roster", "purge-sessions", "unexpected"] as const;

@@ -5,6 +5,9 @@ name: Deploy
 on:
   push:
     branches: [main]
+    # Windup Pit runs on the pit computer, not Cloudflare. A push that only changes it is
+    # tested by pit.yml and doesn't redeploy the live dashboard. The one file both halves use does.
+    paths: ["**", "!pit/**", "!.github/workflows/pit.yml", "pit/shared/online.ts"]
   workflow_dispatch:
 
 permissions:

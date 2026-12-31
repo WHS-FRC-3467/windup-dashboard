@@ -254,7 +254,7 @@ Once the dashboard is running you can change almost everything on its Settings p
 | `event_types[].audience.usergroups` | Your user group ids |
 | `event_types[].match` | Words in your calendar's event titles, e.g. `meeting`, `competition` |
 | `event_types[].blackout` | Titles of all-day entries that cancel that day's events, e.g. "No meeting" |
-| `hub.apps.*.enabled` | **Set `transport`, `purchases` and `cam` to `false`** to start. Switch them on later, one at a time. |
+| `hub.apps.*.enabled` | **Set `transport`, `purchases`, `cam` and `pit` to `false`** to start. Switch them on later, one at a time. |
 | `mcp.enabled` | `false` until you set up the Claude connector |
 | `transport.pickup_locations`, `bus_templates` | Placeholders for 3467. Edit them when you switch Transport on. |
 | `purchases.*` | Budget, tags and spending accounts. These are 3467's; edit them when you switch Purchases on. `purchases.send_messages` controls DMs to requesters; `purchases.reminders` controls DMs to the people who approve parts. |
@@ -339,6 +339,16 @@ group them into per-vendor carts, and track orders, spending and reimbursements.
    to the carrier and mentors set the status by hand.
 
 Design and details: [PURCHASES_PLAN.md](PURCHASES_PLAN.md).
+
+### Windup Pit (shifts, checklist and the pit TV)
+
+1. Turn on **Windup Pit** in Settings → Hub apps.
+2. Under Windup Pit → Shifts, add who is in the pit and when.
+3. Under Windup Pit → Checklist and pit computer, make a key and paste it into the Setup screen on the pit TV
+   ([pit/README.md](../pit/README.md)). If your dashboard has another address, set `dashboardUrl` in the pit computer's
+   `config.json` first.
+4. For call to pit: invite the bot to the channel, then pick the channel and turn on messages in Settings → Windup Pit.
+   Try it with a private test channel first.
 
 ### Windup CAM (G-code for a CNC router)
 

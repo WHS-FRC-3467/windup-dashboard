@@ -399,6 +399,16 @@ export const RosterReviewConfig = z.object({
 });
 export type RosterReviewConfig = z.infer<typeof RosterReviewConfig>;
 
+/** Windup Pit (docs/PIT_PLAN.md). Shifts, the checklist and pit computers are in the database, not here. */
+export const PitConfig = z.object({
+  /** Call to pit posts in Slack. Off: nothing is ever sent. */
+  send_messages: z.boolean().default(false),
+  /** Channel id that calls are posted in. The bot must be in it. */
+  channel: z.string().optional(),
+  /** Slack user groups whose members can be on shifts and be called. Empty = roster.default_usergroups. */
+  usergroups: z.array(z.string()).default([]),
+});
+
 export const AppConfig = z
   .object({
     timezone: z.string().default("America/New_York"),
@@ -497,6 +507,8 @@ export const AppConfig = z
     purchases: PurchasesConfig.prefault({}),
     /** Windup CAM settings. */
     cam: CamConfig.prefault({}),
+    /** Windup Pit settings. */
+    pit: PitConfig.prefault({}),
     /**
      * Edit Google Calendar when an admin cancels or reinstates an event on the dashboard: the title
      * gets a "❌ CANCELLED: " prefix and the reason goes at the top of the description. Needs
@@ -602,7 +614,7 @@ export function eventTypeById(cfg: AppConfig, id: string): EventType | undefined
 }
 
 /** Apps that stay off until switched on in hub.apps (so a deploy never starts DMing students by itself). */
-export const APPS_OFF_BY_DEFAULT: ReadonlySet<string> = new Set(["transport", "purchases", "cam"]);
+export const APPS_OFF_BY_DEFAULT: ReadonlySet<string> = new Set(["transport", "purchases", "cam", "pit"]);
 
 /** Whether a hub app is switched on. */
 export function appEnabled(cfg: AppConfig, appId: string): boolean {
@@ -617,6 +629,8 @@ export const MCP_APP_DEFAULTS: Readonly<Record<string, { enabled: boolean; write
   purchases: { enabled: true, write: true },
   // G-code that runs a machine: off until an admin switches it on.
   cam: { enabled: false, write: false },
+  // Student names and shifts.
+  pit: { enabled: false, write: false },
 };
 
 /** Whether an app's tools are offered on the Claude connector (read) and may change data (write). */
