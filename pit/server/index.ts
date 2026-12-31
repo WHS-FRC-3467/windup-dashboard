@@ -7,6 +7,7 @@ import { Crew } from "./crew.ts";
 import { DashboardLink, SYNC_EVERY_MS } from "./dashboard.ts";
 import { PitDb } from "./db.ts";
 import { LogReports } from "./logReports.ts";
+import { ModelNotes, installedModel } from "./modelNotes.ts";
 import { viewerInstalled } from "./replay.ts";
 import { DEMO_LENGTH, DEMO_STARTS, addDemoCrew, addDemoLogs, addDemoPitTests, demoEvent, demoOnline, demoRobot } from "./demo.ts";
 import { EventFeed, FEED_URLS } from "./feeds/feed.ts";
@@ -61,6 +62,7 @@ if (args.demo) link.show(demoOnline(Date.now()));
 
 const logs = new LogReports(db.db, store, join(pitHome(), "robot-logs"), viewerInstalled);
 if (args.demo) addDemoLogs(logs);
+const notes = new ModelNotes(db.db, store, installedModel);
 
 /** scripts/fake-feeds.ts stands in for both services, so this can be tried without keys. */
 const fake = process.env.WINDUP_FAKE_FEEDS;
@@ -74,7 +76,7 @@ async function every(ms: number, job: () => Promise<void>): Promise<never> {
   }
 }
 
-const server = serve({ fetch: createApp(store, crew, pitTests, link, feed, logs).fetch, hostname: "127.0.0.1", port: store.config.port }, (info) =>
+const server = serve({ fetch: createApp(store, crew, pitTests, link, feed, logs, notes).fetch, hostname: "127.0.0.1", port: store.config.port }, (info) =>
   console.log(`Windup Pit is at http://localhost:${info.port}`),
 );
 server.on("error", (e: NodeJS.ErrnoException) => {
@@ -94,6 +96,8 @@ if (!args.demo)
   void every(5000, async () => {
     while (await logs.work());
   });
+// `npm run viewer` can put in a new model while this runs.
+void every(10_000, async () => notes.look());
 if (!args.demo) void every(1000, () => feed.poll());
 if (!args.demo) void every(SYNC_EVERY_MS, () => link.sync());
 

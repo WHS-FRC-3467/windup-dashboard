@@ -10,7 +10,7 @@ import { PitStore } from "../server/store.ts";
 import { deviceName } from "../shared/names.ts";
 import { findings, groupDrops, logName, type LogReportData } from "../shared/logReport.ts";
 import { firstLayout, layoutKey, replayName } from "../shared/replay.ts";
-import { testConfig, testFeed, testLink, testLogs } from "./helpers.ts";
+import { testConfig, testFeed, testLink, testLogs, testNotes } from "./helpers.ts";
 
 const report = (over: Partial<LogReportData> = {}): LogReportData => ({
   v: 1,
@@ -107,7 +107,7 @@ function setup(make: (file: string) => Promise<string>) {
   const store = new PitStore(testConfig());
   const crew = new Crew(db, store);
   const logs = testLogs(db, store, join(folder, "robot-logs"), make);
-  const app = createApp(store, crew, new PitTests(db, store), testLink(db, store, crew), testFeed(store), logs, () => {});
+  const app = createApp(store, crew, new PitTests(db, store), testLink(db, store, crew), testFeed(store), logs, testNotes(db, store), () => {});
   return { folder: join(folder, "robot-logs"), db, store, logs, app, add: (name: string, data = "log") => writeFileSync(join(folder, "robot-logs/njfla", name), data) };
 }
 

@@ -12,7 +12,7 @@ import { PitTests } from "../server/pitTests.ts";
 import { PitStore } from "../server/store.ts";
 import { fakeFeeds, rawNexus, rawNexusMap, rawTbaAlliances, rawTbaMatches, rawTbaRankings } from "../scripts/fake-feeds.ts";
 import { buildBracket, countdown, eventSchema, fieldNow, matchName, nextMatch, type EventData } from "../shared/event.ts";
-import { testConfig, testLink, testLogs } from "./helpers.ts";
+import { testConfig, testLink, testLogs, testNotes } from "./helpers.ts";
 
 const MIN = 60_000;
 const T0 = Date.parse("2027-03-05T14:00:00Z");
@@ -198,7 +198,7 @@ describe("asking the services", () => {
     const saved: Config[] = [];
     const feed = new EventFeed(store, db, { save: (c: Config) => void saved.push(c), now: () => clock.now, urls: { nexus: "https://n.test/nexus", tba: "https://t.test/tba" } });
     const crew = new Crew(raw, store, () => clock.now);
-    const app = createApp(store, crew, new PitTests(raw, store), testLink(raw, store, crew), feed, testLogs(raw, store), () => {});
+    const app = createApp(store, crew, new PitTests(raw, store), testLink(raw, store, crew), feed, testLogs(raw, store), testNotes(raw, store), () => {});
     const fake = fakeFeeds(() => demoEvent(clock.now - T0, T0, "3467"), "3467", () => day);
     const asked: { path: string; key: string | null; etag: string | null; status: number }[] = [];
     let breakIt: (path: string) => Response | Error | null = () => null;

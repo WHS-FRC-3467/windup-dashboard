@@ -5,7 +5,7 @@ import { Crew } from "../server/crew.ts";
 import { PitDb } from "../server/db.ts";
 import { demoRobot } from "../server/demo.ts";
 import { PitTests, deviceProblems } from "../server/pitTests.ts";
-import { testConfig, testFeed, testLink, testLogs } from "./helpers.ts";
+import { testConfig, testFeed, testLink, testLogs, testNotes } from "./helpers.ts";
 import { PitStore } from "../server/store.ts";
 import { gradeRun, pitReportSchema, shownRun, type PitReport } from "../shared/pitTest.ts";
 import { readyTiles, verdict } from "../shared/ready.ts";
@@ -49,7 +49,7 @@ function setup() {
     const s = see(report(2, channels));
     return gradeRun(s.last!, s.normals);
   };
-  return { clock, db, store, crew, tests, good, see, compared, app: createApp(store, crew, tests, testLink(db, store, crew), testFeed(store), testLogs(db, store), () => {}) };
+  return { clock, db, store, crew, tests, good, see, compared, app: createApp(store, crew, tests, testLink(db, store, crew), testFeed(store), testLogs(db, store), testNotes(db, store), () => {}) };
 }
 
 describe("what the robot sends", () => {

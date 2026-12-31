@@ -32,6 +32,9 @@ const MIGRATIONS = [
      id INTEGER PRIMARY KEY, run INTEGER NOT NULL UNIQUE, at INTEGER NOT NULL, report TEXT NOT NULL, problems TEXT NOT NULL,
      healthy INTEGER NOT NULL DEFAULT 0)`,
   `CREATE TABLE log_reports (path TEXT PRIMARY KEY, bytes INTEGER NOT NULL, changed INTEGER NOT NULL, version INTEGER NOT NULL, report TEXT, problem TEXT)`,
+  `CREATE TABLE part_notes (
+     id INTEGER PRIMARY KEY, robot TEXT NOT NULL, part TEXT NOT NULL, text TEXT NOT NULL,
+     x REAL NOT NULL, y REAL NOT NULL, z REAL NOT NULL, created_at INTEGER NOT NULL, done_at INTEGER)`,
 ];
 
 /** Yesterday's data helps on the second morning of an event. Last week's would be wrong. */

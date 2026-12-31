@@ -2,7 +2,8 @@
 
 The pit half of Windup Dashboard. It runs on the pit Mac mini, shows on the TV and reads the robot
 over Ethernet. Working now: Setup (phase 0), Match (phase 1), Crew and Gear (phase 2), Robot (phase 3), the
-pit test (phase 4), match reports and replay (phase 5), and shifts and call to pit through Windup Dashboard.
+pit test (phase 4), match reports and replay (phase 5), the 3D
+model (phase 6), and shifts and call to pit through Windup Dashboard.
 
 **The live match data has only been tested against a stand-in** written from Nexus's and The Blue
 Alliance's documentation, not the real services.
@@ -74,6 +75,9 @@ wasn't read, but the network test can still pass.
 | B, R, S, M | On the Match screen: bracket, rankings, schedule, pit map. The same key again goes back |
 | T | On the Robot screen: pit test steps or the device list |
 | R, Up, Down | On the Logs screen: replay the match, or choose another |
+| M | On the Logs screen: the 3D model or the reports |
+| Arrows, +, -, F | On the 3D model: turn, zoom, back to the whole robot |
+| N, H, A, Esc | On the 3D model: type a note, hide the part, show all parts, let go of the part |
 | C | On the Crew screen: find someone to call |
 | Up, Down, Space | On Crew and Gear: move through a list and press the button |
 
@@ -85,7 +89,7 @@ On the pit map, type a team number to find its pit, then press Enter or Esc to u
 |---|---|
 | `npm run mac:status` | Shows what is running and where the logs are |
 | `npm run mac:install` | Installs, or updates after a `git pull` (run `npm ci` first) |
-| `npm run viewer` | Gets the latest log viewer from the team's log-viewer repo. Needs internet |
+| `npm run viewer` | Gets the latest log viewer and robot model from the team's log-viewer repo. Needs internet. Done by the first install |
 | `npm run mac:uninstall` | Stops everything and removes it from login |
 
 Settings and logs are in `~/Library/Application Support/Windup Pit`. To use another robot address or
@@ -151,6 +155,17 @@ It shows a welcome message the first time; someone has to read and accept it onc
 
 To look at old logs, copy them into any folder inside `robot-logs`. `.wpilog`, `.wpilogxz` and `.wpilog.gz` all work.
 
+## 3D model
+
+Press M on the Logs screen. Drag to turn, scroll to zoom, and click a part to see its name and assembly, pin a note to it or hide
+it to see behind. Clear panels are looked through; hide what is behind to reach one. Notes stay until someone presses **Done**, and
+survive a restart. They belong to one robot, so a new robot starts with none.
+
+The model is the newest robot in log-viewer's `assets` folder. **For the 2027 robot,** add a `Robot_<name>_2027` folder there
+(`config.json` and `model.glb`, like `Robot_Perry_2026`), then run `npm run viewer`. Replays use it too. Part names come from
+CAD, so give parts real names in Onshape: "Part 1" doesn't help anyone. Screws and other fasteners are left out, and shapes are
+simplified, so nothing needs to be cleaned up first.
+
 ## Pit test
 
 Moves each mechanism slowly in turn and says what passed. It needs the pit test code from W8-Library on the robot.
@@ -181,7 +196,7 @@ something already lent. The latest 10 returns and gifts are shown, with a count 
 ## Demo event
 
 `npm run demo` runs a made-up event on the Match screen, 20 times faster than real life. A yellow DEMO label stays on
-the screen, and nothing is saved. Batteries and borrowed tools are made up too. Stop the installed copy first (`npm run mac:uninstall`), because both use the same port.
+the screen, and nothing is saved. Batteries, borrowed tools and match reports are made up too, and those reports have no log to replay. Stop the installed copy first (`npm run mac:uninstall`), because both use the same port.
 
 ```bash
 npm ci && npm run build
@@ -217,6 +232,7 @@ in `robot/`, `.venv/bin/python -m pytest`.
 | `shared/pitTest.ts`, `server/pitTests.ts` | Pit test grading, and following and saving runs |
 | `robot/windup_robot/report.py`, `shared/logReport.ts`, `server/logReports.ts` | Match reports: measuring a log, deciding what is worth a look, and making one per log |
 | `server/replay.ts`, `scripts/viewer-setup.ts` | Serving the team's log viewer, and installing it |
+| `shared/model.ts`, `server/modelNotes.ts`, `web/src/robotView.ts`, `scripts/model.ts` | The 3D model: notes, drawing it, and making a light copy of the CAD |
 | `server/db.ts` | Local storage (SQLite, `pit.db` in the settings folder). Keeps the last event data for a day |
 | `robot/` | Robot link (Python). Reads NetworkTables ports 5810 (robot code) and 6810 (SystemCore), and copies logs over SSH |
 | `scripts/` | Mac installer and network test |

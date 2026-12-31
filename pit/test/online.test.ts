@@ -6,7 +6,7 @@ import { demoEvent, demoOnline, demoRobot } from "../server/demo.ts";
 import { PitTests } from "../server/pitTests.ts";
 import { PitStore } from "../server/store.ts";
 import { pitStatusSchema, syncRequestSchema, syncResponseSchema, type SyncResponse } from "../shared/online.ts";
-import { testConfig, testFeed, testLink, testLogs } from "./helpers.ts";
+import { testConfig, testFeed, testLink, testLogs, testNotes } from "./helpers.ts";
 
 const KEY = `wpit_${"k".repeat(43)}`;
 const answer = (over: Partial<SyncResponse> = {}): SyncResponse => ({
@@ -18,7 +18,7 @@ function setup(key = KEY, db = new PitDb(":memory:").db) {
   const store = new PitStore(testConfig({ dashboardKey: key }), () => clock.now);
   const crew = new Crew(db, store, () => clock.now);
   const link = testLink(db, store, crew, () => clock.now);
-  const app = createApp(store, crew, new PitTests(db, store), link, testFeed(store), testLogs(db, store), () => {});
+  const app = createApp(store, crew, new PitTests(db, store), link, testFeed(store), testLogs(db, store), testNotes(db, store), () => {});
   const sent: { url: string; auth: string; body: any; redirect: string }[] = [];
   let reply: () => Response | Promise<Response> = () => Response.json(answer());
   vi.stubGlobal("fetch", async (url: string, init: any) => {

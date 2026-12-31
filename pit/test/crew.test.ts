@@ -6,7 +6,7 @@ import { createApp } from "../server/app.ts";
 import { Crew } from "../server/crew.ts";
 import { PitDb } from "../server/db.ts";
 import { PitTests } from "../server/pitTests.ts";
-import { testConfig, testFeed, testLink, testLogs } from "./helpers.ts";
+import { testConfig, testFeed, testLink, testLogs, testNotes } from "./helpers.ts";
 import { PitStore } from "../server/store.ts";
 import { FULL_CHARGE_MS, durationText, parseChecklist, progress, suggestBattery, weakReason, type Battery } from "../shared/crew.ts";
 import type { EventData, Match } from "../shared/event.ts";
@@ -18,7 +18,7 @@ function setup(path = ":memory:") {
   const db = new PitDb(path);
   const store = new PitStore(testConfig(), () => clock.now);
   const crew = new Crew(db.db, store, () => clock.now);
-  const app = createApp(store, crew, new PitTests(db.db, store), testLink(db.db, store, crew), testFeed(store), testLogs(db.db, store), () => {});
+  const app = createApp(store, crew, new PitTests(db.db, store), testLink(db.db, store, crew), testFeed(store), testLogs(db.db, store), testNotes(db.db, store), () => {});
   const call = async (method: string, path: string, body: unknown) => {
     const res = await app.request(`http://localhost/api/crew${path}`, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     return { status: res.status, ...((await res.json()) as { error?: string }) };
@@ -197,7 +197,7 @@ describe("borrowed tools", () => {
 it("keeps everything after a restart, and opens a phase 1 file", () => {
   const file = join(mkdtempSync(join(tmpdir(), "pit-")), "pit.db");
   const old = new PitDb(file);
-  for (const t of ["settings", "checklist_ticks", "checklist_runs", "battery_uses", "batteries", "loans", "pit_tests", "log_reports"]) old.db.exec(`DROP TABLE ${t}`);
+  for (const t of ["settings", "checklist_ticks", "checklist_runs", "battery_uses", "batteries", "loans", "pit_tests", "log_reports", "part_notes"]) old.db.exec(`DROP TABLE ${t}`);
   old.db.exec("PRAGMA user_version = 1");
   old.close();
   const a = setup(file);

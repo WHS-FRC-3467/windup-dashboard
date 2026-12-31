@@ -11,6 +11,7 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { viewerFolder } from "../server/replay.ts";
+import { makeModel } from "./model.ts";
 import type { ViewerInfo } from "../shared/replay.ts";
 
 const REPO = "https://codeload.github.com/WHS-FRC-3467/log-viewer/tar.gz/refs/heads/main";
@@ -54,7 +55,18 @@ export async function installViewer(from?: string): Promise<void> {
     npm("ci", "--no-audit", "--no-fund");
     npm("run", "build");
     const lite = JSON.parse(readFileSync(join(source, "lite.config.json"), "utf8")).version as string;
-    writeFileSync(join(source, "dist/version.json"), JSON.stringify(describe(lite, join(source, "dist/viewer/assets"), join(source, "assets"))));
+    const info = describe(lite, join(source, "dist/viewer/assets"), join(source, "assets"));
+    writeFileSync(join(source, "dist/version.json"), JSON.stringify(info));
+
+    if (info.robotFolder) {
+      // The rest works without it.
+      try {
+        const model = await makeModel(join(source, "assets", info.robotFolder), join(source, "dist/model"));
+        console.log(`3D model ready: ${model.name}, ${model.parts} parts`);
+      } catch (e) {
+        console.error(`No 3D model: ${(e as Error).message}`);
+      }
+    }
 
     // Copied beside the old one first, so a failure partway leaves the old one working.
     const target = viewerFolder();

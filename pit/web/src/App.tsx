@@ -6,6 +6,7 @@ import { progress } from "../../shared/crew.ts";
 import { CrewScreen } from "./CrewScreen.tsx";
 import { GearScreen } from "./Gear.tsx";
 import { LogsScreen } from "./Logs.tsx";
+import { ModelScreen } from "./Model.tsx";
 import { MATCH_VIEWS, MatchScreen, type MatchView } from "./Match.tsx";
 import { Setup } from "./Setup.tsx";
 import { RobotScreen } from "./RobotScreen.tsx";
@@ -28,6 +29,7 @@ export function App() {
   const [view, setView] = useState<MatchView>("video");
   const [streamOn, setStreamOn] = useState(true);
   const [showTest, setShowTest] = useState(false);
+  const [showModel, setShowModel] = useState(false);
   const [replaying, setReplaying] = useState<string | null>(null);
 
   // A pit test that starts brings itself up, unless someone is in the middle of typing.
@@ -52,7 +54,8 @@ export function App() {
         // From another view, V goes back to the video. On the video, it turns it on or off.
         if (screen === "1" && view !== "video") setView("video");
         else setStreamOn((on) => !on);
-      } else if (screen === "3" && key === "t") setShowTest((on) => !on);
+      } else if (screen === "4" && key === "m") setShowModel((on) => !on);
+      else if (screen === "3" && key === "t") setShowTest((on) => !on);
       else if (screen === "3" && key === "escape") setShowTest(false);
       else if (screen === "1" && key === "escape") setView("video");
       else if (screen === "1" && next) {
@@ -91,6 +94,8 @@ export function App() {
           <RobotScreen state={state} crew={live.crew} pitTest={live.pitTest} showTest={showTest} />
         ) : screen === "5" && live.crew ? (
           <GearScreen state={state} crew={live.crew} event={live.event} />
+        ) : screen === "4" && showModel && live.model ? (
+          <ModelScreen state={live.model} />
         ) : screen === "4" && live.logs ? (
           <LogsScreen logs={live.logs} replaying={replaying} onReplay={setReplaying} />
         ) : null}
@@ -109,6 +114,11 @@ export function App() {
                 <kbd>{v.key.toUpperCase()}</kbd> {v.name}
               </button>
             ))}
+          {screen === "4" && (
+            <button type="button" aria-pressed={showModel} onClick={() => setShowModel((on) => !on)}>
+              <kbd>M</kbd> {showModel ? "Reports" : "3D model"}
+            </button>
+          )}
           {screen === "3" && (
             <button type="button" aria-pressed={showTest} onClick={() => setShowTest((on) => !on)}>
               <kbd>T</kbd> Pit test

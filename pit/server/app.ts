@@ -4,6 +4,7 @@ import { streamSSE } from "hono/streaming";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
+import { newNoteSchema } from "../shared/model.ts";
 import { logReportSchema, robotReportSchema } from "../shared/state.ts";
 import { embedUrl } from "../shared/stream.ts";
 import { pitHome, saveConfig, type Config } from "./config.ts";
@@ -12,6 +13,7 @@ import { change, crewApi } from "./crewApi.ts";
 import type { DashboardLink } from "./dashboard.ts";
 import type { EventFeed } from "./feeds/feed.ts";
 import type { LogReports } from "./logReports.ts";
+import type { ModelNotes } from "./modelNotes.ts";
 import type { PitTests } from "./pitTests.ts";
 import { replayRoutes } from "./replay.ts";
 import type { PitStore } from "./store.ts";
@@ -19,7 +21,7 @@ import type { PitStore } from "./store.ts";
 const dist = relative(process.cwd(), fileURLToPath(new URL("../web/dist", import.meta.url))) || ".";
 const LOCAL = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
-export function createApp(store: PitStore, crew: Crew, pitTests: PitTests, link: DashboardLink, feed: EventFeed, logs: LogReports, save: (c: Config) => void = saveConfig) {
+export function createApp(store: PitStore, crew: Crew, pitTests: PitTests, link: DashboardLink, feed: EventFeed, logs: LogReports, notes: ModelNotes, save: (c: Config) => void = saveConfig) {
   const app = new Hono();
 
   // The server only listens on this computer. Checking the host as well stops a web page open in
@@ -42,6 +44,7 @@ export function createApp(store: PitStore, crew: Crew, pitTests: PitTests, link:
       let sentTest = -1;
       let sentOnline = -1;
       let sentLogs = -1;
+      let sentNotes = -1;
       let wake = () => {};
       const off = store.onChange(() => wake());
       stream.onAbort(() => {
@@ -76,6 +79,10 @@ export function createApp(store: PitStore, crew: Crew, pitTests: PitTests, link:
         if (sentLogs !== logs.version) {
           sentLogs = logs.version;
           await stream.writeSSE({ event: "logs", data: JSON.stringify(logs.snapshot()) });
+        }
+        if (sentNotes !== notes.version) {
+          sentNotes = notes.version;
+          await stream.writeSSE({ event: "model", data: JSON.stringify(notes.snapshot()) });
         }
         await stream.writeSSE({ event: "state", data: JSON.stringify(store.snapshot()) });
         await next;
@@ -159,6 +166,11 @@ export function createApp(store: PitStore, crew: Crew, pitTests: PitTests, link:
   app.post("/api/online/call", (c) => change(c, z.object({ userId: z.string().min(1).max(30) }), (b) => link.call(b.userId)));
 
   app.get("/api/logs", (c) => c.json(logs.snapshot()));
+  app.get("/api/model", (c) => c.json(notes.snapshot()));
+  app.post("/api/model/notes", (c) => change(c, newNoteSchema, (b) => notes.add(b)));
+  app.put("/api/model/notes", (c) =>
+    change(c, z.object({ id: z.number().int(), text: newNoteSchema.shape.text.optional(), done: z.boolean().optional() }), (b) => notes.edit(b.id, b)),
+  );
   app.route("/replay", replayRoutes(logs, () => store.config.team));
 
   app.route("/api/crew", crewApi(crew, () => link.snapshot().checklistOnline));

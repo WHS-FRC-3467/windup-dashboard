@@ -6,7 +6,7 @@ import { PitDb } from "../server/db.ts";
 import { checkInternet } from "../server/internet.ts";
 import { findRobotSide, parseDefaultRoute } from "../server/network.ts";
 import { PitTests } from "../server/pitTests.ts";
-import { testConfig, testFeed, testLink, testLogs } from "./helpers.ts";
+import { testConfig, testFeed, testLink, testLogs, testNotes } from "./helpers.ts";
 import { LINK_TIMEOUT_MS, PitStore } from "../server/store.ts";
 import { setupChecks, type Check, type RobotReport } from "../shared/state.ts";
 import { embedUrl } from "../shared/stream.ts";
@@ -34,7 +34,7 @@ function setup() {
   const saved: unknown[] = [];
   const { db } = new PitDb(":memory:");
   const crew = new Crew(db, store);
-  const app = createApp(store, crew, new PitTests(db, store), testLink(db, store, crew), testFeed(store), testLogs(db, store), (c) => saved.push(c));
+  const app = createApp(store, crew, new PitTests(db, store), testLink(db, store, crew), testFeed(store), testLogs(db, store), testNotes(db, store), (c) => saved.push(c));
   const check = (id: Check["id"]) => setupChecks(store.snapshot()).find((c) => c.id === id)!;
   return { store, app, saved, check, wait: (ms: number) => (now += ms) };
 }

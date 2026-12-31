@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { CrewState } from "../../shared/crew.ts";
 import type { EventData } from "../../shared/event.ts";
 import type { LogsState } from "../../shared/logReport.ts";
+import type { ModelState } from "../../shared/model.ts";
 import type { PitTestState } from "../../shared/pitTest.ts";
 import type { OnlineState, PitState } from "../../shared/state.ts";
 
@@ -18,6 +19,8 @@ export interface Live {
   pitTest: PitTestState | null;
   /** Robot logs on this computer, with their reports. */
   logs: LogsState | null;
+  /** The robot's 3D model and the notes on it. */
+  model: ModelState | null;
   /** Shifts and people from Windup Dashboard. */
   online: OnlineState | null;
 }
@@ -28,6 +31,7 @@ export function usePitState(): Live {
   const [crew, setCrew] = useState<CrewState | null>(null);
   const [online, setOnline] = useState<OnlineState | null>(null);
   const [logs, setLogs] = useState<LogsState | null>(null);
+  const [model, setModel] = useState<ModelState | null>(null);
   const [pitTest, setPitTest] = useState<PitTestState | null>(null);
   useEffect(() => {
     let source: EventSource;
@@ -38,6 +42,7 @@ export function usePitState(): Live {
       source.addEventListener("crew", (e) => setCrew(JSON.parse(e.data)));
       source.addEventListener("pitTest", (e) => setPitTest(JSON.parse(e.data)));
       source.addEventListener("logs", (e) => setLogs(JSON.parse(e.data)));
+      source.addEventListener("model", (e) => setModel(JSON.parse(e.data)));
       source.addEventListener("online", (e) => setOnline(JSON.parse(e.data)));
       source.addEventListener("state", (e) => {
         setState(JSON.parse(e.data));
@@ -59,5 +64,5 @@ export function usePitState(): Live {
       source.close();
     };
   }, []);
-  return { state, event, crew, pitTest, logs, online };
+  return { state, event, crew, pitTest, logs, model, online };
 }
