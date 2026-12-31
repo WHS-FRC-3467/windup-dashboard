@@ -175,6 +175,7 @@ export function demoEvent(t: number, startedAt: number, ourTeam: string): EventD
       id: `${{ practice: "pm", qual: "qm", playoff: "sf", final: "f" }[p.level]}${p.number}`,
       level: p.level,
       number: p.number,
+      replay: false,
       red,
       blue,
       status,
@@ -208,6 +209,7 @@ export function demoEvent(t: number, startedAt: number, ourTeam: string): EventD
     matches,
     rankings: ranked[0][1].rp === 0 ? [] : ranked.map(([x, v], i) => ({ rank: i + 1, team: x, record: `${v.w}-${v.l}-0`, rp: v.rp / Math.max(1, v.w + v.l) })),
     alliances: t >= SELECTED ? alliances : [],
+    drawBracket: true,
     messages: [
       say(5, "announcement", null, "Drivers' meeting at the field in 10 minutes"),
       say(70, "parts", "9907", "Needs a 10-32 tap"),
@@ -224,6 +226,8 @@ export function demoEvent(t: number, startedAt: number, ourTeam: string): EventD
         { label: "Inspection", x: 740, y: 180, w: 160, h: 80 },
         { label: "Pit admin", x: 740, y: 280, w: 160, h: 80 },
       ],
+      labels: [],
+      walls: [],
     },
   };
 }

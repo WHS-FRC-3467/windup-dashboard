@@ -31,6 +31,11 @@ const schema = z.object({
     .regex(/^(https:\/\/|http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/?$)/, "must start with https://")
     .default("https://windham-watcher.team3467.workers.dev"),
   dashboardKey: z.string().default(""),
+  /** Keys for event data, from frc.nexus/api and thebluealliance.com/account. Set them on the Setup screen. */
+  nexusKey: z.string().default(""),
+  tbaKey: z.string().default(""),
+  /** Like "2027njfla". Empty = our event going on now, or the next one. */
+  eventKey: z.string().default(""),
 });
 export type Config = z.infer<typeof schema>;
 
@@ -55,7 +60,7 @@ export function loadConfig(): Config {
 export function saveConfig(config: Config): void {
   mkdirSync(pitHome(), { recursive: true });
   const tmp = `${file()}.tmp`;
-  // It holds the dashboard key, so only this account may read it.
+  // It holds the keys, so only this account may read it.
   writeFileSync(tmp, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
   renameSync(tmp, file());
 }

@@ -6,7 +6,7 @@ import { createApp } from "../server/app.ts";
 import { Crew } from "../server/crew.ts";
 import { PitDb } from "../server/db.ts";
 import { PitTests } from "../server/pitTests.ts";
-import { testConfig, testLink } from "./helpers.ts";
+import { testConfig, testFeed, testLink } from "./helpers.ts";
 import { PitStore } from "../server/store.ts";
 import { FULL_CHARGE_MS, durationText, parseChecklist, progress, suggestBattery, weakReason, type Battery } from "../shared/crew.ts";
 import type { EventData, Match } from "../shared/event.ts";
@@ -18,7 +18,7 @@ function setup(path = ":memory:") {
   const db = new PitDb(path);
   const store = new PitStore(testConfig(), () => clock.now);
   const crew = new Crew(db.db, store, () => clock.now);
-  const app = createApp(store, crew, new PitTests(db.db, store), testLink(db.db, store, crew), () => {});
+  const app = createApp(store, crew, new PitTests(db.db, store), testLink(db.db, store, crew), testFeed(store), () => {});
   const call = async (method: string, path: string, body: unknown) => {
     const res = await app.request(`http://localhost/api/crew${path}`, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     return { status: res.status, ...((await res.json()) as { error?: string }) };
@@ -37,9 +37,9 @@ function setup(path = ":memory:") {
   return { clock, db, store, crew, call, report, battery };
 }
 const event = (...done: number[]): EventData => ({
-  key: "e", name: "E", asOf: 0, rankings: [], alliances: [], messages: [], pits: {}, map: null,
+  key: "e", name: "E", asOf: 0, rankings: [], alliances: [], drawBracket: true, messages: [], pits: {}, map: null,
   matches: [5, 9].map((number): Match => ({
-    id: `qm${number}`, level: "qual", number, red: ["3467"], blue: ["1"], status: done.includes(number) ? "done" : "scheduled",
+    id: `qm${number}`, level: "qual", number, replay: false, red: ["3467"], blue: ["1"], status: done.includes(number) ? "done" : "scheduled",
     scheduledAt: null, queueAt: null, startAt: null, redScore: null, blueScore: null, winner: null, breakAfter: null,
   })),
 });

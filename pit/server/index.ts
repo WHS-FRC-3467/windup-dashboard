@@ -6,6 +6,7 @@ import { Crew } from "./crew.ts";
 import { DashboardLink, SYNC_EVERY_MS } from "./dashboard.ts";
 import { PitDb } from "./db.ts";
 import { DEMO_LENGTH, DEMO_STARTS, addDemoCrew, addDemoPitTests, demoEvent, demoOnline, demoRobot } from "./demo.ts";
+import { EventFeed, FEED_URLS } from "./feeds/feed.ts";
 import { checkInternet } from "./internet.ts";
 import { readNetwork } from "./network.ts";
 import { PitTests } from "./pitTests.ts";
@@ -41,7 +42,7 @@ if (args.demo) {
   setInterval(tick, 1000);
   console.log(`Demo event at ${speed} times normal speed, from ${args.from}`);
 } else {
-  // Until the Nexus and Blue Alliance connections are added, nothing writes new event data.
+  // Shown until Nexus or The Blue Alliance answers, marked with its age.
   const saved = db.loadEvent();
   if (saved) store.setEvent(saved);
 }
@@ -55,6 +56,10 @@ if (args.demo) {
 const link = new DashboardLink(db.db, store, crew, () => pitStatus(store.snapshot(), crew.snapshot(), pitTests.snapshot(), store.event));
 if (args.demo) link.show(demoOnline(Date.now()));
 
+/** scripts/fake-feeds.ts stands in for both services, so this can be tried without keys. */
+const fake = process.env.WINDUP_FAKE_FEEDS;
+const feed = new EventFeed(store, db, { urls: fake ? { nexus: `${fake}/nexus`, tba: `${fake}/tba` } : FEED_URLS });
+
 /** Runs `job` forever, waiting between runs. One failure is logged and never stops the next run. */
 async function every(ms: number, job: () => Promise<void>): Promise<never> {
   for (;;) {
@@ -63,7 +68,7 @@ async function every(ms: number, job: () => Promise<void>): Promise<never> {
   }
 }
 
-const server = serve({ fetch: createApp(store, crew, pitTests, link).fetch, hostname: "127.0.0.1", port: store.config.port }, (info) =>
+const server = serve({ fetch: createApp(store, crew, pitTests, link, feed).fetch, hostname: "127.0.0.1", port: store.config.port }, (info) =>
   console.log(`Windup Pit is at http://localhost:${info.port}`),
 );
 server.on("error", (e: NodeJS.ErrnoException) => {
@@ -79,6 +84,7 @@ void every(10_000, async () => {
   store.network = await readNetwork(store.snapshot().robotHost);
   store.changed();
 });
+if (!args.demo) void every(1000, () => feed.poll());
 if (!args.demo) void every(SYNC_EVERY_MS, () => link.sync());
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => process.exit(0));

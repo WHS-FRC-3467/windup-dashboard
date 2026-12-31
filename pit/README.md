@@ -4,8 +4,8 @@ The pit half of Windup Dashboard. It runs on the pit Mac mini, shows on the TV a
 over Ethernet. Working now: Setup (phase 0), Match (phase 1), Crew and Gear (phase 2), Robot (phase 3), the
 pit test (phase 4), and shifts and call to pit through Windup Dashboard.
 
-**The Match screen has no live data yet.** It needs the Nexus and Blue Alliance connections, which need API
-keys. Until then, try it with the demo event below. Logs is a placeholder.
+Logs is a placeholder. **The live match data has only been tested against a stand-in** written from Nexus's and The Blue
+Alliance's documentation, not the real services.
 
 It never controls the robot. It only reads, and it stops reading when the robot is on the field. The pit test is run by robot
 code, from the Driver Station.
@@ -44,7 +44,11 @@ The TV page opens in Chrome, full screen. Press Cmd+Q to leave it.
 **5. Connect it to Windup Dashboard** for shifts and call to pit. An admin opens Windup Pit → Checklist and Mac mini there and makes
 a key. Press 0 on the TV and paste it into **Dashboard key**. Everything else works without this step.
 
-**6. Restart the Mac and check that everything comes back.** Turn on automatic login first (System Settings →
+**6. Add the event data keys.** Get one from [frc.nexus/api](https://frc.nexus/api) and one from
+[thebluealliance.com/account](https://www.thebluealliance.com/account). Press 0 on the TV and paste each into its box. The event is picked by
+date, and its stream is found by itself. Type an event code, like `2027njfla`, only to use a different one.
+
+**7. Restart the Mac and check that everything comes back.** Turn on automatic login first (System Settings →
 Users & Groups). If macOS asks to let a program find devices on your local network, allow it. If the
 robot works from Terminal but not after a restart, check System Settings → Privacy & Security → Local Network.
 
@@ -189,6 +193,7 @@ in `robot/`, `.venv/bin/python -m pytest`.
 | `web/` | TV screens (React), using the dashboard's theme |
 | `shared/event.ts` | One event in our own shape, plus the match, countdown and bracket rules |
 | `server/crew.ts` | Checklist, batteries and borrowed tools. The rules are in `shared/crew.ts` |
+| `server/feeds/` | Event data from Nexus and The Blue Alliance |
 | `shared/online.ts`, `server/dashboard.ts` | What this computer and Windup Dashboard send each other, and the link that does it |
 | `shared/ready.ts` | The readiness rules behind the Robot screen |
 | `shared/pitTest.ts`, `server/pitTests.ts` | Pit test grading, and following and saving runs |
@@ -202,13 +207,23 @@ in `robot/`, `.venv/bin/python -m pytest`.
 [HOTWire](https://github.com/HOTprogramming/HOTWire) by FRC Team 67, under the MIT license
 ([robot/LICENSE-HOTWire](robot/LICENSE-HOTWire)).
 
-## Adding the Nexus and Blue Alliance connections
+## Event data
 
-Each one should turn its data into `EventData` (`shared/event.ts`), then call `store.setEvent(event)` and
-`db.saveEvent(event)`, and set `store.eventSource = "live"`. Nothing else needs to change. Things to know about Nexus,
-recorded by [PitFUSION](https://github.com/mpking828/PitFUSION/blob/main/CLAUDE.md) at real events:
+Nexus gives the queue, times, pits, announcements and parts requests. The Blue Alliance gives the schedule, scores, rankings, stream and
+bracket results. Either key works alone, with less on the screen.
 
-- Played matches stay "On field" forever. Only the last one is really there; mark the others `done`.
-- A queue estimate that has passed is replaced with the current time. Send `queueAt` only when it is a real estimate.
-- Team order within an alliance isn't reliable, so don't show driver stations from it.
-- Teams can be missing from playoff matches until they are decided.
+- If Nexus stops answering for 5 minutes, or an event doesn't use it for queuing, the schedule comes from The Blue Alliance.
+- Without internet, the last data stays up, and the screen says how old it is.
+- To save cellular data, Nexus is asked every 15 seconds and The Blue Alliance every 30, and only for what changed. When no event is
+  near, it drops to every 10 minutes.
+- Keys are in `config.json`, readable by this account only. They never go to the TV page.
+
+`server/feeds/nexus.ts` and `tba.ts` read each service, `build.ts` puts them together, and `feed.ts` does the asking. The
+rules about how Nexus really behaves, at the top of `build.ts`, come from notes recorded at real events by
+[PitFUSION](https://github.com/mpking828/PitFUSION/blob/main/CLAUDE.md).
+
+**Try it without keys:** run `npm run fake-feeds` in one terminal and `WINDUP_FAKE_FEEDS=http://localhost:3999 npm start` in another. Any 8
+letters work as a key. Add `-- --from playoffs` to start later in the event.
+
+**Test it with a real key before an event:** make a [Nexus demo event](https://guides.frc.nexus/guides/demo-event), type its code under Event,
+and move its matches along while you watch the TV.

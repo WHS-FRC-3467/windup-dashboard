@@ -7,7 +7,7 @@ import { Crew } from "../server/crew.ts";
 import { KEEP_EVENT_MS, PitDb } from "../server/db.ts";
 import { DEMO_LENGTH, DEMO_STARTS, demoEvent } from "../server/demo.ts";
 import { PitTests } from "../server/pitTests.ts";
-import { testConfig, testLink } from "./helpers.ts";
+import { testConfig, testFeed, testLink } from "./helpers.ts";
 import { PitStore } from "../server/store.ts";
 import {
   BRACKET_4,
@@ -28,11 +28,11 @@ import {
 
 const MIN = 60_000;
 const match = (over: Partial<Match> = {}): Match => ({
-  id: "qm1", level: "qual", number: 1, red: ["3467", "2", "3"], blue: ["4", "5", "6"], status: "scheduled",
+  id: "qm1", level: "qual", number: 1, replay: false, red: ["3467", "2", "3"], blue: ["4", "5", "6"], status: "scheduled",
   scheduledAt: 100 * MIN, queueAt: 82 * MIN, startAt: 100 * MIN, redScore: null, blueScore: null, winner: null, breakAfter: null, ...over,
 });
 const event = (matches: Match[], over: Partial<EventData> = {}): EventData => ({
-  key: "x", name: "X", asOf: 0, matches, rankings: [], alliances: [], messages: [], pits: {}, map: null, ...over,
+  key: "x", name: "X", asOf: 0, matches, rankings: [], alliances: [], drawBracket: true, messages: [], pits: {}, map: null, ...over,
 });
 
 describe("countdown", () => {
@@ -161,7 +161,7 @@ it("sends the event once, then only state, until the event changes", async () =>
   store.setEvent(event([match()]));
   const { db } = new PitDb(":memory:");
   const crew = new Crew(db, store);
-  const res = await createApp(store, crew, new PitTests(db, store), testLink(db, store, crew), () => {}).request("http://localhost/api/events");
+  const res = await createApp(store, crew, new PitTests(db, store), testLink(db, store, crew), testFeed(store), () => {}).request("http://localhost/api/events");
   const reader = res.body!.getReader();
   let text = "";
   const until = async (done: () => boolean) => {

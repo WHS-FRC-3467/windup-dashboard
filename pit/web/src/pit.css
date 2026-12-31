@@ -127,10 +127,31 @@ body {
 .stream-form .btn {
   font-size: 1rem;
 }
+/* The video gives way so every setting fits. */
+.setup-stream {
+  min-height: 0;
+}
+.setup-stream .stream-box {
+  flex: 1;
+  min-height: 0;
+  aspect-ratio: auto;
+}
+.setup-stream .stream-form label {
+  width: 8.2rem;
+}
+.setup-stream .stream-form input {
+  padding-block: 0.2rem;
+}
+.setup-stream .stream-form .btn {
+  padding-block: 0.25rem;
+}
+.setup-stream .stream-form [role="status"]:not(:empty) {
+  max-width: 16rem;
+}
 .setup-checks {
   display: flex;
   flex-direction: column;
-  gap: 0.6rem;
+  gap: 0.4rem;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -139,7 +160,7 @@ body {
   display: flex;
   align-items: center;
   gap: 0.8rem;
-  padding: 0.6rem 0.8rem;
+  padding: 0.25rem 0.8rem;
   border-left: 0.35rem solid var(--tone);
   border-radius: var(--radius);
   background: var(--surface);
@@ -156,10 +177,10 @@ body {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  line-height: 1.3;
+  line-height: 1.25;
 }
 .setup-checks strong {
-  font-size: 1.4rem;
+  font-size: 1.2rem;
 }
 .setup-label,
 .setup-detail {
@@ -635,7 +656,13 @@ body {
 }
 .map-area text {
   fill: var(--muted);
-  font-size: 18px;
+}
+.map-label {
+  fill: var(--muted);
+  font-style: italic;
+}
+.map-wall {
+  fill: var(--border);
 }
 .map-pit rect {
   fill: var(--surface-2);

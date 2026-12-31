@@ -5,7 +5,7 @@ import { Crew } from "../server/crew.ts";
 import { PitDb } from "../server/db.ts";
 import { PitTests } from "../server/pitTests.ts";
 import { demoRobot } from "../server/demo.ts";
-import { testConfig, testLink } from "./helpers.ts";
+import { testConfig, testFeed, testLink } from "./helpers.ts";
 import { PitStore } from "../server/store.ts";
 import { deviceName } from "../shared/names.ts";
 import { readyTiles, verdict, type Tile } from "../shared/ready.ts";
@@ -28,7 +28,7 @@ function setup() {
     crew.setChecklist("One");
     crew.tick(crew.snapshot().run.id, "One", true);
   };
-  return { clock, store, crew, show, finish, good, app: createApp(store, crew, new PitTests(db, store, () => clock.now), testLink(db, store, crew), () => {}) };
+  return { clock, store, crew, show, finish, good, app: createApp(store, crew, new PitTests(db, store, () => clock.now), testLink(db, store, crew), testFeed(store), () => {}) };
 }
 
 describe("readiness", () => {

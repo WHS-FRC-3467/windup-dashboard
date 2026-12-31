@@ -1,9 +1,11 @@
 import type { EventData } from "../shared/event.ts";
-import type { EventSource, InternetState, LogReport, NetworkState, PitState, RobotReport } from "../shared/state.ts";
+import type { EventSource, FeedsState, FeedState, InternetState, LogReport, NetworkState, PitState, RobotReport } from "../shared/state.ts";
 import { robotAddress, type Config } from "./config.ts";
 
 /** Without a report from the robot link for this long, its data is no longer live. */
 export const LINK_TIMEOUT_MS = 3000;
+
+const NO_FEED: FeedState = { hasKey: false, okAt: null, problem: null, note: null };
 
 /** Everything the TV shows. Robot data expires on its own, so old values can't look current. */
 export class PitStore {
@@ -14,6 +16,9 @@ export class PitStore {
   /** Goes up whenever the event changes, so the TV is only sent it when it is new. */
   eventVersion = 0;
   eventSource: EventSource = "none";
+  feeds: FeedsState = { nexus: NO_FEED, tba: NO_FEED, event: null, auto: true, choices: [] };
+  /** The event's stream according to The Blue Alliance, or "". */
+  foundStream = "";
   eventClock: () => number;
   logs: LogReport | null = null;
   private report: RobotReport | null = null;
@@ -58,9 +63,11 @@ export class PitStore {
       now,
       eventNow: this.eventClock(),
       eventSource: this.eventSource,
+      feeds: this.feeds,
       team: this.config.team,
       robotHost: this.config.robotHost ?? robotAddress(this.config.team),
-      streamUrl: this.config.streamUrl,
+      streamUrl: this.config.streamUrl || this.foundStream,
+      streamFound: !this.config.streamUrl && this.foundStream !== "",
       linkRunning,
       robot: r && (r.codeConnected || r.systemConnected) ? r : null,
       robotLastSeenAt: this.robotLastSeenAt,

@@ -18,7 +18,7 @@ import {
   type Match,
   type Side,
 } from "../../shared/event.ts";
-import type { PitState } from "../../shared/state.ts";
+import type { FeedsState, PitState } from "../../shared/state.ts";
 import { Stream } from "./Stream.tsx";
 
 export type MatchView = "video" | "bracket" | "rankings" | "schedule" | "map";
@@ -29,8 +29,13 @@ export const MATCH_VIEWS: { key: string; name: string; view: MatchView }[] = [
   { key: "m", name: "Pit map", view: "map" },
 ];
 
-const time = (ms: number | null) =>
-  ms === null ? "–" : new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+/** "2:15 PM", or "Sat 9:45 AM" on another day. */
+const time = (ms: number | null) => {
+  if (ms === null) return "–";
+  const d = new Date(ms);
+  const day = d.toDateString() === new Date().toDateString() ? "" : `${d.toLocaleDateString([], { weekday: "short" })} `;
+  return day + d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+};
 
 interface Props {
   state: PitState;
@@ -73,14 +78,33 @@ export function MatchScreen({ state, event, view, streamOn }: Props) {
         ) : (
           <div className="next next-none">
             <h2>No event data</h2>
-            <p>The next match, rankings and pit map appear here once Nexus and The Blue Alliance are connected.</p>
-            <p className="muted">The video, robot and battery already work.</p>
+            <NoEvent feeds={state.feeds} />
           </div>
         )}
       </section>
     </div>
   );
 }
+
+/** Why there is nothing to show, and what to do about it. */
+function NoEvent({ feeds }: { feeds: FeedsState }) {
+  const { nexus, tba, event } = feeds;
+  if (!nexus.hasKey && !tba.hasKey) return <p>Press 0 and add the Nexus and Blue Alliance keys to see the next match, rankings and pit map.</p>;
+  const problem = nexus.problem ?? tba.problem;
+  if (problem) return <p>{problem}.</p>;
+  if (!event) return <p>{tba.hasKey ? "The Blue Alliance has no event coming up for us." : "Press 0 and type the event's code."}</p>;
+  const start = event.start && event.start > localDay() ? new Date(`${event.start}T12:00`).toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" }) : null;
+  return (
+    <p>
+      {event.name ?? event.key}
+      {start ? ` starts ${start}.` : " has nothing posted yet."}
+    </p>
+  );
+}
+const localDay = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
 
 const Empty = ({ children }: { children: ReactNode }) => <div className="view-empty">{children}</div>;
 
@@ -92,6 +116,14 @@ function NextMatch({ event, team, now }: { event: EventData; team: string; now: 
       Updated {ageText(age)}. Check with the field.
     </p>
   );
+  if (!event.matches.length)
+    return (
+      <div className="next next-none">
+        {stale}
+        <h2>{event.name}</h2>
+        <p>The schedule isn't posted yet.</p>
+      </div>
+    );
   if (!m) {
     const { onBreak } = fieldNow(event);
     return (
@@ -370,14 +402,22 @@ function MapView({ event, team }: { event: EventData; team: string }) {
         </span>
       </p>
       {event.map ? (
-        <svg viewBox={`0 0 ${event.map.width} ${event.map.height}`} role="img" aria-label="Pit map">
-          {event.map.areas.map((a) => (
-            <g key={a.label} className="map-area">
+        <svg viewBox={`0 0 ${event.map.width} ${event.map.height}`} role="img" aria-label="Pit map" fontSize={Math.max(event.map.width, event.map.height) / 50}>
+          {event.map.walls.map((w, i) => (
+            <rect key={i} className="map-wall" x={w.x} y={w.y} width={w.w} height={w.h} />
+          ))}
+          {event.map.areas.map((a, i) => (
+            <g key={i} className="map-area">
               <rect x={a.x} y={a.y} width={a.w} height={a.h} rx="6" />
               <text x={a.x + a.w / 2} y={a.y + a.h / 2}>
                 {a.label}
               </text>
             </g>
+          ))}
+          {event.map.labels.map((a, i) => (
+            <text key={i} className="map-label" x={a.x + a.w / 2} y={a.y + a.h / 2}>
+              {a.label}
+            </text>
           ))}
           {event.map.pits.map((p) => {
             const t = byPit.get(p.address);

@@ -12,6 +12,8 @@ export const matchSchema = z.object({
   id: z.string(),
   level: z.enum(["practice", "qual", "playoff", "final"]),
   number: z.number().int().positive(),
+  /** Played again because the first try didn't count. */
+  replay: z.boolean().default(false),
   /** In station order when known. Empty until the teams are known. */
   red: z.array(team),
   blue: z.array(team),
@@ -42,6 +44,8 @@ export const eventSchema = z.object({
   rankings: z.array(z.object({ rank: z.number(), team, record: z.string(), rp: z.number().nullable() })),
   /** Alliance 1 first. Empty until selection. */
   alliances: z.array(z.array(team)),
+  /** False for playoff formats we don't draw. */
+  drawBracket: z.boolean().default(true),
   messages: z.array(
     z.object({ id: z.string(), kind: z.enum(["announcement", "parts"]), team: team.nullable(), text: z.string(), at: z.number() }),
   ),
@@ -54,6 +58,9 @@ export const eventSchema = z.object({
       height: z.number().positive(),
       pits: z.array(box.extend({ address: z.string() })),
       areas: z.array(box.extend({ label: z.string() })),
+      /** Words and walls drawn on the floor plan. */
+      labels: z.array(box.extend({ label: z.string() })).default([]),
+      walls: z.array(box).default([]),
     })
     .nullable(),
 });
@@ -62,7 +69,7 @@ export type EventData = z.infer<typeof eventSchema>;
 export type Side = "red" | "blue";
 
 const LEVEL = { practice: "Practice", qual: "Qual", playoff: "Playoff", final: "Final" } as const;
-export const matchName = (m: Pick<Match, "level" | "number">) => `${LEVEL[m.level]} ${m.number}`;
+export const matchName = (m: Pick<Match, "level" | "number" | "replay">) => `${LEVEL[m.level]} ${m.number}${m.replay ? " replay" : ""}`;
 
 export function sideOf(m: Match, team: string): Side | null {
   return m.red.includes(team) ? "red" : m.blue.includes(team) ? "blue" : null;
@@ -195,7 +202,7 @@ export interface Bracket {
 /** The bracket, or null when alliances aren't picked or the event uses a format we don't draw. */
 export function buildBracket(e: EventData, team: string): Bracket | null {
   const layout = e.alliances.length === 8 ? BRACKET_8 : e.alliances.length === 4 ? BRACKET_4 : null;
-  if (!layout) return null;
+  if (!layout || !e.drawBracket) return null;
   const won = new Map<number, number | null>();
   const lost = new Map<number, number | null>();
 
@@ -209,7 +216,7 @@ export function buildBracket(e: EventData, team: string): Bracket | null {
       allianceOf(teams) ??
       ("seed" in source ? source.seed : "winner" in source ? (won.get(source.winner) ?? null) : (lost.get(source.loser) ?? null));
     if (alliance === null) return { alliance, text: "winner" in source ? `Winner of ${source.winner}` : `Loser of ${(source as { loser: number }).loser}`, ours: false };
-    return { alliance, text: e.alliances[alliance - 1].join(" "), ours: e.alliances[alliance - 1].includes(team) };
+    return { alliance, text: e.alliances[alliance - 1].join(" ") || `Alliance ${alliance}`, ours: e.alliances[alliance - 1].includes(team) };
   };
 
   const cards = layout.map((slot): BracketCard => {

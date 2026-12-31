@@ -10,13 +10,14 @@ import { pitHome, saveConfig, type Config } from "./config.ts";
 import type { Crew } from "./crew.ts";
 import { change, crewApi } from "./crewApi.ts";
 import type { DashboardLink } from "./dashboard.ts";
+import type { EventFeed } from "./feeds/feed.ts";
 import type { PitTests } from "./pitTests.ts";
 import type { PitStore } from "./store.ts";
 
 const dist = relative(process.cwd(), fileURLToPath(new URL("../web/dist", import.meta.url))) || ".";
 const LOCAL = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
-export function createApp(store: PitStore, crew: Crew, pitTests: PitTests, link: DashboardLink, save: (c: Config) => void = saveConfig) {
+export function createApp(store: PitStore, crew: Crew, pitTests: PitTests, link: DashboardLink, feed: EventFeed, save: (c: Config) => void = saveConfig) {
   const app = new Hono();
 
   // The server only listens on this computer. Checking the host as well stops a web page open in
@@ -135,6 +136,15 @@ export function createApp(store: PitStore, crew: Crew, pitTests: PitTests, link:
     store.config = config;
     store.changed();
     return c.json({ ok: true });
+  });
+
+  app.put("/api/feeds", async (c) => {
+    let warning: string | null = null;
+    const key = z.string().max(200).optional();
+    const res = await change(c, z.object({ nexusKey: key, tbaKey: key, eventKey: key }), async (b) => {
+      warning = await feed.configure(b);
+    });
+    return res.ok ? c.json({ ok: true, warning }) : res;
   });
 
   app.get("/api/online", (c) => c.json(link.snapshot()));

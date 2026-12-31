@@ -91,17 +91,40 @@ export interface NetworkState {
   internetInterface: string | null;
 }
 
+/** One of the services event data comes from. */
+export interface FeedState {
+  hasKey: boolean;
+  /** When it last answered. */
+  okAt: number | null;
+  /** What went wrong the last time, in words, or null. */
+  problem: string | null;
+  /** Something to know that isn't a problem. */
+  note: string | null;
+}
+export interface FeedsState {
+  nexus: FeedState;
+  tba: FeedState;
+  event: { key: string; name: string | null; start: string | null } | null;
+  /** The event was picked by date, not typed in. */
+  auto: boolean;
+  /** Our events this year. */
+  choices: { key: string; name: string }[];
+}
+
 export type EventSource = "none" | "demo" | "live";
 
 export interface PitState {
   now: number;
   /** The time to compare event times with. Differs from `now` only in the demo, which runs fast. */
   eventNow: number;
-  /** Where event data comes from. "none" until the Nexus and Blue Alliance connections are added. */
+  /** Where event data comes from. "none" until Nexus or The Blue Alliance has answered. */
   eventSource: EventSource;
+  feeds: FeedsState;
   team: number;
   robotHost: string;
+  /** The link typed in on the Setup screen, or else the one The Blue Alliance has. */
   streamUrl: string;
+  streamFound: boolean;
   /** The robot link program has reported in the last few seconds. */
   linkRunning: boolean;
   /** Live robot data, or null whenever it isn't live. Old values are never sent. */

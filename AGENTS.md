@@ -129,6 +129,9 @@ the pit screens when you change those. Setup and layout are in [pit/README.md](p
 - **It stops reading on the field.** With the FMS attached, only the topics that report that stay subscribed.
 - **Each kind of data is changed on one side only**, so an outage can't cause a conflict: the dashboard owns shifts, the
   checklist's items and who can be called; the Mac mini owns ticks, batteries, loans, pit tests and robot data.
+- **Event data rules live in `pit/server/feeds/build.ts`.** Nexus doesn't behave as its schema suggests (played matches stay "On field"),
+  so read the notes there before changing them, and keep `test/feeds.test.ts`, which rebuilds a whole event, passing.
+- **Keys never reach the TV page or the logs.**
 - **A call to pit is never retried.** A second try could ping someone twice.
 - **Old robot data is never shown as current.** The server drops it after 3 seconds without a report.
 - **The server listens on 127.0.0.1 only.**
