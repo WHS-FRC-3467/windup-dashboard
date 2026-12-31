@@ -3,6 +3,8 @@
  *   purchases-tracking  poll 17TRACK for undelivered shipments (each at most every 2 h)
  *   purchases-recheck   daily price/stock re-check of items in open carts, a few per tick
  *   purchases-photos    find vendor photos for items stored without one (recorded/imported orders), a few per tick
+ *   purchases-new-requests  DM purchases.reminders.people about requests that just came in
+ *   purchases-stale     daily, off by default: DM them about items waiting too long
  *   purchases-cleanup   daily: drop vendor cache rows older than a week and idle rate-limit rows
  */
 import type { AppJob } from "../types";
@@ -11,6 +13,7 @@ import { recheckItems } from "./ops";
 import { batch, type ItemRow } from "./db";
 import { findProductPhoto, VENDORS } from "./vendors/index";
 import { purgeFetchGuard, purgeVendorCache } from "./vendors/fetcher";
+import { announceNewRequests, remindStale } from "./reminders";
 import { pollShipments } from "./tracking";
 import type { Env } from "../../env";
 import type { AppConfig } from "../../config/schema";
@@ -127,6 +130,20 @@ export const purchasesJobs: AppJob[] = [
     run: async ({ env, cfg, now, summary }) => {
       if (recheckLookups.get(summary)) return;
       await fillMissingPhotos(env, cfg, now.getTime());
+    },
+  },
+  {
+    name: "purchases-new-requests",
+    needsConfig: true,
+    run: async ({ env, cfg, now }) => {
+      if (cfg) await announceNewRequests(env, cfg, now.getTime());
+    },
+  },
+  {
+    name: "purchases-stale",
+    needsConfig: true,
+    run: async ({ env, cfg, now }) => {
+      if (cfg) await remindStale(env, cfg, now.getTime());
     },
   },
   {

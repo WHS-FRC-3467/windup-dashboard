@@ -33,6 +33,9 @@ Purchases is off by default (`APPS_OFF_BY_DEFAULT`); students never see spending
 **Purchases never sends a Slack message while `purchases.send_messages` is false** (the default): `dmQueue()` in
 `src/apps/purchases/notify.ts` is its only send path. Requester DMs (approved, denied, shipped, arrived) go
 through `notifyRequesters()` there, called from the dashboard API only, never from a connector tool.
+DMs to the people who approve and order (`purchases.reminders`, private list `people`) come from the cron only
+(`reminders.ts`): new requests however they were made (connector included), batched per run, and an off-by-default
+daily digest of items waiting too long.
 **Windup CAM makes G-code that runs a machine.** The generator is PenguinCAM
 (`WHS-FRC-3467/PenguinCAM`). It runs in one of two places, chosen by `camMode()` in
 `src/apps/cam/service.ts`: with only the KV namespace `CAM_FILES` bound, in the signed-in person's
@@ -101,7 +104,7 @@ and `npm run build`; these are exactly what the deploy workflow runs.
 | `src/api/` | Dashboard JSON API, Google + Slack sign-in (`auth.ts`), `/api/me` for both (`hub.ts`), student API `/api/student/*` (`student.ts`), CSV export, GitHub commit of config |
 | `src/auth/session.ts` | Sessions (cookies `att_dash` for mentors via Google, 14 days; `att_student` for students via Slack, 180 days; both renewed on use once past halfway, so only people who stay away the whole period sign in again; the outermost middleware `sessionCookies` in `src/index.ts` puts a renewed cookie on routes that return a raw `Response`), `requireMentor` / `requireAdmin` / `requireStudent`, audit log |
 | `src/mcp/` | Claude connector: `server.ts` (JSON-RPC at `/mcp`, which tools a person sees), `oauth.ts` (`@cloudflare/workers-oauth-provider`, `/authorize` consent page, grants in KV `OAUTH_KV`), `api.ts` (`/api/mcp/connections` for Settings), `types.ts` (the tool contract), `jsonSchema.ts` (zod → JSON Schema) |
-| `src/apps/purchases/` | Windup Purchases: `api.ts` (`/api/purchases`, contract in `types.ts`), `db.ts` (rows → DTOs), `ops.ts` (mutations), `spending.ts`, `treasurer.ts` (Treasurer tab: budget categories, month-end report, Booster approvals, WHS purchase orders), `files.ts` (Drive receipts), `tracking.ts` (17TRACK), `jobs.ts`, `slack.ts`, `vendors/` (Shopify stores, REV feed, other stores, polite fetcher) |
+| `src/apps/purchases/` | Windup Purchases: `api.ts` (`/api/purchases`, contract in `types.ts`), `db.ts` (rows → DTOs), `ops.ts` (mutations), `spending.ts`, `treasurer.ts` (Treasurer tab: budget categories, month-end report, Booster approvals, WHS purchase orders), `files.ts` (Drive receipts), `tracking.ts` (17TRACK), `jobs.ts`, `reminders.ts` (DMs to approvers), `slack.ts`, `vendors/` (Shopify stores, REV feed, other stores, polite fetcher) |
 | `src/apps/cam/` | Windup CAM: `api.ts` (`/api/cam`, contract in `types.ts`), `pages.ts` (the wizard and its calls at `/cam/x`), `ops.ts` (parts, jobs, KV bodies, size-based cleanup, Drive, the team CAM config), `service.ts` (client for the windup-cam Worker; `camMode`), `browser.ts` (browser mode: engine bundle from KV, boot page, checks on browser-computed results), `onshape.ts` (per-person Onshape OAuth, tokens encrypted in D1, import through windup-cam or, in browser mode, straight from Onshape; the panel shown inside Onshape, where a face is picked), `render.ts` (review pictures and checks, cached with the job), `zip.ts`, `mcp.ts` (11 `cam_*` tools; lengths in must carry a unit) |
 | `dashboard/` | React + Vite SPA (dark/gold team theme in `dashboard/src/styles.css`). `App.tsx` is the shell; each app's pages, nav and routes are in `dashboard/src/apps/<id>/` (registry `dashboard/src/apps/index.ts`); hub-wide pages (Home, Settings, Help) stay in `dashboard/src/pages/`. Every app's pages live under its `base` path (e.g. `/attendance/...`); `legacyPrefixes` redirect old URLs |
 | `migrations/` | D1 schema, applied in order by the deploy workflow |
@@ -197,7 +200,7 @@ and `npm run build`; these are exactly what the deploy workflow runs.
   `config/config.yaml` to GitHub**, which triggers a deploy. Editing the YAML in the repo works
   too; on deploy the bundled file replaces the active config if its hash changed.
 - **People lists stay private** → the repo is public, so `access.admins`, `access.viewers`,
-  `access.admin_groups`, `access.mentor_groups`, `transport.coordinators` and the single value
+  `access.admin_groups`, `access.mentor_groups`, `transport.coordinators`, `purchases.reminders.people` and the single value
   `access.groups_act_as` (emails) are kept in the D1 table `private_people`, not in the committed
   YAML. `getActiveConfig` merges them in (the Settings page sees and edits them as usual);
   `saveActiveConfig` stores them there and empties them in the YAML it stores and commits

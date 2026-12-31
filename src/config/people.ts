@@ -1,6 +1,6 @@
 /**
  * People lists: dashboard access (admins, viewers, and the Google Groups that grant those
- * roles) and transport coordinators, plus single private values such as the account the bot
+ * roles) and transport coordinators, Booster signers and purchase reminder recipients, plus single private values such as the account the bot
  * reads groups as.
  *
  * These are email addresses, so they are kept out of config/config.yaml, which is
@@ -22,6 +22,7 @@ export const PEOPLE_PATHS = {
   coordinators: ["transport", "coordinators"],
   booster_presidents: ["purchases", "boosters", "presidents"],
   booster_treasurers: ["purchases", "boosters", "treasurers"],
+  purchase_reminders: ["purchases", "reminders", "people"],
   /** A single value (not a list) in the YAML; kept here as a list of zero or one. */
   groups_act_as: ["access", "groups_act_as"],
 } as const;
@@ -32,7 +33,7 @@ const LISTS = Object.keys(PEOPLE_PATHS) as PeopleList[];
 const SCALARS = new Set<PeopleList>(["groups_act_as"]);
 
 export function emptyPeople(): People {
-  return { admins: [], viewers: [], admin_groups: [], mentor_groups: [], coordinators: [], booster_presidents: [], booster_treasurers: [], groups_act_as: [] };
+  return { admins: [], viewers: [], admin_groups: [], mentor_groups: [], coordinators: [], booster_presidents: [], booster_treasurers: [], purchase_reminders: [], groups_act_as: [] };
 }
 
 function getIn(obj: unknown, path: readonly string[]): unknown {

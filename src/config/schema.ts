@@ -263,6 +263,20 @@ export const DEFAULT_BUDGET_CATEGORIES = [
 export const PurchasesConfig = z.object({
   /** Send Slack DMs/posts. Off by default; the Slack request modal works either way. */
   send_messages: z.boolean().default(false),
+  /**
+   * Slack DMs to the people who approve and order parts (src/apps/purchases/reminders.ts). Sent only
+   * while send_messages is on. `people` are Google sign-in addresses and private (src/config/people.ts).
+   */
+  reminders: z
+    .object({
+      people: z.array(z.string().email()).default([]),
+      /** DM them when a new part request is waiting for approval. */
+      new_requests: z.boolean().default(true),
+      /** DM them about items in Approvals or a cart for more than `stale_days` days without a change. */
+      stale: z.boolean().default(false),
+      stale_days: z.number().int().min(1).max(90).default(3),
+    })
+    .prefault({}),
   budget: z
     .object({
       /** Season budget in dollars. */

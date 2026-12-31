@@ -22,6 +22,7 @@ describe("setPeopleInRaw", () => {
     ["admins and viewers", { admins: ["a@x.org", "b@x.org"], viewers: ["c@x.org"] }],
     ["groups and act-as", { admin_groups: ["g@x.org"], mentor_groups: ["m@x.org"], groups_act_as: ["svc@x.org"] }],
     ["coordinators and boosters", { coordinators: ["t@x.org"], booster_presidents: ["p@x.org"], booster_treasurers: ["q@x.org"] }],
+    ["purchase reminders", { purchase_reminders: ["r@x.org"] }],
   ];
   for (const yaml of [SHIPPED, TEST_CONFIG_YAML]) {
     for (const [name, lists] of cases) {

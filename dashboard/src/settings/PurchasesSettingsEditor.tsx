@@ -16,6 +16,7 @@ export interface PurchasesSettingsProps {
 export function purchasesNavNodes(): NavNode[] {
   return [
     { id: "s-pu-messages", label: "Slack messages" },
+    { id: "s-pu-reminders", label: "Approval reminders" },
     { id: "s-pu-budget", label: "Budget" },
     { id: "s-pu-accounts", label: "Spending accounts" },
     { id: "s-pu-categories", label: "Budget categories" },
@@ -46,8 +47,45 @@ export function PurchasesSettingsEditor({ p, appOff, set }: PurchasesSettingsPro
           label="Send Slack messages from Purchases"
           checked={!!p?.send_messages}
           onChange={(v) => set(path("send_messages"), v)}
-          hint="On: the person who asked for a part gets a DM when it is approved, denied, shipped or arrives. Off: the dashboard and the Slack request form (/purchase) work, but the app never messages anyone."
+          hint="On: the person who asked for a part gets a DM when it is approved, denied, shipped or arrives. The people under Approval reminders get theirs too. Off: the dashboard and the Slack request form (/purchase) work, but the app never messages anyone."
         />
+      </section>
+
+      <section className="card" id="s-pu-reminders">
+        <h3>Approval reminders</h3>
+        <p className="muted small">DMs from the Slack bot to the people who approve and order parts.</p>
+        {!p?.send_messages && <p className="alert alert-warn">None of these are sent until “Send Slack messages from Purchases” above is on.</p>}
+        <ListInput
+          label="Who gets them (Google email)"
+          lines
+          value={p?.reminders?.people}
+          onChange={(v) => set(path("reminders", "people"), v)}
+          hint="One per line. Each person needs a Slack account linked under Dashboard access → Staff Slack accounts, and dashboard access to open the links. Empty: nobody. Kept private, like the access lists."
+        />
+        <Checkbox
+          label="When a new part request comes in"
+          checked={p?.reminders?.new_requests !== false}
+          onChange={(v) => set(path("reminders", "new_requests"), v)}
+          hint="Sent within about 5 minutes. Requests that come in together share one DM, and nobody is told about their own request."
+        />
+        <Checkbox
+          label="When items sit in Approvals or a cart too long"
+          checked={!!p?.reminders?.stale}
+          onChange={(v) => set(path("reminders", "stale"), v)}
+          hint="One DM listing everything that is waiting, after 9 AM and at most once a day. The same list is repeated only after that many days again."
+        />
+        {p?.reminders?.stale && (
+          <NumberInput
+            label="Days without an update"
+            value={p?.reminders?.stale_days}
+            onChange={(v) => set(path("reminders", "stale_days"), v)}
+            placeholder="3"
+            min={1}
+            max={90}
+            step={1}
+            hint="Approving an item or changing its quantity starts its count again. Default 3."
+          />
+        )}
       </section>
 
       <section className="card" id="s-pu-budget">

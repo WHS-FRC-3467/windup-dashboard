@@ -8,7 +8,8 @@
  * logged and never reaches the admin's request.
  *
  * Called from the dashboard API only (src/apps/purchases/api.ts). The Claude connector tools never
- * call it: connector tools send no Slack messages.
+ * call it: connector tools send no Slack messages. DMs to the people who approve and order parts are
+ * in ./reminders.ts (cron only) and use `dmQueue` too.
  */
 import type { Env } from "../../env";
 import { getConfig } from "../../config/load";
