@@ -100,6 +100,7 @@ import {
 import { attachOrderFile, readUpload, receiptsEnabled, uploadReceipt } from "./files";
 import { refreshShipments, trackingAuto } from "./tracking";
 import { messagingOn, notifyRequesters } from "./notify";
+import { sendReminderNow } from "./reminders";
 import { DateStr, DecideAllZ, DecideZ, OptText, PastZ, PlaceCartZ, PlaceZ, QtyChangesZ, ReimbZ, RequestZ, TagsZ } from "./schemas";
 
 type PEnv = { Bindings: Env; Variables: AppEnv["Variables"] & { actor: Actor; cfg: AppConfig } };
@@ -547,6 +548,13 @@ const ordDto = async (c: C, id: string): Promise<OrderDto> => {
   if (!o) throw notFound("Order not found.");
   return o;
 };
+
+/** "Send reminder": DM purchases.reminders.people what waits for approval or in a cart, now. */
+purchasesApi.post("/reminders/send", adminOnly, async (c) => {
+  const sent = await sendReminderNow(c.env, c.get("cfg"));
+  await adminAudit(c, "reminder.send", { people: sent.to.length, toApprove: sent.toApprove, carts: sent.carts });
+  return c.json(sent);
+});
 
 purchasesApi.post("/requests/:id/decide", async (c) => {
   const { decision, note, items, seen } = await jsonBody(c as any, DecideAllZ);

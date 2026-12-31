@@ -274,6 +274,21 @@ skipped, and a request made with Google sign-in reaches the one roster account w
 Slack call, and they are sent from the dashboard API only: tracking added through the Claude
 connector messages nobody. Marking a cart ordered sends nothing.
 
+**Approver reminders** (`reminders.ts`, added 2026-12-31): the people in `purchases.reminders.people`
+(private Google emails, reached through their linked Slack account) get DMs from the cron:
+
+- **New requests** (`new_requests`, on): one DM per 5-minute run listing the requests that came in and
+  still wait for approval, however they were made (dashboard, Slack, Claude connector). Never their own.
+- **Waiting too long** (`stale`, off): items in Approvals or a cart for more than `stale_days` days
+  without a change, in one digest after 9 AM. At most one a day, sent when an item newly passes the
+  limit or when `stale_days` days have passed since the last digest.
+
+- **Send Slack reminder** (admin button on Approvals and Carts, `POST /reminders/send`): everything waiting
+  for approval and every unordered cart, now, whatever the two switches above say.
+
+The automatic ones need `send_messages` on. The button works either way (decided 2026-12-31): it messages
+only the reminder recipients, never requesters. It says why when nothing can be sent. What was sent is recorded in `job_runs`.
+
 ## 8. Dashboard
 
 App `purchases`, base path `/purchases`, gold-on-dark like the rest. Tabs:
@@ -354,6 +369,7 @@ user and nothing more.
 ```yaml
 purchases:
   send_messages: false          # gates every Slack post/DM from this app
+  reminders: { people: [], new_requests: true, stale: false, stale_days: 3 }   # DMs to approvers
   budget: { season_total: 5000, season_start: "06-01" }   # dollars
   tags: [Drivetrain, Mechanisms, Electrical, Pneumatics, Tools, Raw stock, Outreach, Competition, Shop supplies, Other]  # starters; people add more
   other_stores: [Amazon, Home Depot, Lowe's, McMaster-Carr, DigiKey, Mouser]
