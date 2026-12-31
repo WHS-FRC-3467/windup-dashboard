@@ -1,6 +1,6 @@
 name: Pit
 
-# Tests for Windup Pit, which runs on the pit Mac mini. Nothing here deploys.
+# Tests for Windup Pit, which runs on the pit computer. Nothing here deploys.
 on:
   pull_request:
     paths:
@@ -40,7 +40,7 @@ jobs:
       - run: .venv/bin/python -m pytest -q
         working-directory: pit/robot
 
-  # The pit runs on a Mac, but people test on Windows, and paths and Python differ there.
+  # The pit computer can be Windows or Mac. Paths and Python differ on Windows.
   windows:
     runs-on: windows-latest
     defaults:

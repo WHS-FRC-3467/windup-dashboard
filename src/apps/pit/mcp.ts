@@ -25,7 +25,7 @@ function time(ctx: McpToolContext, text: string): number {
 const status = defineTool({
   name: "pit_status",
   title: "Pit status",
-  description: "What the pit's Mac mini last reported: robot readiness, next match, checklist progress, batteries, pit test and borrowed tools, with when it reported, plus who is on pit shift now and soon.",
+  description: "What the pit computer last reported: robot readiness, next match, checklist progress, batteries, pit test and borrowed tools, with when it reported, plus who is on pit shift now and soon.",
   input: z.object({}),
   access: "read",
   async run(ctx) {

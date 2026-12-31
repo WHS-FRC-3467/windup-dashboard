@@ -1,5 +1,5 @@
 /**
- * Sets up the Mac mini so Windup Pit starts at login:
+ * Sets up the pit computer so Windup Pit starts at login:
  *   npm run mac:install | mac:status | mac:uninstall
  * `install --dry-run <folder>` only writes the login items to a folder, on any computer.
  */

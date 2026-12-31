@@ -1,7 +1,7 @@
 /** Small rules for the Pit pages. Pure, so tests can import them. */
 import { dayStart, fmtDate, fmtTime, isoDay, timezone } from "../../format";
 
-/** The Mac mini reports every 30 seconds. After this long without one, what it said may be out of date. */
+/** The pit computer reports every 30 seconds. After this long without one, what it said may be out of date. */
 export const QUIET_MS = 3 * 60_000;
 
 /** "HH:MM" in the team time zone, for <input type=time>. */

@@ -19,7 +19,7 @@ export function pitNavNodes(): NavNode[] {
   ];
 }
 
-/** Editor for the `pit:` block (Windup Pit). Shifts, the checklist and the Mac mini are in the app. */
+/** Editor for the `pit:` block (Windup Pit). Shifts, the checklist and the pit computer are in the app. */
 export function PitSettingsEditor({ p, appOff, set, channels, usergroups }: PitSettingsProps) {
   const path = (...rest: Path): Path => ["pit", ...rest];
   return (
@@ -29,7 +29,7 @@ export function PitSettingsEditor({ p, appOff, set, channels, usergroups }: PitS
       </h2>
       {appOff && <p className="muted small">Pit is switched off in Hub apps (under General). You can set it up here first; nothing runs until it's switched on.</p>}
       <p className="muted small">
-        Shifts, the checklist and the Mac mini's key are in the app, under <Link to="/pit/setup">Windup Pit</Link>.
+        Shifts, the checklist and the pit computer's key are in the app, under <Link to="/pit/setup">Windup Pit</Link>.
       </p>
 
       <section className="card" id="s-pit-calls">

@@ -344,8 +344,8 @@ Design and details: [PURCHASES_PLAN.md](PURCHASES_PLAN.md).
 
 1. Turn on **Windup Pit** in Settings → Hub apps.
 2. Under Windup Pit → Shifts, add who is in the pit and when.
-3. Under Windup Pit → Checklist and Mac mini, make a key and paste it into the Setup screen on the pit TV
-   ([pit/README.md](../pit/README.md)). If your dashboard has another address, set `dashboardUrl` in the Mac mini's
+3. Under Windup Pit → Checklist and pit computer, make a key and paste it into the Setup screen on the pit TV
+   ([pit/README.md](../pit/README.md)). If your dashboard has another address, set `dashboardUrl` in the pit computer's
    `config.json` first.
 4. For call to pit: invite the bot to the channel, then pick the channel and turn on messages in Settings → Windup Pit.
    Try it with a private test channel first.

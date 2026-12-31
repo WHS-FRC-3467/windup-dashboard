@@ -3,13 +3,14 @@
   "version": "0.9.0",
   "private": true,
   "license": "MIT",
-  "description": "Windup Pit: the pit half of Windup Dashboard. Runs on the pit Mac mini and shows on the TV.",
+  "description": "Windup Pit: the pit half of Windup Dashboard. Runs on the pit computer (Windows or Mac) and shows on the TV.",
   "type": "module",
   "engines": {
     "node": ">=22.18"
   },
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning server/index.ts",
+    "pit": "node --disable-warning=ExperimentalWarning scripts/pit.ts",
     "demo": "node --disable-warning=ExperimentalWarning server/index.ts --demo",
     "build": "vite build --config web/vite.config.ts",
     "dev:web": "vite --config web/vite.config.ts",

@@ -404,7 +404,7 @@ cam:
   # G-code longer than this is not sent to Claude in full.
   claude_gcode_max_chars: 60000
 
-# Windup Pit (docs/PIT_PLAN.md). Shifts, the checklist and the Mac mini's key are kept in the app.
+# Windup Pit (docs/PIT_PLAN.md). Shifts, the checklist and the pit computer's key are kept in the app.
 pit:
   # Call to pit: someone at the pit TV picks a name, and the bot posts in `channel` and mentions them.
   # Off: Pit never sends a Slack message.

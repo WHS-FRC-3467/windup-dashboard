@@ -1,6 +1,6 @@
 /**
  * Windup Pit API, mounted by the hub at /api/pit. Three kinds of callers:
- *   /device/*  the pit's Mac mini, with its own key (Authorization: Bearer). It can do nothing else.
+ *   /device/*  the pit computer, with its own key (Authorization: Bearer). It can do nothing else.
  *   /my        a student's own shifts (Slack sign-in)
  *   the rest   staff: mentors read, admins change
  */
@@ -76,7 +76,7 @@ pitApi.put("/checklist", requireAdmin, async (c) => {
   await saveChecklist(c.env, actor(c), (await jsonBody(c, z.object({ source: z.string().max(10_000, "The list is too long") }))).source);
   return c.json({ ok: true });
 });
-pitApi.post("/devices", requireAdmin, async (c) => c.json(await addDevice(c.env, actor(c), (await jsonBody(c, z.object({ name: z.string().trim().min(1, "Name the Mac mini").max(40) }))).name)));
+pitApi.post("/devices", requireAdmin, async (c) => c.json(await addDevice(c.env, actor(c), (await jsonBody(c, z.object({ name: z.string().trim().min(1, "Name the pit computer").max(40) }))).name)));
 pitApi.delete("/devices/:id", requireAdmin, async (c) => {
   await removeDevice(c.env, actor(c), c.req.param("id"));
   return c.json({ ok: true });

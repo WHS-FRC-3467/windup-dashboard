@@ -1,4 +1,4 @@
-/** Rules and database work for Windup Pit. The dashboard, the Mac mini and the Claude connector all go through here. */
+/** Rules and database work for Windup Pit. The dashboard, the pit computer and the Claude connector all go through here. */
 import type { Env } from "../../env";
 import type { AppConfig } from "../../config/schema";
 import { ApiError, notFound } from "../../api/http";
@@ -203,11 +203,11 @@ export async function addDevice(env: Env, actor: string, name: string): Promise<
 
 export async function removeDevice(env: Env, actor: string, id: string): Promise<void> {
   const r = await env.DB.prepare("UPDATE pit_devices SET revoked_at = ?2 WHERE id = ?1 AND revoked_at IS NULL").bind(id, Date.now()).run();
-  if (!r.meta.changes) throw notFound("That Mac mini was already disconnected.");
+  if (!r.meta.changes) throw notFound("That pit computer was already disconnected.");
   await audit(env, actor, "pit.device_remove", { id });
 }
 
-// ------------------------------------------------------------------ the Mac mini
+// ------------------------------------------------------------------ the pit computer
 
 const badKey = () => new ApiError(401, "bad_key", "This key isn't valid any more. Ask an admin for a new one.");
 

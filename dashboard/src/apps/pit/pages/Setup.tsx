@@ -5,7 +5,7 @@ import { api, errorMessage } from "../../../api";
 import { ErrorBox, Loading, PageHeader, useApi, useFlash } from "../../../components";
 import { fmtDate, relative } from "../../../format";
 
-/** Admins: the checklist's items, and which Mac minis may sign in. */
+/** Admins: the checklist's items, and which pit computers may sign in. */
 export function PitSetupPage() {
   const { data, error, loading, reload } = useApi<PitSetup>("/api/pit/setup");
   const flash = useFlash();
@@ -18,7 +18,7 @@ export function PitSetupPage() {
   const fail = (e: unknown) => flash.show("bad", errorMessage(e));
   return (
     <>
-      <PageHeader title="Checklist and Mac mini" />
+      <PageHeader title="Checklist and pit computer" />
       {flash.node}
       <Checklist setup={data} onDone={done} onError={fail} />
       <Devices devices={data.devices} onDone={done} onError={fail} />
@@ -73,7 +73,7 @@ function Checklist({ setup, onDone, onError }: PartProps & { setup: PitSetup }) 
 }
 
 function Devices({ devices, onDone, onError }: PartProps & { devices: PitDevice[] }) {
-  const [name, setName] = useState("Pit Mac mini");
+  const [name, setName] = useState("Pit computer");
   const [made, setMade] = useState<NewDevice | null>(null);
   const [copied, setCopied] = useState(false);
   const add = async (e: FormEvent) => {
@@ -97,8 +97,8 @@ function Devices({ devices, onDone, onError }: PartProps & { devices: PitDevice[
     }
   };
   return (
-    <section className="card" aria-labelledby="pit-mac-h">
-      <h2 id="pit-mac-h">Mac mini</h2>
+    <section className="card" aria-labelledby="pit-computer-h">
+      <h2 id="pit-computer-h">Pit computer</h2>
       {devices.length > 0 && (
         <ul className="home-list">
           {devices.map((d) => (

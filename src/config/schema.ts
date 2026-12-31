@@ -384,7 +384,7 @@ export const RosterReviewConfig = z.object({
 });
 export type RosterReviewConfig = z.infer<typeof RosterReviewConfig>;
 
-/** Windup Pit (docs/PIT_PLAN.md). Shifts, the checklist and Mac minis are in the database, not here. */
+/** Windup Pit (docs/PIT_PLAN.md). Shifts, the checklist and pit computers are in the database, not here. */
 export const PitConfig = z.object({
   /** Call to pit posts in Slack. Off: nothing is ever sent. */
   send_messages: z.boolean().default(false),

@@ -14,7 +14,7 @@ export function PitHomeCard() {
   const { on, next } = currentShifts(data!.shifts, Date.now());
   return (
     <ul className="home-list">
-      <li className="small">{data!.status ? `Robot: ${data!.status.robot.text} (${relative(data!.seenAt!)})` : "No Mac mini connected yet"}</li>
+      <li className="small">{data!.status ? `Robot: ${data!.status.robot.text} (${relative(data!.seenAt!)})` : "No pit computer connected yet"}</li>
       {on.map((s) => (
         <li key={s.id} className="small">
           On shift: {names(s.people)}

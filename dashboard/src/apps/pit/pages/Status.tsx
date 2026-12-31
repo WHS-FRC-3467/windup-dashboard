@@ -32,13 +32,13 @@ export function PitStatusPage() {
       </PageHeader>
       {error && <ErrorBox message={error} onRetry={reload} />}
       {!s ? (
-        <p className="alert alert-warn">No Mac mini has connected yet. {admin && <Link to="/pit/setup">Connect one</Link>}</p>
+        <p className="alert alert-warn">No pit computer has connected yet. {admin && <Link to="/pit/setup">Connect one</Link>}</p>
       ) : (
         <section className="card" aria-labelledby="pit-now">
           <h2 id="pit-now">
             {quiet ? "Last report" : "Now"} <Badge tone={quiet ? "warn" : "good"}>{relative(seenAt!, now)}</Badge>
           </h2>
-          {quiet && <p className="muted small">The Mac mini is off or has no internet, so this may be out of date.</p>}
+          {quiet && <p className="muted small">The pit computer is off or has no internet, so this may be out of date.</p>}
           <dl className="facts">
             <div>
               <dt>Robot</dt>

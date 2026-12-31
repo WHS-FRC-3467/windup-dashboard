@@ -23,7 +23,7 @@ The dashboard is made of four apps. Each one can be switched on or off.
 | **Windup Transport** | Mentors, parents | Buses, carpools and student drivers for each event, with waitlists, roll call and a no-login page for parents. |
 | **Windup Purchases** | Students, mentors | Part requests from Slack (`/purchase`) or the dashboard, approvals, per-vendor carts, order tracking, budgets and reimbursements. |
 | **Windup CAM** | Mentors | Turns DXF parts into G-code for a CNC router, using [PenguinCAM](https://github.com/WHS-FRC-3467/PenguinCAM). |
-| **Windup Pit** | Mentors and students | Pit shifts, the match checklist, call to pit and pit status, plus the [pit TV](pit/README.md) on a Mac mini. |
+| **Windup Pit** | Mentors and students | Pit shifts, the match checklist, call to pit and pit status, plus the [pit TV](pit/README.md) on a Windows or Mac computer. |
 
 Who sees what:
 

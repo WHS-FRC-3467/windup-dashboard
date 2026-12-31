@@ -1,4 +1,4 @@
-/** API contract for Windup Pit's online half (/api/pit). The Mac mini's half is in pit/shared/online.ts. */
+/** API contract for Windup Pit's online half (/api/pit). The pit computer's half is in pit/shared/online.ts. */
 import type { PitStatus } from "../../../pit/shared/online";
 
 export interface PitPerson {
@@ -31,7 +31,7 @@ export interface PitCall {
 }
 
 export interface PitOverview {
-  /** The newest report from a Mac mini, or null if none has ever connected. */
+  /** The newest report from a pit computer, or null if none has ever connected. */
   status: PitStatus | null;
   seenAt: number | null;
   /** On now, or still to come. */

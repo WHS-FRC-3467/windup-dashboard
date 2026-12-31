@@ -1,6 +1,6 @@
 # Windup Pit
 
-The pit half of Windup Dashboard. It runs on the pit Mac mini, shows on the TV and reads the robot
+The pit half of Windup Dashboard. It runs on the pit computer, Windows or Mac, shows on the TV and reads the robot
 over Ethernet. Working now: Setup (phase 0), Match (phase 1), Crew and Gear (phase 2), Robot (phase 3), the
 pit test (phase 4), match reports and replay (phase 5), the 3D
 model (phase 6), and shifts and call to pit through Windup Dashboard.
@@ -11,47 +11,63 @@ Alliance's documentation, not the real services.
 It never controls the robot. It only reads, and it stops reading when the robot is on the field. The pit test is run by robot
 code, from the Driver Station.
 
-## Set up the Mac mini
+## Set up the pit computer
 
 **1. Install the tools:** [Node.js](https://nodejs.org) 24, [Python](https://www.python.org) 3.10 or newer,
 and Google Chrome.
 
-**2. Connect the robot.** Join the Mac mini, Driver Station laptop and robot radio with an Ethernet
-switch. On the Mac, open System Settings → Network → Ethernet → Details → TCP/IP:
+**2. Connect the robot.** Join the pit computer, Driver Station laptop and robot radio with an Ethernet
+switch. Give the pit computer's Ethernet a fixed address. On Windows, that is Settings → Network & internet → Ethernet → IP assignment →
+Edit → Manual → IPv4. On a Mac, System Settings → Network → Ethernet → Details → TCP/IP:
 
 | Setting | Value |
 |---|---|
-| Configure IPv4 | Manually |
 | IP address | 10.34.67.15 |
 | Subnet mask | 255.255.255.0 |
-| Router | leave blank |
+| Router (Gateway on Windows) | leave blank |
 
-A blank Router keeps internet traffic off the robot's network. Make sure nothing else on the robot
+Leaving it blank keeps internet traffic off the robot's network. Make sure nothing else on the robot
 uses 10.34.67.15.
 
 **3. Connect the internet.** Plug the cellular receiver in by USB or a second Ethernet adapter, with its
 own Wi-Fi turned off. FRC event rules don't allow team Wi-Fi networks, and hotspots count.
 
-**4. Install Windup Pit:**
+**4. Install Windup Pit.** In PowerShell on Windows, or Terminal on a Mac, from the `windup-dashboard/pit` folder:
 
 ```bash
-cd windup-dashboard/pit
 npm ci
-npm run mac:install
+npm run build
 ```
 
-The TV page opens in Chrome, full screen. Press Cmd+Q to leave it.
+| Windows | Mac |
+|---|---|
+| `python -m venv robot\.venv` | `python3 -m venv robot/.venv` |
+| `robot\.venv\Scripts\python -m pip install -r robot\requirements.txt` | `robot/.venv/bin/pip install -r robot/requirements.txt` |
 
-**5. Connect it to Windup Dashboard** for shifts and call to pit. An admin opens Windup Pit → Checklist and Mac mini there and makes
+Then run `npm run viewer` once for replays and the 3D model. It needs internet.
+
+**Start it** with `npm run pit`. That runs the pit server and the robot link together until you press Ctrl+C. Open
+<http://localhost:3467> in Chrome or Edge and make it full screen (F11 on Windows, Ctrl+Cmd+F on a Mac). Starting it at login is step 7.
+
+**5. Connect it to Windup Dashboard** for shifts and call to pit. An admin opens Windup Pit → Checklist and pit computer there and makes
 a key. Press 0 on the TV and paste it into **Dashboard key**. Everything else works without this step.
 
 **6. Add the event data keys.** Get one from [frc.nexus/api](https://frc.nexus/api) and one from
 [thebluealliance.com/account](https://www.thebluealliance.com/account). Press 0 on the TV and paste each into its box. The event is picked by
 date, and its stream is found by itself. Type an event code, like `2027njfla`, only to use a different one.
 
-**7. Restart the Mac and check that everything comes back.** Turn on automatic login first (System Settings →
-Users & Groups). If macOS asks to let a program find devices on your local network, allow it. If the
-robot works from Terminal but not after a restart, check System Settings → Privacy & Security → Local Network.
+**7. Start it at login,** then restart the computer and check that everything comes back.
+
+*Windows:*
+
+1. Press Win+R, type `shell:startup` and press Enter. In that folder, choose New → Shortcut.
+2. For the location, type this with your own folder: `cmd /k "cd /d C:\windup-dashboard\pit && npm run pit"`. Name it Windup Pit.
+3. Make a second shortcut there to `http://localhost:3467`. If the page opens before the server is ready, refresh it.
+4. In Settings → System → Power, set the screen and sleep to Never while plugged in.
+
+*Mac:* run `npm run mac:install`. It starts everything at login, opens the TV page full screen (Cmd+Q leaves it) and keeps the Mac
+awake. Turn on automatic login in System Settings → Users & Groups. If macOS asks to let a program find devices on your local network,
+allow it. If the robot works from Terminal but not after a restart, check System Settings → Privacy & Security → Local Network.
 
 ## Run the phase 0 test
 
@@ -59,7 +75,7 @@ robot works from Terminal but not after a restart, check System Settings → Pri
 2. On the Setup screen, paste a stream link and check that it plays.
 3. In Terminal, run `npm run network-test` from this folder. It takes 10 minutes; `-- 2` makes it 2.
 
-Phase 0 is done when the test says PASSED on the real Mac mini, robot and cellular receiver. The report is
+Phase 0 is done when the test says PASSED on the real pit computer, robot and cellular receiver. The report is
 saved with the settings.
 
 The battery name needs the `BatteryReader` code on the robot. Without it, the battery check says the tag
@@ -87,13 +103,16 @@ On the pit map, type a team number to find its pit, then press Enter or Esc to u
 
 | Command | Does |
 |---|---|
-| `npm run mac:status` | Shows what is running and where the logs are |
-| `npm run mac:install` | Installs, or updates after a `git pull` (run `npm ci` first) |
-| `npm run viewer` | Gets the latest log viewer and robot model from the team's log-viewer repo. Needs internet. Done by the first install |
-| `npm run mac:uninstall` | Stops everything and removes it from login |
+| `npm run pit` | Runs the pit server and the robot link. Ctrl+C stops both |
+| `npm run mac:install` | Mac only: starts it at login. Run it again after a `git pull` (`npm ci` first) |
+| `npm run mac:status` | Mac only: shows what is running and where the logs are |
+| `npm run viewer` | Gets the latest log viewer and robot model from the team's log-viewer repo. Needs internet |
+| `npm run mac:uninstall` | Mac only: stops everything and removes it from login |
 
-Settings and logs are in `~/Library/Application Support/Windup Pit`. To use another robot address or
-team, edit `config.json` there (`robotHost`, `team`) and run `npm run mac:install` again.
+To update on Windows, stop it, then run `git pull`, `npm ci`, `npm run build` and `npm run pit`.
+
+Settings and robot logs are in `.windup-pit` in your user folder on Windows, and in `~/Library/Application Support/Windup Pit` on a Mac. To use another robot address or
+team, edit `config.json` there (`robotHost`, `team`) and start it again.
 
 ## Crew screen
 
@@ -101,7 +120,7 @@ team, edit `config.json` there (`robotHost`, `team`) and run `npm run mac:instal
 says "Practice"; use **Start over** for a new one. **Edit list** changes the items for every match. Once an admin saves a list in
 Windup Dashboard, it is changed there instead.
 
-**Pit crew** shows once the Mac mini is connected to Windup Dashboard: who is on shift now and next, and **Call to pit**, which posts in
+**Pit crew** shows once the pit computer is connected to Windup Dashboard: who is on shift now and next, and **Call to pit**, which posts in
 Slack and mentions one person. Shifts still show without internet, from the last copy. Calls need internet, and the screen
 says if one wasn't sent. More in [docs/PIT_PLAN.md](../docs/PIT_PLAN.md).
 
@@ -196,7 +215,7 @@ something already lent. The latest 10 returns and gifts are shown, with a count 
 ## Demo event
 
 `npm run demo` runs a made-up event on the Match screen, 20 times faster than real life. A yellow DEMO label stays on
-the screen, and nothing is saved. Batteries, borrowed tools and match reports are made up too, and those reports have no log to replay. Stop the installed copy first (`npm run mac:uninstall`), because both use the same port.
+the screen, and nothing is saved. Batteries, borrowed tools and match reports are made up too, and those reports have no log to replay. Stop the real one first, because both use the same port.
 
 ```bash
 npm ci && npm run build
@@ -208,37 +227,16 @@ npm run demo -- --from playoffs --speed 60     # or practice, quals, selection, 
 
 ```bash
 npm ci && npm run build
-python3 -m venv robot/.venv && robot/.venv/bin/pip install -r robot/requirements-dev.txt
+robot/.venv/bin/pip install -r robot/requirements-dev.txt
 npm start                                                        # terminal 1
 (cd robot && .venv/bin/python tests/fake_robot.py)               # terminal 2 (--battery "Battery 8", --missing Hood, --pit-test, --fms, --enabled, --no-code)
 (cd robot && .venv/bin/python -m windup_robot --robot 127.0.0.1 --no-logs) # terminal 3
 ```
 
+On Windows, write `.venv\Scripts\python` for `.venv/bin/python`, and run `cd robot` as its own command.
+
 Open <http://localhost:3467>. Before a pull request, run `npm run typecheck`, `npm test`, `npm run build` and,
 in `robot/`, `.venv/bin/python -m pytest`.
-
-## On Windows
-
-Everything works on Windows for testing or as a spare, except that it doesn't start by itself at login: the installer is only
-for the Mac. Install Node.js 24 and Python 3.10 or newer, then run these in PowerShell from the `pit` folder:
-
-```powershell
-npm ci
-npm run build
-python -m venv robot\.venv
-robot\.venv\Scripts\python -m pip install -r robot\requirements-dev.txt
-npm run viewer      # optional: replays and the 3D model
-```
-
-`npm run demo` needs nothing else. For a real robot, set the PC's Ethernet to the same address as in step 2 above, and use two windows:
-
-```powershell
-npm start                                                   # window 1, in pit
-cd robot; .venv\Scripts\python -m windup_robot              # window 2, in pit
-```
-
-Without a robot, run `cd robot; .venv\Scripts\python tests\fake_robot.py` in a third window, and add `--robot 127.0.0.1 --no-logs`
-to the command in window 2. Then open <http://localhost:3467>. Settings and logs are in `.windup-pit` in your user folder.
 
 ## Layout
 
@@ -258,7 +256,7 @@ to the command in window 2. Then open <http://localhost:3467>. Settings and logs
 | `shared/model.ts`, `server/modelNotes.ts`, `web/src/robotView.ts`, `scripts/model.ts` | The 3D model: notes, drawing it, and making a light copy of the CAD |
 | `server/db.ts` | Local storage (SQLite, `pit.db` in the settings folder). Keeps the last event data for a day |
 | `robot/` | Robot link (Python). Reads NetworkTables ports 5810 (robot code) and 6810 (SystemCore), and copies logs over SSH |
-| `scripts/` | Mac installer and network test |
+| `scripts/` | `pit.ts` (runs everything), start at login for a Mac, and the network test |
 
 ## Credits
 

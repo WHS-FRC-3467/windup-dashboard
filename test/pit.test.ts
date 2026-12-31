@@ -58,7 +58,7 @@ describe("Windup Pit", () => {
     );
     return { status: res.status, body: (await res.json()) as any };
   };
-  const newKey = async () => (await call("admin", "POST", "/devices", { name: "Mac" })).body as { key: string; device: { id: string } };
+  const newKey = async () => (await call("admin", "POST", "/devices", { name: "Pit computer" })).body as { key: string; device: { id: string } };
   const shift = (startAt: number, userIds: string[], over = {}) => call("admin", "POST", "/shifts", { startAt, endAt: startAt + 2 * HOUR, userIds, ...over });
 
   it("is off, and sends nothing, until an admin turns each on", async () => {
@@ -91,7 +91,7 @@ describe("Windup Pit", () => {
     // A student sees their own shifts, and not who else is on them.
     const mine = await call("student", "GET", "/my");
     expect(mine.body).toEqual([{ id: s.id, label: "", startAt: s.startAt, endAt: s.endAt }]);
-    // The Mac mini's key opens nothing but its own two calls.
+    // The pit computer's key opens nothing but its own two calls.
     const { key } = await newKey();
     expect((await call(null, "GET", "/overview", undefined, key)).status).toBe(401);
     expect((await call(null, "GET", "/my", undefined, key)).status).toBe(401);
@@ -133,7 +133,7 @@ describe("Windup Pit", () => {
     const o = (await call("mentor", "GET", "/overview")).body;
     expect(o.status).toEqual(status);
     expect(o.seenAt).toBeGreaterThanOrEqual(now);
-    expect((await call("admin", "GET", "/setup")).body).toMatchObject({ checklist: null, pitChecklist: "Bumpers", devices: [{ id: device.id, name: "Mac" }] });
+    expect((await call("admin", "GET", "/setup")).body).toMatchObject({ checklist: null, pitChecklist: "Bumpers", devices: [{ id: device.id, name: "Pit computer" }] });
 
     expect((await call("admin", "PUT", "/checklist", { source: "Heading:\n\n" })).body.error).toBe("empty");
     await call("admin", "PUT", "/checklist", { source: "Mechanical:\r\nBumpers on\r\n" });

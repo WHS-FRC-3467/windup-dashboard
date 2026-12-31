@@ -1,4 +1,4 @@
--- Windup Pit (docs/PIT_PLAN.md): pit shifts, calls to the pit, and the Mac mini's sign-in.
+-- Windup Pit (docs/PIT_PLAN.md): pit shifts, calls to the pit, and the pit computer's sign-in.
 -- Times are ms since epoch (UTC).
 
 CREATE TABLE pit_shifts (
@@ -35,7 +35,7 @@ CREATE TABLE pit_checklist (
   updated_at INTEGER NOT NULL
 );
 
--- Mac minis that may sign in. Only a hash of the key is kept; it is shown once, when it is made.
+-- Pit computers that may sign in. Only a hash of the key is kept; it is shown once, when it is made.
 CREATE TABLE pit_devices (
   id           TEXT PRIMARY KEY,
   name         TEXT NOT NULL,

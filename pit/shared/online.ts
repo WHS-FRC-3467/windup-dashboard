@@ -1,9 +1,9 @@
 /**
- * What the Mac mini and Windup Dashboard send each other. Both halves check against this file, so it must only
- * import zod. The Mac mini starts every conversation, because nothing on the internet can reach it in a pit.
+ * What the pit computer and Windup Dashboard send each other. Both halves check against this file, so it must only
+ * import zod. The pit computer starts every conversation, because nothing on the internet can reach it in a pit.
  *
  * Each kind of data is changed on one side only, so nothing conflicts after an outage: the dashboard owns
- * shifts, the checklist's items and who can be called; the Mac mini owns everything that happens in the pit.
+ * shifts, the checklist's items and who can be called; the pit computer owns everything that happens in the pit.
  */
 import { z } from "zod";
 
@@ -12,7 +12,7 @@ const count = z.number().int().nonnegative();
 
 /** A summary of the pit for people who aren't there. The newest one replaces the last. */
 export const pitStatusSchema = z.object({
-  /** The Mac mini's clock when it was made. */
+  /** The pit computer's clock when it was made. */
   at: z.number(),
   /** The readiness line from the Robot screen. */
   robot: z.object({ tone: z.enum(["good", "warn", "bad", "off"]), text: text(200) }),

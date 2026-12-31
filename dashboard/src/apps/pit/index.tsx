@@ -18,7 +18,7 @@ export const pitApp: DashboardApp = {
   nav: [
     { to: "/pit/status", label: "Status" },
     { to: "/pit/shifts", label: "Shifts" },
-    { to: "/pit/setup", label: "Checklist and Mac mini", adminOnly: true },
+    { to: "/pit/setup", label: "Checklist and pit computer", adminOnly: true },
     { to: "/pit/my", label: "My shifts", audience: "student" },
   ],
   routes: [

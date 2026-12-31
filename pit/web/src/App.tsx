@@ -82,7 +82,7 @@ export function App() {
         {!state ? (
           <div className="pit-message" role="alert">
             <h2>Waiting for the pit server</h2>
-            <p>This screen comes back on its own. If it doesn't, restart the Mac mini.</p>
+            <p>This screen comes back on its own. If it doesn't, restart the pit computer.</p>
           </div>
         ) : screen === "0" ? (
           <Setup state={state} online={live.online} streamOn={streamOn} />

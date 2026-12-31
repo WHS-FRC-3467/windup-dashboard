@@ -208,7 +208,7 @@ export function setupChecks(s: PitState): Check[] {
       label: "Robot link program",
       tone: s.linkRunning ? "good" : "bad",
       value: s.linkRunning ? "Running" : "Not running",
-      detail: s.linkRunning ? "" : "On the Mac mini, run npm run mac:status. On Windows, start it as the README says",
+      detail: s.linkRunning ? "" : "Start it with npm run pit on the pit computer",
     },
     robotCheck(s),
     batteryCheck(s),

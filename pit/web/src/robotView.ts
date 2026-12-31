@@ -188,7 +188,7 @@ export class RobotView {
     return p.z > 1 || Math.abs(p.x) > 1 || Math.abs(p.y) > 1 ? null : { x: (p.x + 1) / 2, y: (1 - p.y) / 2 };
   }
 
-  /** Only draws when something changed, so the Mac isn't working while nobody touches it. */
+  /** Only draws when something changed, so the computer isn't working while nobody touches it. */
   private draw(): void {
     cancelAnimationFrame(this.frame);
     this.frame = requestAnimationFrame(() => {

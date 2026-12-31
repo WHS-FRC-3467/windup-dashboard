@@ -1,6 +1,6 @@
 /**
  * Phase 0 test: can this computer read the robot and use the internet at the same time?
- * Run it on the Mac mini with the robot plugged in and a stream playing on the TV:
+ * Run it on the pit computer with the robot plugged in and a stream playing on the TV:
  *   npm run network-test            (10 minutes)
  *   npm run network-test -- 2       (2 minutes)
  */
